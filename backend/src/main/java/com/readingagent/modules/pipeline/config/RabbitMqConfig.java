@@ -1,0 +1,61 @@
+package com.readingagent.modules.pipeline.config;
+
+import org.springframework.amqp.core.Binding;
+import org.springframework.amqp.core.BindingBuilder;
+import org.springframework.amqp.core.DirectExchange;
+import org.springframework.amqp.core.Queue;
+import org.springframework.amqp.core.QueueBuilder;
+import org.springframework.amqp.rabbit.connection.ConnectionFactory;
+import org.springframework.amqp.rabbit.core.RabbitAdmin;
+import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
+import org.springframework.amqp.support.converter.MessageConverter;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class RabbitMqConfig {
+
+    @Bean
+    public RabbitAdmin rabbitAdmin(ConnectionFactory connectionFactory) {
+        return new RabbitAdmin(connectionFactory);
+    }
+
+    @Bean
+    public DirectExchange parseExchange() {
+        return new DirectExchange(RabbitMqNames.PARSE_EXCHANGE, true, false);
+    }
+
+    @Bean
+    public Queue parseQueue() {
+        return QueueBuilder.durable(RabbitMqNames.PARSE_QUEUE)
+                .deadLetterExchange(RabbitMqNames.DEAD_LETTER_EXCHANGE)
+                .deadLetterRoutingKey(RabbitMqNames.DEAD_LETTER_ROUTING_KEY)
+                .build();
+    }
+
+    @Bean
+    public Binding parseBinding(Queue parseQueue, DirectExchange parseExchange) {
+        return BindingBuilder.bind(parseQueue).to(parseExchange).with(RabbitMqNames.PARSE_ROUTING_KEY);
+    }
+
+    @Bean
+    public DirectExchange deadLetterExchange() {
+        return new DirectExchange(RabbitMqNames.DEAD_LETTER_EXCHANGE, true, false);
+    }
+
+    @Bean
+    public Queue deadLetterQueue() {
+        return QueueBuilder.durable(RabbitMqNames.DEAD_LETTER_QUEUE).build();
+    }
+
+    @Bean
+    public Binding deadLetterBinding(Queue deadLetterQueue, DirectExchange deadLetterExchange) {
+        return BindingBuilder.bind(deadLetterQueue).to(deadLetterExchange)
+                .with(RabbitMqNames.DEAD_LETTER_ROUTING_KEY);
+    }
+
+    @Bean
+    public MessageConverter rabbitMessageConverter() {
+        return new Jackson2JsonMessageConverter();
+    }
+}

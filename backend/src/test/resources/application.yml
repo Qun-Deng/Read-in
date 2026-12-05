@@ -1,0 +1,9 @@
+spring:
+  rabbitmq:
+    listener:
+      simple:
+        auto-startup: false
+
+pipeline:
+  rabbit:
+    initialize-on-startup: false

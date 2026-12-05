@@ -6,6 +6,7 @@ Spring Boot 3 backend with PostgreSQL, MyBatis-Plus, Flyway, JWT authentication 
 
 - JDK 21 (set `JAVA_HOME` to the JDK).
 - Docker with Linux containers running.
+- RabbitMQ is included in Docker Compose; its management console is available at `http://localhost:15672`.
 - Maven is provided by `backend/mvnw` and `backend/mvnw.cmd`.
 
 ## Run Locally (PowerShell)
@@ -36,6 +37,9 @@ Override `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_REGIO
 
 The `read-in-books` bucket is created lazily on the first upload. The backend accesses storage only through
 `FileStorageService`; SeaweedFS-specific details stay inside `S3StorageService`.
+
+RabbitMQ provides durable parse and dead-letter queues for asynchronous book indexing. Local management credentials
+default to `read_in_rabbit` / `local_dev_only` and must be overridden outside local development.
 
 ## Endpoints
 
