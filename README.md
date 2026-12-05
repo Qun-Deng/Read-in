@@ -47,6 +47,7 @@ The `read-in-books` bucket is created lazily on the first upload. The backend ac
 | POST | `/api/books/upload` | Authenticated `multipart/form-data` with EPUB field `file` |
 | GET | `/api/books` | Authenticated paginated bookshelf with `status` and `keyword` filters |
 | PATCH | `/api/books/{id}/status` | Authenticated JSON body with `status` |
+| DELETE | `/api/books/{id}` | Authenticated deletion of the book and stored object |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -63,6 +64,8 @@ Bookshelf pagination is one-based with a default size of 10 and maximum size of 
 the authenticated user and returned in newest-first order.
 Reading status updates use the book ID and authenticated user ID together. Missing books and books owned by another
 user both return HTTP 404 to avoid disclosing ownership.
+Book deletion removes the object from SeaweedFS before deleting the database row. If object deletion fails, the row
+remains available for retry; successful repeated deletes return 404.
 
 ## Tests
 

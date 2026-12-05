@@ -8,6 +8,7 @@ import com.readingagent.modules.book.service.BookService;
 import jakarta.validation.Valid;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -46,5 +47,11 @@ public class BookController {
             @PathVariable Long id,
             @Valid @RequestBody UpdateBookStatusRequest request) {
         return Result.success(bookService.updateReadingStatus(id, request));
+    }
+
+    @DeleteMapping("/{id}")
+    public Result<Void> delete(@PathVariable Long id) {
+        bookService.deleteBook(id);
+        return Result.success();
     }
 }

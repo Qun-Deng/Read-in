@@ -138,6 +138,29 @@ public class BookServiceImpl implements BookService {
         return BookVO.from(book);
     }
 
+    @Override
+    public void deleteBook(Long bookId) {
+        Long userId = currentUserId();
+        if (bookId == null || bookId <= 0) {
+            throw bookNotFound();
+        }
+        Book book = bookMapper.selectOne(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (book == null) {
+            throw bookNotFound();
+        }
+
+        // Delete storage first so a failed database delete leaves a retryable row, not an orphan file.
+        fileStorageService.delete(book.getObjectKey());
+        int deleted = bookMapper.delete(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (deleted == 0) {
+            throw bookNotFound();
+        }
+    }
+
     private void uploadObject(MultipartFile file, String objectKey, ValidatedEpub epub) {
         try (InputStream input = file.getInputStream()) {
             fileStorageService.upload(objectKey, input, epub.fileSize(), epub.contentType());

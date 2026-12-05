@@ -3,6 +3,7 @@ package com.readingagent.modules.book.service.impl;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.common.storage.FileStorageService;
+import com.readingagent.common.storage.StorageException;
 import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.entity.Book;
 import com.readingagent.modules.book.service.EpubFileValidator;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -22,6 +24,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -114,8 +118,50 @@ class BookServiceImplTest {
         verify(validator, never()).validate(any());
     }
 
+    @Test
+    void deletesStorageObjectBeforeOwnedDatabaseRow() {
+        Book book = ownedBook();
+        when(bookMapper.selectOne(any())).thenReturn(book);
+        when(bookMapper.delete(any())).thenReturn(1);
+
+        service.deleteBook(99L);
+
+        InOrder inOrder = inOrder(storage, bookMapper);
+        inOrder.verify(storage).delete("books/42/owned.epub");
+        inOrder.verify(bookMapper).delete(any());
+    }
+
+    @Test
+    void keepsDatabaseRowWhenStorageDeletionFails() {
+        when(bookMapper.selectOne(any())).thenReturn(ownedBook());
+        doThrow(new StorageException("storage down", new IllegalStateException("test")))
+                .when(storage).delete("books/42/owned.epub");
+
+        assertThatThrownBy(() -> service.deleteBook(99L))
+                .isInstanceOf(StorageException.class);
+        verify(bookMapper, never()).delete(any());
+    }
+
+    @Test
+    void rejectsMissingOrUnownedBookBeforeStorageDelete() {
+        when(bookMapper.selectOne(any())).thenReturn(null);
+
+        assertThatThrownBy(() -> service.deleteBook(99L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(((BusinessException) exception).getCode()).isEqualTo(404));
+        verify(storage, never()).delete(any());
+    }
+
     private ValidatedEpub validatedEpub() {
         return new ValidatedEpub("Sample.epub", "Sample", "a".repeat(64), 3,
                 "application/epub+zip");
+    }
+
+    private Book ownedBook() {
+        Book book = new Book();
+        book.setId(99L);
+        book.setUserId(42L);
+        book.setObjectKey("books/42/owned.epub");
+        return book;
     }
 }

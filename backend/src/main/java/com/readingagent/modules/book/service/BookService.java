@@ -12,4 +12,6 @@ public interface BookService {
     PageResult<BookVO> listBooks(int page, int size, String status, String keyword);
 
     BookVO updateReadingStatus(Long bookId, UpdateBookStatusRequest request);
+
+    void deleteBook(Long bookId);
 }
