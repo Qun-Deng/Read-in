@@ -1,11 +1,14 @@
 package com.readingagent.modules.book.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.common.result.PageResult;
 import com.readingagent.modules.book.model.vo.BookVO;
 import com.readingagent.modules.book.service.BookService;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
@@ -22,5 +25,14 @@ public class BookController {
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Result<BookVO> upload(@RequestPart("file") MultipartFile file) {
         return Result.success(bookService.uploadBook(file));
+    }
+
+    @GetMapping
+    public Result<PageResult<BookVO>> list(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String keyword) {
+        return Result.success(bookService.listBooks(page, size, status, keyword));
     }
 }
