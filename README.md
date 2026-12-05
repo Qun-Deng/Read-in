@@ -52,6 +52,8 @@ The `read-in-books` bucket is created lazily on the first upload. The backend ac
 | PUT | `/api/books/{bookId}/progress` | Upsert authenticated EPUB reading progress |
 | GET | `/api/books/{bookId}/progress` | Return the latest authenticated reading progress |
 | POST | `/api/books/{bookId}/sessions` | Append an idempotent authenticated reading session |
+| GET | `/api/reading/stats/summary` | Return authenticated total, today and session statistics |
+| GET | `/api/reading/stats/heatmap?days=30` | Return authenticated daily reading totals |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -77,8 +79,12 @@ Reading progress stores an opaque EPUB CFI and completion percentage. Concurrent
 for last-write-wins conflict resolution. A positive percentage moves `UNREAD` books to `READING`, while 99% or more
 moves the book to `FINISHED`.
 
-Reading sessions accept a client-generated UUID, local start instant and 1-7200 second duration. Retries with the
-same UUID are idempotent, while reusing it with different book, duration or start instant returns HTTP 409.
+Reading sessions accept a client-generated UUID, start instant, local `readDate` and 1-7200 second duration.
+Retries with the same UUID are idempotent, while reusing it with different book, duration, date or start instant
+returns HTTP 409.
+
+Reading statistics are scoped to the authenticated user. Heatmap ranges accept 1-365 days and return active local
+calendar dates in ascending order with summed reading seconds.
 
 ## Tests
 

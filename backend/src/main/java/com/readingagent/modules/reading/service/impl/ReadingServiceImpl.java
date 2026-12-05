@@ -14,11 +14,16 @@ import com.readingagent.modules.reading.model.entity.ReadingProgress;
 import com.readingagent.modules.reading.model.entity.ReadingSession;
 import com.readingagent.modules.reading.model.vo.ReadingProgressVO;
 import com.readingagent.modules.reading.model.vo.ReadingSessionVO;
+import com.readingagent.modules.reading.model.vo.DailyReadingVO;
+import com.readingagent.modules.reading.model.vo.ReadingStatsVO;
 import com.readingagent.modules.reading.service.ReadingService;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -79,26 +84,48 @@ public class ReadingServiceImpl implements ReadingService {
         if (request.startedAt().isAfter(OffsetDateTime.now(ZoneOffset.UTC).plus(MAX_CLOCK_SKEW))) {
             throw new BusinessException("startedAt is too far in the future");
         }
-
-        ReadingSession inserted = sessionMapper.insertIdempotent(
-                userId, bookId, request.clientSessionId(), request.startedAt(),
-                request.startedAt().toLocalDate(), request.durationSeconds());
-        if (inserted != null) {
-            return ReadingSessionVO.from(inserted);
+        if (Math.abs(ChronoUnit.DAYS.between(
+                request.startedAt().toLocalDate(), request.readDate())) > 1) {
+            throw new BusinessException("readDate must be within one day of startedAt");
         }
 
-        ReadingSession existing = sessionMapper.selectByClientSession(
+        Long insertedId = sessionMapper.insertIdempotent(
+                userId, bookId, request.clientSessionId(), request.startedAt(),
+                request.readDate(), request.durationSeconds());
+        ReadingSession stored = sessionMapper.selectByClientSession(
                 userId, request.clientSessionId());
-        if (existing == null) {
+        if (stored == null) {
             throw new IllegalStateException("Conflicting reading session disappeared");
         }
-        boolean sameSession = existing.getBookId().equals(bookId)
-                && existing.getDurationSeconds().equals(request.durationSeconds())
-                && existing.getStartedAt().isEqual(request.startedAt());
-        if (!sameSession) {
+        boolean sameSession = stored.getBookId().equals(bookId)
+                && stored.getDurationSeconds().equals(request.durationSeconds())
+                && stored.getStartedAt().isEqual(request.startedAt())
+                && stored.getReadDate().equals(request.readDate());
+        if (insertedId == null && !sameSession) {
             throw new BusinessException(409, "clientSessionId was already used for another session");
         }
-        return ReadingSessionVO.from(existing);
+        return ReadingSessionVO.from(stored);
+    }
+
+    @Override
+    public ReadingStatsVO getStats() {
+        Long userId = currentUserId();
+        ReadingStatsVO stats = sessionMapper.selectSummary(userId, LocalDate.now());
+        if (stats == null) {
+            return new ReadingStatsVO(0L, 0L, 0L);
+        }
+        return stats;
+    }
+
+    @Override
+    public List<DailyReadingVO> getHeatmap(int days) {
+        if (days < 1 || days > 365) {
+            throw new BusinessException("days must be between 1 and 365");
+        }
+        Long userId = currentUserId();
+        LocalDate endDate = LocalDate.now();
+        LocalDate startDate = endDate.minusDays(days - 1L);
+        return sessionMapper.selectDailyTotals(userId, startDate, endDate);
     }
 
     private void requireOwnedBook(Long userId, Long bookId) {

@@ -117,6 +117,7 @@ class ReadingSessionIntegrationTest {
         return json.writeValueAsString(Map.of(
                 "clientSessionId", clientSessionId.toString(),
                 "startedAt", startedAt.toString(),
+                "readDate", startedAt.toLocalDate().toString(),
                 "durationSeconds", durationSeconds));
     }
 
