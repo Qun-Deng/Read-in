@@ -8,3 +8,9 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+
+jwt:
+  # Base64-encoded random key of at least 32 bytes; no production fallback.
+  secret: ${JWT_SECRET}
+  # Token lifetime in seconds.
+  expiration: ${JWT_EXPIRATION:3600}
