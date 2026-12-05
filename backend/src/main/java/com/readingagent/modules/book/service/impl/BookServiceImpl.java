@@ -11,6 +11,7 @@ import com.readingagent.modules.book.model.ReadingStatus;
 import com.readingagent.modules.book.model.dto.UpdateBookStatusRequest;
 import com.readingagent.modules.book.model.entity.Book;
 import com.readingagent.modules.book.model.vo.BookDownloadUrlVO;
+import com.readingagent.modules.book.model.vo.BookFile;
 import com.readingagent.modules.book.model.vo.BookVO;
 import com.readingagent.modules.book.service.BookService;
 import com.readingagent.modules.book.service.EpubFileValidator;
@@ -121,6 +122,11 @@ public class BookServiceImpl implements BookService {
     }
 
     @Override
+    public BookVO getBook(Long bookId) {
+        return BookVO.from(requireOwnedBook(bookId, currentUserId()));
+    }
+
+    @Override
     public BookVO updateReadingStatus(Long bookId, UpdateBookStatusRequest request) {
         Long userId = currentUserId();
         if (bookId == null || bookId <= 0 || request == null || request.status() == null) {
@@ -181,6 +187,26 @@ public class BookServiceImpl implements BookService {
         }
         return new BookDownloadUrlVO(
                 fileStorageService.createPresignedDownloadUrl(book.getObjectKey()));
+    }
+
+    @Override
+    public BookFile getBookFile(Long bookId) {
+        Book book = requireOwnedBook(bookId, currentUserId());
+        var stored = fileStorageService.download(book.getObjectKey());
+        return new BookFile(stored.stream(), stored.contentLength(), stored.contentType());
+    }
+
+    private Book requireOwnedBook(Long bookId, Long userId) {
+        if (bookId == null || bookId <= 0) {
+            throw bookNotFound();
+        }
+        Book book = bookMapper.selectOne(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (book == null) {
+            throw bookNotFound();
+        }
+        return book;
     }
 
     private void uploadObject(MultipartFile file, String objectKey, ValidatedEpub epub) {
