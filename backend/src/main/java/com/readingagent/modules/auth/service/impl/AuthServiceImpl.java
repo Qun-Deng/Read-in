@@ -2,8 +2,11 @@ package com.readingagent.modules.auth.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.util.JwtUtil;
 import com.readingagent.modules.auth.mapper.UserMapper;
 import com.readingagent.modules.auth.model.dto.RegisterRequest;
+import com.readingagent.modules.auth.model.dto.LoginRequest;
+import com.readingagent.modules.auth.model.vo.LoginResponse;
 import com.readingagent.modules.auth.model.entity.User;
 import com.readingagent.modules.auth.service.AuthService;
 import java.nio.charset.StandardCharsets;
@@ -16,9 +19,26 @@ import org.springframework.stereotype.Service;
 public class AuthServiceImpl implements AuthService {
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(10);
+    private final JwtUtil jwtUtil;
+    private final String dummyPasswordHash = passwordEncoder.encode("invalid-login-placeholder");
 
-    public AuthServiceImpl(UserMapper userMapper) {
+    public AuthServiceImpl(UserMapper userMapper, JwtUtil jwtUtil) {
         this.userMapper = userMapper;
+        this.jwtUtil = jwtUtil;
+    }
+
+    @Override
+    public LoginResponse login(LoginRequest request) {
+        User user = userMapper.selectOne(Wrappers.<User>lambdaQuery()
+                .eq(User::getUsername, request.username()));
+        String hash = user == null ? dummyPasswordHash : user.getPasswordHash();
+        boolean matches = request.password().getBytes(StandardCharsets.UTF_8).length <= 72
+                && passwordEncoder.matches(request.password(), hash);
+        if (!matches || user == null) {
+            throw new BusinessException("\u7528\u6237\u540d\u6216\u5bc6\u7801\u9519\u8bef");
+        }
+        return new LoginResponse(jwtUtil.generateToken(user.getId(), user.getUsername()),
+                user.getId(), user.getUsername(), user.getNickname());
     }
 
     @Override
