@@ -10,6 +10,7 @@ import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.ReadingStatus;
 import com.readingagent.modules.book.model.dto.UpdateBookStatusRequest;
 import com.readingagent.modules.book.model.entity.Book;
+import com.readingagent.modules.book.model.vo.BookDownloadUrlVO;
 import com.readingagent.modules.book.model.vo.BookVO;
 import com.readingagent.modules.book.service.BookService;
 import com.readingagent.modules.book.service.EpubFileValidator;
@@ -159,6 +160,22 @@ public class BookServiceImpl implements BookService {
         if (deleted == 0) {
             throw bookNotFound();
         }
+    }
+
+    @Override
+    public BookDownloadUrlVO getBookDownloadUrl(Long bookId) {
+        Long userId = currentUserId();
+        if (bookId == null || bookId <= 0) {
+            throw bookNotFound();
+        }
+        Book book = bookMapper.selectOne(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (book == null) {
+            throw bookNotFound();
+        }
+        return new BookDownloadUrlVO(
+                fileStorageService.createPresignedDownloadUrl(book.getObjectKey()));
     }
 
     private void uploadObject(MultipartFile file, String objectKey, ValidatedEpub epub) {

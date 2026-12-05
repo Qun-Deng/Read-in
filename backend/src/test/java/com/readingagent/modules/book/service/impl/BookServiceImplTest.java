@@ -10,6 +10,7 @@ import com.readingagent.modules.book.service.EpubFileValidator;
 import com.readingagent.modules.book.service.EpubFileValidator.ValidatedEpub;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.net.URI;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -150,6 +151,28 @@ class BookServiceImplTest {
                 .isInstanceOf(BusinessException.class)
                 .satisfies(exception -> assertThat(((BusinessException) exception).getCode()).isEqualTo(404));
         verify(storage, never()).delete(any());
+    }
+
+    @Test
+    void returnsPresignedUrlOnlyForOwnedBook() {
+        URI url = URI.create("http://localhost:8333/read-in-books/books/42/owned.epub?signature=test");
+        when(bookMapper.selectOne(any())).thenReturn(ownedBook());
+        when(storage.createPresignedDownloadUrl("books/42/owned.epub")).thenReturn(url);
+
+        var result = service.getBookDownloadUrl(99L);
+
+        assertThat(result.url()).isEqualTo(url);
+        verify(storage).createPresignedDownloadUrl("books/42/owned.epub");
+    }
+
+    @Test
+    void rejectsMissingOrUnownedBookBeforePresigning() {
+        when(bookMapper.selectOne(any())).thenReturn(null);
+
+        assertThatThrownBy(() -> service.getBookDownloadUrl(99L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(((BusinessException) exception).getCode()).isEqualTo(404));
+        verify(storage, never()).createPresignedDownloadUrl(any());
     }
 
     private ValidatedEpub validatedEpub() {

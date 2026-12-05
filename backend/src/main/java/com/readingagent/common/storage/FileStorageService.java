@@ -12,5 +12,7 @@ public interface FileStorageService {
 
     void delete(String objectKey);
 
+    URI createPresignedDownloadUrl(String objectKey);
+
     URI createPresignedDownloadUrl(String objectKey, Duration ttl);
 }

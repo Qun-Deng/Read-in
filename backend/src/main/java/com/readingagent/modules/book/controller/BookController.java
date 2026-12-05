@@ -3,6 +3,7 @@ package com.readingagent.modules.book.controller;
 import com.readingagent.common.result.Result;
 import com.readingagent.common.result.PageResult;
 import com.readingagent.modules.book.model.dto.UpdateBookStatusRequest;
+import com.readingagent.modules.book.model.vo.BookDownloadUrlVO;
 import com.readingagent.modules.book.model.vo.BookVO;
 import com.readingagent.modules.book.service.BookService;
 import jakarta.validation.Valid;
@@ -53,5 +54,10 @@ public class BookController {
     public Result<Void> delete(@PathVariable Long id) {
         bookService.deleteBook(id);
         return Result.success();
+    }
+
+    @GetMapping("/{id}/url")
+    public Result<BookDownloadUrlVO> downloadUrl(@PathVariable Long id) {
+        return Result.success(bookService.getBookDownloadUrl(id));
     }
 }

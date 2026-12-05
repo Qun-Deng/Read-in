@@ -48,6 +48,7 @@ The `read-in-books` bucket is created lazily on the first upload. The backend ac
 | GET | `/api/books` | Authenticated paginated bookshelf with `status` and `keyword` filters |
 | PATCH | `/api/books/{id}/status` | Authenticated JSON body with `status` |
 | DELETE | `/api/books/{id}` | Authenticated deletion of the book and stored object |
+| GET | `/api/books/{id}/url` | Authenticated temporary download URL |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -66,6 +67,8 @@ Reading status updates use the book ID and authenticated user ID together. Missi
 user both return HTTP 404 to avoid disclosing ownership.
 Book deletion removes the object from SeaweedFS before deleting the database row. If object deletion fails, the row
 remains available for retry; successful repeated deletes return 404.
+Download URLs are generated on demand with the configured 15-minute lifetime and are never stored in PostgreSQL.
+The configured S3 endpoint must also be reachable from the reader's browser for the signed URL to work.
 
 ## Tests
 

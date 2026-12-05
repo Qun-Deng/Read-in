@@ -97,6 +97,11 @@ public class S3StorageService implements FileStorageService {
     }
 
     @Override
+    public URI createPresignedDownloadUrl(String objectKey) {
+        return createPresignedDownloadUrl(objectKey, defaultPresignedTtl);
+    }
+
+    @Override
     public URI createPresignedDownloadUrl(String objectKey, Duration ttl) {
         validateObjectKey(objectKey);
         Duration effectiveTtl = ttl == null ? defaultPresignedTtl : ttl;
