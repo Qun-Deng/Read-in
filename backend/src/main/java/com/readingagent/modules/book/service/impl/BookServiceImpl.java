@@ -1,0 +1,237 @@
+package com.readingagent.modules.book.service.impl;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.result.PageResult;
+import com.readingagent.common.security.UserContext;
+import com.readingagent.common.storage.FileStorageService;
+import com.readingagent.modules.book.mapper.BookMapper;
+import com.readingagent.modules.book.model.ReadingStatus;
+import com.readingagent.modules.book.model.dto.UpdateBookStatusRequest;
+import com.readingagent.modules.book.model.entity.Book;
+import com.readingagent.modules.book.model.vo.BookDownloadUrlVO;
+import com.readingagent.modules.book.model.vo.BookVO;
+import com.readingagent.modules.book.service.BookService;
+import com.readingagent.modules.book.service.EpubFileValidator;
+import com.readingagent.modules.book.service.EpubFileValidator.ValidatedEpub;
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+
+@Service
+public class BookServiceImpl implements BookService {
+    private static final Logger log = LoggerFactory.getLogger(BookServiceImpl.class);
+    private static final String DUPLICATE_BOOK_MESSAGE =
+            "\u8be5\u4e66\u7c4d\u5df2\u5728\u4e66\u67b6\u4e2d";
+    private static final String BOOK_NOT_FOUND_MESSAGE = "\u4e66\u7c4d\u4e0d\u5b58\u5728";
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_KEYWORD_LENGTH = 100;
+
+    private final BookMapper bookMapper;
+    private final FileStorageService fileStorageService;
+    private final EpubFileValidator epubFileValidator;
+
+    public BookServiceImpl(BookMapper bookMapper,
+                           FileStorageService fileStorageService,
+                           EpubFileValidator epubFileValidator) {
+        this.bookMapper = bookMapper;
+        this.fileStorageService = fileStorageService;
+        this.epubFileValidator = epubFileValidator;
+    }
+
+    @Override
+    public BookVO uploadBook(MultipartFile file) {
+        Long userId = currentUserId();
+
+        ValidatedEpub epub = epubFileValidator.validate(file);
+        Long duplicateCount = bookMapper.selectCount(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getUserId, userId)
+                .eq(Book::getFileHash, epub.fileHash()));
+        if (duplicateCount > 0) {
+            throw duplicateBook();
+        }
+
+        String objectKey = "books/" + userId + "/" + UUID.randomUUID() + ".epub";
+        uploadObject(file, objectKey, epub);
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        Book book = new Book();
+        book.setUserId(userId);
+        book.setTitle(epub.title());
+        book.setOriginalFilename(epub.originalFilename());
+        book.setObjectKey(objectKey);
+        book.setFileHash(epub.fileHash());
+        book.setFileSize(epub.fileSize());
+        book.setContentType(epub.contentType());
+        book.setReadingStatus(ReadingStatus.UNREAD.name());
+        book.setCreatedAt(now);
+        book.setUpdatedAt(now);
+
+        try {
+            bookMapper.insert(book);
+        } catch (DuplicateKeyException exception) {
+            cleanupObject(objectKey);
+            throw duplicateBook();
+        } catch (RuntimeException exception) {
+            cleanupObject(objectKey);
+            throw exception;
+        }
+        if (book.getId() == null) {
+            cleanupObject(objectKey);
+            throw new IllegalStateException("Book insert did not return an ID");
+        }
+        return BookVO.from(book);
+    }
+
+    @Override
+    public PageResult<BookVO> listBooks(int page, int size, String statusValue, String keywordValue) {
+        Long userId = currentUserId();
+        if (page < 1) {
+            throw new BusinessException("page must be at least 1");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new BusinessException("size must be between 1 and 100");
+        }
+        ReadingStatus status = parseStatus(statusValue);
+        String keyword = normalizeKeyword(keywordValue);
+
+        var query = Wrappers.<Book>lambdaQuery()
+                .eq(Book::getUserId, userId)
+                .eq(status != null, Book::getReadingStatus, status == null ? null : status.name())
+                .apply(keyword != null, "title ILIKE {0}", keyword == null ? null : "%" + keyword + "%")
+                .orderByDesc(Book::getCreatedAt)
+                .orderByDesc(Book::getId);
+        Page<Book> result = bookMapper.selectPage(Page.of(page, size), query);
+        List<BookVO> records = result.getRecords().stream().map(BookVO::from).toList();
+        return new PageResult<>(records, page, size, result.getTotal(), result.getPages());
+    }
+
+    @Override
+    public BookVO updateReadingStatus(Long bookId, UpdateBookStatusRequest request) {
+        Long userId = currentUserId();
+        if (bookId == null || bookId <= 0 || request == null || request.status() == null) {
+            throw bookNotFound();
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        int updated = bookMapper.update(null, Wrappers.<Book>lambdaUpdate()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId)
+                .set(Book::getReadingStatus, request.status().name())
+                .set(Book::getUpdatedAt, now));
+        if (updated == 0) {
+            throw bookNotFound();
+        }
+        Book book = bookMapper.selectOne(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (book == null) {
+            throw bookNotFound();
+        }
+        return BookVO.from(book);
+    }
+
+    @Override
+    public void deleteBook(Long bookId) {
+        Long userId = currentUserId();
+        if (bookId == null || bookId <= 0) {
+            throw bookNotFound();
+        }
+        Book book = bookMapper.selectOne(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (book == null) {
+            throw bookNotFound();
+        }
+
+        // Delete storage first so a failed database delete leaves a retryable row, not an orphan file.
+        fileStorageService.delete(book.getObjectKey());
+        int deleted = bookMapper.delete(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (deleted == 0) {
+            throw bookNotFound();
+        }
+    }
+
+    @Override
+    public BookDownloadUrlVO getBookDownloadUrl(Long bookId) {
+        Long userId = currentUserId();
+        if (bookId == null || bookId <= 0) {
+            throw bookNotFound();
+        }
+        Book book = bookMapper.selectOne(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (book == null) {
+            throw bookNotFound();
+        }
+        return new BookDownloadUrlVO(
+                fileStorageService.createPresignedDownloadUrl(book.getObjectKey()));
+    }
+
+    private void uploadObject(MultipartFile file, String objectKey, ValidatedEpub epub) {
+        try (InputStream input = file.getInputStream()) {
+            fileStorageService.upload(objectKey, input, epub.fileSize(), epub.contentType());
+        } catch (IOException exception) {
+            throw new BusinessException("Unable to read EPUB file");
+        } catch (RuntimeException exception) {
+            cleanupObject(objectKey);
+            throw exception;
+        }
+    }
+
+    private void cleanupObject(String objectKey) {
+        try {
+            fileStorageService.delete(objectKey);
+        } catch (RuntimeException cleanupException) {
+            log.error("Unable to clean up orphan object {}", objectKey, cleanupException);
+        }
+    }
+
+    private BusinessException duplicateBook() {
+        return new BusinessException(409, DUPLICATE_BOOK_MESSAGE);
+    }
+
+    private BusinessException bookNotFound() {
+        return new BusinessException(404, BOOK_NOT_FOUND_MESSAGE);
+    }
+
+    private Long currentUserId() {
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw new BusinessException(401, "Unauthorized");
+        }
+        return userId;
+    }
+
+    private ReadingStatus parseStatus(String statusValue) {
+        if (statusValue == null || statusValue.isBlank()) {
+            return null;
+        }
+        try {
+            return ReadingStatus.valueOf(statusValue);
+        } catch (IllegalArgumentException exception) {
+            throw new BusinessException("status must be UNREAD, READING or FINISHED");
+        }
+    }
+
+    private String normalizeKeyword(String keywordValue) {
+        if (keywordValue == null || keywordValue.isBlank()) {
+            return null;
+        }
+        String keyword = keywordValue.trim();
+        if (keyword.length() > MAX_KEYWORD_LENGTH) {
+            throw new BusinessException("keyword must not exceed 100 characters");
+        }
+        return keyword;
+    }
+}
