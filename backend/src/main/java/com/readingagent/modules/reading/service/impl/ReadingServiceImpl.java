@@ -15,6 +15,7 @@ import com.readingagent.modules.reading.model.entity.ReadingSession;
 import com.readingagent.modules.reading.model.vo.ReadingProgressVO;
 import com.readingagent.modules.reading.model.vo.ReadingSessionVO;
 import com.readingagent.modules.reading.model.vo.DailyReadingVO;
+import com.readingagent.modules.reading.model.vo.ReadingSummary;
 import com.readingagent.modules.reading.model.vo.ReadingStatsVO;
 import com.readingagent.modules.reading.service.ReadingService;
 import java.math.BigDecimal;
@@ -110,11 +111,15 @@ public class ReadingServiceImpl implements ReadingService {
     @Override
     public ReadingStatsVO getStats() {
         Long userId = currentUserId();
-        ReadingStatsVO stats = sessionMapper.selectSummary(userId, LocalDate.now());
+        ReadingSummary stats = sessionMapper.selectSummary(userId, LocalDate.now());
+        Long finishedBooks = bookMapper.selectCount(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getUserId, userId)
+                .eq(Book::getReadingStatus, ReadingStatus.FINISHED.name()));
         if (stats == null) {
-            return new ReadingStatsVO(0L, 0L, 0L);
+            return new ReadingStatsVO(0L, 0L, 0L, finishedBooks);
         }
-        return stats;
+        return new ReadingStatsVO(stats.totalSeconds(), stats.todaySeconds(),
+                stats.totalSessions(), finishedBooks);
     }
 
     @Override

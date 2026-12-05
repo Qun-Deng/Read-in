@@ -3,7 +3,7 @@ package com.readingagent.modules.reading.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.readingagent.modules.reading.model.entity.ReadingSession;
 import com.readingagent.modules.reading.model.vo.DailyReadingVO;
-import com.readingagent.modules.reading.model.vo.ReadingStatsVO;
+import com.readingagent.modules.reading.model.vo.ReadingSummary;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -49,7 +49,7 @@ public interface ReadingSessionMapper extends BaseMapper<ReadingSession> {
             FROM reading_sessions
             WHERE user_id = #{userId}
             """)
-    ReadingStatsVO selectSummary(
+    ReadingSummary selectSummary(
             @Param("userId") Long userId,
             @Param("today") LocalDate today);
 

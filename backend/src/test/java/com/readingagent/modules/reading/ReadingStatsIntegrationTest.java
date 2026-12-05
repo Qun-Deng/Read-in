@@ -77,7 +77,8 @@ class ReadingStatsIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalSeconds").value(360))
                 .andExpect(jsonPath("$.data.todaySeconds").value(300))
-                .andExpect(jsonPath("$.data.totalSessions").value(3));
+                .andExpect(jsonPath("$.data.totalSessions").value(3))
+                .andExpect(jsonPath("$.data.finishedBooks").value(0));
 
         var heatmap = mvc.perform(get("/api/reading/stats/heatmap")
                         .param("days", "2")
