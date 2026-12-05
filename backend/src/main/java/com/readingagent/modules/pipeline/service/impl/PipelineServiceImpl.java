@@ -22,6 +22,8 @@ import org.springframework.stereotype.Service;
 public class PipelineServiceImpl implements PipelineService {
     private static final Logger log = LoggerFactory.getLogger(PipelineServiceImpl.class);
     private static final String BOOK_NOT_FOUND_MESSAGE = "\u4e66\u7c4d\u4e0d\u5b58\u5728";
+    private static final String JOB_NOT_FOUND_MESSAGE = "Parse job not found";
+    private static final String RETRY_NOT_ALLOWED_MESSAGE = "Only failed parse jobs can be retried";
 
     private final ParseJobMapper jobMapper;
     private final BookMapper bookMapper;
@@ -65,19 +67,70 @@ public class PipelineServiceImpl implements PipelineService {
     @Override
     public ParseJobVO getStatus(Long bookId) {
         Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+        ParseJob job = findJob(userId, bookId);
+        if (job == null) {
+            throw new BusinessException(404, JOB_NOT_FOUND_MESSAGE);
+        }
+        return ParseJobVO.from(job);
+    }
+
+    @Override
+    public ParseJobVO retry(Long bookId) {
+        Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        int updated = jobMapper.update(null, Wrappers.<ParseJob>lambdaUpdate()
+                .eq(ParseJob::getBookId, bookId)
+                .eq(ParseJob::getUserId, userId)
+                .eq(ParseJob::getStatus, ParseJobStatus.FAILED.name())
+                .set(ParseJob::getStatus, ParseJobStatus.PENDING.name())
+                .set(ParseJob::getTotalChunks, 0)
+                .set(ParseJob::getErrorMessage, null)
+                .set(ParseJob::getStartedAt, null)
+                .set(ParseJob::getFinishedAt, null)
+                .set(ParseJob::getUpdatedAt, now));
+        if (updated == 0) {
+            if (findJob(userId, bookId) == null) {
+                throw new BusinessException(404, JOB_NOT_FOUND_MESSAGE);
+            }
+            throw new BusinessException(409, RETRY_NOT_ALLOWED_MESSAGE);
+        }
+
+        ParseJob job = findJob(userId, bookId);
+        if (job == null) {
+            throw new BusinessException(404, JOB_NOT_FOUND_MESSAGE);
+        }
+        try {
+            producer.publish(new BookParseMessage(bookId, userId, job.getId()));
+        } catch (RuntimeException exception) {
+            log.error("Unable to republish parse job {}", job.getId(), exception);
+            job.setStatus(ParseJobStatus.FAILED.name());
+            job.setErrorMessage("Unable to queue parse job");
+            jobMapper.update(null, Wrappers.<ParseJob>lambdaUpdate()
+                    .eq(ParseJob::getId, job.getId())
+                    .eq(ParseJob::getUserId, userId)
+                    .set(ParseJob::getStatus, ParseJobStatus.FAILED.name())
+                    .set(ParseJob::getErrorMessage, job.getErrorMessage())
+                    .set(ParseJob::getUpdatedAt, now));
+        }
+        return ParseJobVO.from(job);
+    }
+
+    private void requireOwnedBook(Long userId, Long bookId) {
         Long count = bookMapper.selectCount(Wrappers.<Book>lambdaQuery()
                 .eq(Book::getId, bookId)
                 .eq(Book::getUserId, userId));
         if (count == 0) {
             throw new BusinessException(404, BOOK_NOT_FOUND_MESSAGE);
         }
-        ParseJob job = jobMapper.selectOne(Wrappers.<ParseJob>lambdaQuery()
+    }
+
+    private ParseJob findJob(Long userId, Long bookId) {
+        return jobMapper.selectOne(Wrappers.<ParseJob>lambdaQuery()
                 .eq(ParseJob::getBookId, bookId)
                 .eq(ParseJob::getUserId, userId));
-        if (job == null) {
-            throw new BusinessException(404, "Parse job not found");
-        }
-        return ParseJobVO.from(job);
     }
 
     private Long currentUserId() {

@@ -24,6 +24,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -82,6 +83,39 @@ class PipelineStatusIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.message").value("Parse job not found"));
+    }
+
+    @Test
+    void retriesFailedJobOnlyForOwnerAndOnlyOnce() throws Exception {
+        AuthenticatedUser userA = registerAndLogin("pipe_r_a_" + shortId());
+        AuthenticatedUser userB = registerAndLogin("pipe_r_b_" + shortId());
+        Long bookId = seedBook(userA.id(), "Retry book");
+        jdbc.update("""
+                INSERT INTO parse_jobs (
+                    user_id, book_id, status, total_chunks, error_message, attempt_count
+                ) VALUES (?, ?, 'FAILED', 4, 'parser failed', 2)
+                """, userA.id(), bookId);
+
+        mvc.perform(post("/api/books/{bookId}/parse-retry", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token()))
+                .andExpect(status().isNotFound());
+
+        mvc.perform(post("/api/books/{bookId}/parse-retry", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.totalChunks").value(0))
+                .andExpect(jsonPath("$.data.attemptCount").value(2));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT error_message FROM parse_jobs WHERE book_id = ?",
+                String.class, bookId)).isNull();
+
+        mvc.perform(post("/api/books/{bookId}/parse-retry", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(409))
+                .andExpect(jsonPath("$.message").value("Only failed parse jobs can be retried"));
     }
 
     private Long seedBook(Long userId, String title) throws Exception {

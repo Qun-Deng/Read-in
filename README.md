@@ -63,6 +63,7 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | PATCH | `/api/notes/{noteId}` | Update an owned note |
 | DELETE | `/api/notes/{noteId}` | Delete an owned note |
 | GET | `/api/books/{bookId}/parse-status` | Return the authenticated book AI-indexing status |
+| POST | `/api/books/{bookId}/parse-retry` | Retry a failed AI-indexing job for an owned book |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.

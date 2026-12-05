@@ -7,4 +7,6 @@ public interface PipelineService {
     ParseJobVO enqueueBook(Long userId, Long bookId);
 
     ParseJobVO getStatus(Long bookId);
+
+    ParseJobVO retry(Long bookId);
 }
