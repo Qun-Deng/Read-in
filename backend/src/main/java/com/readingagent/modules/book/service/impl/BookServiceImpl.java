@@ -8,6 +8,7 @@ import com.readingagent.common.security.UserContext;
 import com.readingagent.common.storage.FileStorageService;
 import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.ReadingStatus;
+import com.readingagent.modules.book.model.dto.UpdateBookStatusRequest;
 import com.readingagent.modules.book.model.entity.Book;
 import com.readingagent.modules.book.model.vo.BookVO;
 import com.readingagent.modules.book.service.BookService;
@@ -30,6 +31,7 @@ public class BookServiceImpl implements BookService {
     private static final Logger log = LoggerFactory.getLogger(BookServiceImpl.class);
     private static final String DUPLICATE_BOOK_MESSAGE =
             "\u8be5\u4e66\u7c4d\u5df2\u5728\u4e66\u67b6\u4e2d";
+    private static final String BOOK_NOT_FOUND_MESSAGE = "\u4e66\u7c4d\u4e0d\u5b58\u5728";
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_KEYWORD_LENGTH = 100;
 
@@ -112,6 +114,30 @@ public class BookServiceImpl implements BookService {
         return new PageResult<>(records, page, size, result.getTotal(), result.getPages());
     }
 
+    @Override
+    public BookVO updateReadingStatus(Long bookId, UpdateBookStatusRequest request) {
+        Long userId = currentUserId();
+        if (bookId == null || bookId <= 0 || request == null || request.status() == null) {
+            throw bookNotFound();
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        int updated = bookMapper.update(null, Wrappers.<Book>lambdaUpdate()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId)
+                .set(Book::getReadingStatus, request.status().name())
+                .set(Book::getUpdatedAt, now));
+        if (updated == 0) {
+            throw bookNotFound();
+        }
+        Book book = bookMapper.selectOne(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (book == null) {
+            throw bookNotFound();
+        }
+        return BookVO.from(book);
+    }
+
     private void uploadObject(MultipartFile file, String objectKey, ValidatedEpub epub) {
         try (InputStream input = file.getInputStream()) {
             fileStorageService.upload(objectKey, input, epub.fileSize(), epub.contentType());
@@ -133,6 +159,10 @@ public class BookServiceImpl implements BookService {
 
     private BusinessException duplicateBook() {
         return new BusinessException(409, DUPLICATE_BOOK_MESSAGE);
+    }
+
+    private BusinessException bookNotFound() {
+        return new BusinessException(404, BOOK_NOT_FOUND_MESSAGE);
     }
 
     private Long currentUserId() {
