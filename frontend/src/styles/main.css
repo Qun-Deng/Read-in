@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-serif: "Source Han Serif SC", "Noto Serif SC", Georgia, serif;
+  --color-ink-950: #18221d;
+  --color-ink-800: #2d3b34;
+  --color-ink-600: #65736b;
+  --color-ink-400: #98a49d;
+  --color-paper-50: #fbfcf8;
+  --color-paper-100: #f3f4ef;
+  --color-paper-200: #e7e9e2;
+  --color-accent-600: #b84f2a;
+  --color-accent-100: #f5e4dc;
+  --color-sage-600: #4d7662;
+  --color-sage-100: #dfeae2;
+  --color-warning-100: #f6ebc9;
+  --color-danger-100: #f4dddd;
+}
+
+:root {
+  color: #18221d;
+  background: #f3f4ef;
+  font-family: "IBM Plex Sans", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-width: 320px;
+  background:
+    radial-gradient(circle at 90% 4%, rgba(77, 118, 98, 0.08), transparent 28rem),
+    #f3f4ef;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+::selection {
+  color: #18221d;
+  background: #dfeae2;
+}
+
+.focus-ring:focus-visible {
+  outline: 3px solid rgba(77, 118, 98, 0.35);
+  outline-offset: 3px;
+}
+
+.reader-page {
+  font-family: "Source Han Serif SC", "Noto Serif SC", Georgia, serif;
+}
