@@ -108,6 +108,9 @@ when the underlying book is deleted.
 Uploading a book now creates a PENDING parse job and publishes an asynchronous indexing message. Queue publication
 failure leaves the uploaded book intact and marks the parse job FAILED for a later retry.
 
+The pipeline integration suite covers PENDING, PARSING, INDEXING and READY transitions, duplicate-message
+idempotency, ownership isolation and deletion during indexing against real pgvector and SeaweedFS services.
+
 The reading integration suite exercises EPUB upload, progress conflict resolution, automatic book status changes,
 idempotent session reporting, summary and heatmap aggregation, cross-user denial and cascading cleanup.
 
@@ -119,7 +122,7 @@ With Docker running, execute from `backend`:
 .\mvnw.cmd test
 ```
 
-The tests use `@SpringBootTest`, MockMvc and a disposable PostgreSQL Testcontainer, not the local development database.
+The tests use `@SpringBootTest`, MockMvc and disposable PostgreSQL and SeaweedFS Testcontainers, not local services.
 The test JWT key is generated in memory. No `JWT_SECRET` or running Compose database is required for tests.
 Transactional tests roll back automatically; the concurrent-registration test explicitly cleans its user.
 Coverage includes registration, BCrypt, duplicate/concurrent usernames, login, JWT validation, current-user isolation,
