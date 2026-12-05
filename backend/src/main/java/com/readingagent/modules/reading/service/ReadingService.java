@@ -1,11 +1,15 @@
 package com.readingagent.modules.reading.service;
 
 import com.readingagent.modules.reading.model.dto.UpdateProgressRequest;
+import com.readingagent.modules.reading.model.dto.RecordSessionRequest;
 import com.readingagent.modules.reading.model.vo.ReadingProgressVO;
+import com.readingagent.modules.reading.model.vo.ReadingSessionVO;
 
 public interface ReadingService {
 
     ReadingProgressVO updateProgress(Long bookId, UpdateProgressRequest request);
 
     ReadingProgressVO getProgress(Long bookId);
+
+    ReadingSessionVO recordSession(Long bookId, RecordSessionRequest request);
 }

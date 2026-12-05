@@ -7,9 +7,13 @@ import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.ReadingStatus;
 import com.readingagent.modules.book.model.entity.Book;
 import com.readingagent.modules.reading.mapper.ReadingProgressMapper;
+import com.readingagent.modules.reading.mapper.ReadingSessionMapper;
 import com.readingagent.modules.reading.model.dto.UpdateProgressRequest;
+import com.readingagent.modules.reading.model.dto.RecordSessionRequest;
 import com.readingagent.modules.reading.model.entity.ReadingProgress;
+import com.readingagent.modules.reading.model.entity.ReadingSession;
 import com.readingagent.modules.reading.model.vo.ReadingProgressVO;
+import com.readingagent.modules.reading.model.vo.ReadingSessionVO;
 import com.readingagent.modules.reading.service.ReadingService;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -25,10 +29,14 @@ public class ReadingServiceImpl implements ReadingService {
     private static final Duration MAX_CLOCK_SKEW = Duration.ofMinutes(5);
 
     private final ReadingProgressMapper progressMapper;
+    private final ReadingSessionMapper sessionMapper;
     private final BookMapper bookMapper;
 
-    public ReadingServiceImpl(ReadingProgressMapper progressMapper, BookMapper bookMapper) {
+    public ReadingServiceImpl(ReadingProgressMapper progressMapper,
+                              ReadingSessionMapper sessionMapper,
+                              BookMapper bookMapper) {
         this.progressMapper = progressMapper;
+        this.sessionMapper = sessionMapper;
         this.bookMapper = bookMapper;
     }
 
@@ -61,6 +69,36 @@ public class ReadingServiceImpl implements ReadingService {
         requireOwnedBook(userId, bookId);
         ReadingProgress progress = progressMapper.selectOwned(userId, bookId);
         return progress == null ? null : ReadingProgressVO.from(progress);
+    }
+
+    @Override
+    @Transactional
+    public ReadingSessionVO recordSession(Long bookId, RecordSessionRequest request) {
+        Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+        if (request.startedAt().isAfter(OffsetDateTime.now(ZoneOffset.UTC).plus(MAX_CLOCK_SKEW))) {
+            throw new BusinessException("startedAt is too far in the future");
+        }
+
+        ReadingSession inserted = sessionMapper.insertIdempotent(
+                userId, bookId, request.clientSessionId(), request.startedAt(),
+                request.startedAt().toLocalDate(), request.durationSeconds());
+        if (inserted != null) {
+            return ReadingSessionVO.from(inserted);
+        }
+
+        ReadingSession existing = sessionMapper.selectByClientSession(
+                userId, request.clientSessionId());
+        if (existing == null) {
+            throw new IllegalStateException("Conflicting reading session disappeared");
+        }
+        boolean sameSession = existing.getBookId().equals(bookId)
+                && existing.getDurationSeconds().equals(request.durationSeconds())
+                && existing.getStartedAt().isEqual(request.startedAt());
+        if (!sameSession) {
+            throw new BusinessException(409, "clientSessionId was already used for another session");
+        }
+        return ReadingSessionVO.from(existing);
     }
 
     private void requireOwnedBook(Long userId, Long bookId) {

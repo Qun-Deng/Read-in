@@ -51,6 +51,7 @@ The `read-in-books` bucket is created lazily on the first upload. The backend ac
 | GET | `/api/books/{id}/url` | Authenticated temporary download URL |
 | PUT | `/api/books/{bookId}/progress` | Upsert authenticated EPUB reading progress |
 | GET | `/api/books/{bookId}/progress` | Return the latest authenticated reading progress |
+| POST | `/api/books/{bookId}/sessions` | Append an idempotent authenticated reading session |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -75,6 +76,9 @@ The configured S3 endpoint must also be reachable from the reader's browser for 
 Reading progress stores an opaque EPUB CFI and completion percentage. Concurrent updates use client timestamps
 for last-write-wins conflict resolution. A positive percentage moves `UNREAD` books to `READING`, while 99% or more
 moves the book to `FINISHED`.
+
+Reading sessions accept a client-generated UUID, local start instant and 1-7200 second duration. Retries with the
+same UUID are idempotent, while reusing it with different book, duration or start instant returns HTTP 409.
 
 ## Tests
 
