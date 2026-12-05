@@ -1,0 +1,20 @@
+{
+  "identities": [
+    {
+      "name": "read-in-local-development",
+      "credentials": [
+        {
+          "accessKey": "read_in_dev_access",
+          "secretKey": "read_in_dev_secret"
+        }
+      ],
+      "actions": [
+        "Admin",
+        "Read",
+        "Write",
+        "List",
+        "Tagging"
+      ]
+    }
+  ]
+}

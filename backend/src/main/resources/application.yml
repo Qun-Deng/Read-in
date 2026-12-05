@@ -14,3 +14,14 @@ jwt:
   secret: ${JWT_SECRET}
   # Token lifetime in seconds.
   expiration: ${JWT_EXPIRATION:3600}
+
+storage:
+  s3:
+    endpoint: ${S3_ENDPOINT:http://localhost:8333}
+    # Local SeaweedFS credentials only. Override both in non-local environments.
+    access-key: ${S3_ACCESS_KEY:read_in_dev_access}
+    secret-key: ${S3_SECRET_KEY:read_in_dev_secret}
+    bucket: ${S3_BUCKET:read-in-books}
+    region: ${S3_REGION:us-east-1}
+    path-style-access: ${S3_PATH_STYLE_ACCESS:true}
+    presigned-url-ttl: ${S3_PRESIGNED_URL_TTL:15m}

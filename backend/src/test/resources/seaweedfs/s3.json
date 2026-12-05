@@ -1,0 +1,20 @@
+{
+  "identities": [
+    {
+      "name": "read-in-test",
+      "credentials": [
+        {
+          "accessKey": "read_in_test_access",
+          "secretKey": "read_in_test_secret"
+        }
+      ],
+      "actions": [
+        "Admin",
+        "Read",
+        "Write",
+        "List",
+        "Tagging"
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # Read-in
 
-Spring Boot 3 backend with PostgreSQL, MyBatis-Plus, Flyway and JWT authentication.
+Spring Boot 3 backend with PostgreSQL, MyBatis-Plus, Flyway, JWT authentication and S3-compatible object storage.
 
 ## Requirements
 
@@ -13,19 +13,29 @@ Spring Boot 3 backend with PostgreSQL, MyBatis-Plus, Flyway and JWT authenticati
 From the repository root:
 
 ```powershell
-docker compose up -d --wait postgres
+docker compose up -d --wait
 $env:JWT_SECRET = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 cd backend
 .\mvnw.cmd spring-boot:run
 ```
 
-The server listens at `http://localhost:8080`. Flyway creates the `users` table on first startup.
+The server listens at `http://localhost:8080`. Flyway creates the `users` and `books` tables on first startup.
 Keep the same secret across restarts to preserve token validity. Never commit a real secret.
 `JWT_SECRET` is a Base64-encoded random key of at least 32 bytes; `JWT_EXPIRATION` is in seconds (default: 3600).
 
 The Compose defaults are for local development only and expose PostgreSQL only on `127.0.0.1`.
 Override `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` as needed.
 Set matching environment variables in the shell that starts Compose and Spring Boot. A Compose `.env` file is not automatically loaded by Spring Boot.
+
+## Object Storage
+
+SeaweedFS provides the local S3 API at `http://localhost:8333` and persists data in the `seaweedfs_data` volume.
+The port is bound to loopback only. Its development credentials are in `infra/seaweedfs/s3.json` and are not suitable for production.
+Override `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_REGION`, `S3_PATH_STYLE_ACCESS` and
+`S3_PRESIGNED_URL_TTL` for other environments. If credentials change, update both the SeaweedFS JSON identity and the Spring environment.
+
+The `read-in-books` bucket is created lazily on the first upload. The backend accesses storage only through
+`FileStorageService`; SeaweedFS-specific details stay inside `S3StorageService`.
 
 ## Endpoints
 
