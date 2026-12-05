@@ -48,6 +48,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -127,12 +129,28 @@ class BookIntegrationTest {
                 .andExpect(jsonPath("$.data.total").value(1))
                 .andExpect(jsonPath("$.data.records[0].title").value("Owner B"));
 
+        mvc.perform(get("/api/books/{id}", bookA)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.title").value("Owner A"));
+        mvc.perform(get("/api/books/{id}/file", bookA)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "application/epub+zip"))
+                .andExpect(content().bytes(content));
+
         mvc.perform(patch("/api/books/{id}/status", bookA)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("status", "FINISHED"))))
                 .andExpect(status().isNotFound());
         mvc.perform(get("/api/books/{id}/url", bookA)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token()))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/books/{id}", bookA)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token()))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/books/{id}/file", bookA)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token()))
                 .andExpect(status().isNotFound());
         mvc.perform(delete("/api/books/{id}", bookA)

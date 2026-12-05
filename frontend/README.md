@@ -31,3 +31,7 @@ EPUB upload, deletion, status updates, parse-status polling and failed-parse ret
 fetched once for the visible page rather than creating one timer per card.
 
 `npm run test:e2e` expects the Spring Boot API on `http://localhost:8080`; the test creates isolated users and books.
+
+The reader lazy-loads `epub.js` behind `EpubReaderEngine`. It restores CFI progress, saves relocated pages after a
+debounce, records active reading sessions with idempotency keys, persists theme/font preferences locally, and exposes
+the EPUB table of contents without leaking reader-library APIs into the rest of the application.

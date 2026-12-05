@@ -1,5 +1,5 @@
 import { ApiError } from '@/shared/api/api-error'
-import { apiRequest } from '@/shared/api/http'
+import { apiRequest, http } from '@/shared/api/http'
 import type { PageResult } from '@/shared/types/api'
 
 import type { Book, BookListParams, ParseJob, ReadingProgress, ReadingStatus } from './types'
@@ -24,6 +24,13 @@ export const bookApi = {
     })
   },
 
+  get(bookId: number) {
+    return apiRequest<Book>({
+      method: 'GET',
+      url: `/books/${bookId}`,
+    })
+  },
+
   updateStatus(bookId: number, status: ReadingStatus) {
     return apiRequest<Book>({
       method: 'PATCH',
@@ -44,6 +51,14 @@ export const bookApi = {
       method: 'GET',
       url: `/books/${bookId}/url`,
     })
+  },
+
+  async file(bookId: number): Promise<ArrayBuffer> {
+    const response = await http.get<ArrayBuffer>(`/books/${bookId}/file`, {
+      responseType: 'arraybuffer',
+      timeout: 120_000,
+    })
+    return response.data
   },
 
   async parseStatus(bookId: number): Promise<ParseJob | null> {

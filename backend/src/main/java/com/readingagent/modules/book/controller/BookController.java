@@ -7,7 +7,10 @@ import com.readingagent.modules.book.model.vo.BookDownloadUrlVO;
 import com.readingagent.modules.book.model.vo.BookVO;
 import com.readingagent.modules.book.service.BookService;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -43,6 +46,11 @@ public class BookController {
         return Result.success(bookService.listBooks(page, size, status, keyword));
     }
 
+    @GetMapping("/{id}")
+    public Result<BookVO> get(@PathVariable Long id) {
+        return Result.success(bookService.getBook(id));
+    }
+
     @PatchMapping("/{id}/status")
     public Result<BookVO> updateStatus(
             @PathVariable Long id,
@@ -59,5 +67,21 @@ public class BookController {
     @GetMapping("/{id}/url")
     public Result<BookDownloadUrlVO> downloadUrl(@PathVariable Long id) {
         return Result.success(bookService.getBookDownloadUrl(id));
+    }
+
+    @GetMapping("/{id}/file")
+    public ResponseEntity<StreamingResponseBody> file(@PathVariable Long id) {
+        var file = bookService.getBookFile(id);
+        StreamingResponseBody body = output -> {
+            try (file) {
+                file.content().transferTo(output);
+            }
+        };
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(file.contentType()))
+                .contentLength(file.contentLength())
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .header(HttpHeaders.CACHE_CONTROL, "private, max-age=0")
+                .body(body);
     }
 }
