@@ -35,3 +35,6 @@ fetched once for the visible page rather than creating one timer per card.
 The reader lazy-loads `epub.js` behind `EpubReaderEngine`. It restores CFI progress, saves relocated pages after a
 debounce, records active reading sessions with idempotency keys, persists theme/font preferences locally, and exposes
 the EPUB table of contents without leaking reader-library APIs into the rest of the application.
+
+The notes center searches across books, edits/deletes existing notes and exports the active filtered page as Markdown.
+The statistics page combines summary metrics, finished-book counts and a locally date-filled reading heatmap.
