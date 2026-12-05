@@ -86,6 +86,9 @@ returns HTTP 409.
 Reading statistics are scoped to the authenticated user. Heatmap ranges accept 1-365 days and return active local
 calendar dates in ascending order with summed reading seconds.
 
+The reading integration suite exercises EPUB upload, progress conflict resolution, automatic book status changes,
+idempotent session reporting, summary and heatmap aggregation, cross-user denial and cascading cleanup.
+
 ## Tests
 
 With Docker running, execute from `backend`:
