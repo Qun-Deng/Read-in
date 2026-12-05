@@ -6,6 +6,7 @@ Spring Boot 3 backend with PostgreSQL, MyBatis-Plus, Flyway, JWT authentication 
 
 - JDK 21 (set `JAVA_HOME` to the JDK).
 - Docker with Linux containers running.
+- RabbitMQ is included in Docker Compose; its management console is available at `http://localhost:15672`.
 - Maven is provided by `backend/mvnw` and `backend/mvnw.cmd`.
 
 ## Run Locally (PowerShell)
@@ -37,6 +38,9 @@ Override `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_REGIO
 The `read-in-books` bucket is created lazily on the first upload. The backend accesses storage only through
 `FileStorageService`; SeaweedFS-specific details stay inside `S3StorageService`.
 
+RabbitMQ provides durable parse and dead-letter queues for asynchronous book indexing. Local management credentials
+default to `read_in_rabbit` / `local_dev_only` and must be overridden outside local development.
+
 ## Endpoints
 
 | Method | Path | Request |
@@ -58,6 +62,8 @@ The `read-in-books` bucket is created lazily on the first upload. The backend ac
 | GET | `/api/books/{bookId}/notes` | Page through private notes for an owned book |
 | PATCH | `/api/notes/{noteId}` | Update an owned note |
 | DELETE | `/api/notes/{noteId}` | Delete an owned note |
+| GET | `/api/books/{bookId}/parse-status` | Return the authenticated book AI-indexing status |
+| POST | `/api/books/{bookId}/parse-retry` | Retry a failed AI-indexing job for an owned book |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -99,6 +105,12 @@ Notes that do not belong to the current user return HTTP 404 for update or delet
 The note integration suite covers full note lifecycle, two-user authorization, book ownership and cascading cleanup
 when the underlying book is deleted.
 
+Uploading a book now creates a PENDING parse job and publishes an asynchronous indexing message. Queue publication
+failure leaves the uploaded book intact and marks the parse job FAILED for a later retry.
+
+The pipeline integration suite covers PENDING, PARSING, INDEXING and READY transitions, duplicate-message
+idempotency, ownership isolation and deletion during indexing against real pgvector and SeaweedFS services.
+
 The reading integration suite exercises EPUB upload, progress conflict resolution, automatic book status changes,
 idempotent session reporting, summary and heatmap aggregation, cross-user denial and cascading cleanup.
 
@@ -110,7 +122,7 @@ With Docker running, execute from `backend`:
 .\mvnw.cmd test
 ```
 
-The tests use `@SpringBootTest`, MockMvc and a disposable PostgreSQL Testcontainer, not the local development database.
+The tests use `@SpringBootTest`, MockMvc and disposable PostgreSQL and SeaweedFS Testcontainers, not local services.
 The test JWT key is generated in memory. No `JWT_SECRET` or running Compose database is required for tests.
 Transactional tests roll back automatically; the concurrent-registration test explicitly cleans its user.
 Coverage includes registration, BCrypt, duplicate/concurrent usernames, login, JWT validation, current-user isolation,

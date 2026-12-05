@@ -12,6 +12,47 @@ spring:
     multipart:
       max-file-size: 20MB
       max-request-size: 21MB
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:read_in_rabbit}
+    password: ${RABBITMQ_PASSWORD:local_dev_only}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        acknowledge-mode: auto
+        default-requeue-rejected: false
+        concurrency: 1
+        max-concurrency: 1
+        prefetch: 1
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
+          max-interval: 10s
+  ai:
+    openai:
+      api-key: ${OPENAI_API_KEY:local-not-configured}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      embedding:
+        options:
+          model: ${EMBEDDING_MODEL:text-embedding-3-small}
+
+pipeline:
+  rabbit:
+    initialize-on-startup: ${PIPELINE_RABBIT_INIT:true}
+  worker:
+    enabled: ${PIPELINE_WORKER_ENABLED:true}
+  messaging:
+    enabled: ${PIPELINE_MESSAGING_ENABLED:true}
+  embedding:
+    expected-dimensions: ${EMBEDDING_DIMENSIONS:1536}
+    batch-size: ${EMBEDDING_BATCH_SIZE:20}
+    model: ${EMBEDDING_MODEL:text-embedding-3-small}
+    pipeline-version: ${PIPELINE_VERSION:v1}
 
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.

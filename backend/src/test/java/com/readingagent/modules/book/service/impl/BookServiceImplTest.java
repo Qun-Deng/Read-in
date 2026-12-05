@@ -8,6 +8,7 @@ import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.entity.Book;
 import com.readingagent.modules.book.service.EpubFileValidator;
 import com.readingagent.modules.book.service.EpubFileValidator.ValidatedEpub;
+import com.readingagent.modules.pipeline.service.PipelineService;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.URI;
@@ -36,6 +37,7 @@ class BookServiceImplTest {
     private BookMapper bookMapper;
     private FileStorageService storage;
     private EpubFileValidator validator;
+    private PipelineService pipelineService;
     private MultipartFile file;
     private BookServiceImpl service;
 
@@ -44,8 +46,9 @@ class BookServiceImplTest {
         bookMapper = mock(BookMapper.class);
         storage = mock(FileStorageService.class);
         validator = mock(EpubFileValidator.class);
+        pipelineService = mock(PipelineService.class);
         file = mock(MultipartFile.class);
-        service = new BookServiceImpl(bookMapper, storage, validator);
+        service = new BookServiceImpl(bookMapper, storage, validator, pipelineService);
         UserContext.setUserId(42L);
     }
 
@@ -79,6 +82,7 @@ class BookServiceImplTest {
         assertThat(result.status()).isEqualTo("UNREAD");
         verify(storage).upload(eq(saved.getObjectKey()), any(InputStream.class), eq(3L),
                 eq("application/epub+zip"));
+        verify(pipelineService).enqueueBook(42L, 99L);
     }
 
     @Test

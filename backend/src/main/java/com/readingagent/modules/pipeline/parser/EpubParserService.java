@@ -1,0 +1,267 @@
+package com.readingagent.modules.pipeline.parser;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.jsoup.Jsoup;
+import org.springframework.stereotype.Component;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+import org.xml.sax.InputSource;
+import org.xml.sax.helpers.DefaultHandler;
+
+@Component
+public class EpubParserService {
+    private static final long MAX_INPUT_BYTES = 20L * 1024 * 1024;
+    private static final int MAX_CONTAINER_XML_BYTES = 1024 * 1024;
+    private static final int MAX_OPF_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_CHAPTER_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_TOTAL_TEXT_CHARS = 10 * 1024 * 1024;
+    private static final int MAX_ZIP_ENTRIES = 10_000;
+    private static final int MAX_SPINE_ITEMS = 500;
+    private static final int CHUNK_SIZE = 500;
+    private static final int CHUNK_OVERLAP = 50;
+    private static final int EXCERPT_CHARS = 50;
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Pattern EXCESS_NEWLINES = Pattern.compile("\\n{2,}");
+
+    public List<ParsedChunk> parse(InputStream inputStream) {
+        Path tempFile = null;
+        try {
+            tempFile = Files.createTempFile("reading-agent-epub-", ".epub");
+            copyBounded(inputStream, tempFile);
+            try (ZipFile zip = new ZipFile(tempFile.toFile())) {
+                validateEntryCount(zip);
+                String opfPath = resolvePackageDocument(zip);
+                return parseSpine(zip, opfPath);
+            }
+        } catch (EpubParseException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new EpubParseException("Unable to parse EPUB", exception);
+        } finally {
+            if (tempFile != null) {
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException ignored) {
+                    // Temporary parser files are safe to leave for OS cleanup.
+                }
+            }
+        }
+    }
+
+    private void copyBounded(InputStream inputStream, Path tempFile) throws IOException {
+        try (InputStream input = inputStream;
+             OutputStream output = Files.newOutputStream(tempFile, StandardOpenOption.TRUNCATE_EXISTING)) {
+            byte[] buffer = new byte[8192];
+            long total = 0;
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                total += read;
+                if (total > MAX_INPUT_BYTES) {
+                    throw new EpubParseException("EPUB exceeds the 20 MB parser limit");
+                }
+                output.write(buffer, 0, read);
+            }
+        }
+    }
+
+    private void validateEntryCount(ZipFile zip) {
+        int count = 0;
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+            entries.nextElement();
+            if (++count > MAX_ZIP_ENTRIES) {
+                throw new EpubParseException("EPUB contains too many ZIP entries");
+            }
+        }
+    }
+
+    private String resolvePackageDocument(ZipFile zip) throws Exception {
+        byte[] container = readEntry(zip, "META-INF/container.xml", MAX_CONTAINER_XML_BYTES);
+        var document = parseSecureXml(container);
+        NodeList rootfiles = document.getElementsByTagNameNS("*", "rootfile");
+        for (int i = 0; i < rootfiles.getLength(); i++) {
+            String fullPath = ((Element) rootfiles.item(i)).getAttribute("full-path");
+            if (!fullPath.isBlank()) {
+                return sanitizeZipPath(fullPath);
+            }
+        }
+        throw new EpubParseException("EPUB package document was not found");
+    }
+
+    private List<ParsedChunk> parseSpine(ZipFile zip, String opfPath) throws Exception {
+        byte[] opf = readEntry(zip, opfPath, MAX_OPF_BYTES);
+        var document = parseSecureXml(opf);
+
+        Map<String, ManifestItem> manifest = new HashMap<>();
+        NodeList items = document.getElementsByTagNameNS("*", "item");
+        for (int i = 0; i < items.getLength(); i++) {
+            Element item = (Element) items.item(i);
+            manifest.put(item.getAttribute("id"), new ManifestItem(
+                    item.getAttribute("href"), item.getAttribute("media-type")));
+        }
+
+        String opfDirectory = directoryOf(opfPath);
+        List<ParsedChunk> chunks = new ArrayList<>();
+        int totalTextChars = 0;
+        int globalChunkIndex = 0;
+        int spineIndex = 0;
+        NodeList itemRefs = document.getElementsByTagNameNS("*", "itemref");
+        for (int i = 0; i < itemRefs.getLength(); i++) {
+            if (++spineIndex > MAX_SPINE_ITEMS) {
+                throw new EpubParseException("EPUB spine exceeds the chapter limit");
+            }
+            String idRef = ((Element) itemRefs.item(i)).getAttribute("idref");
+            ManifestItem item = manifest.get(idRef);
+            if (item == null || !isHtml(item.mediaType())) {
+                continue;
+            }
+
+            String entryPath = resolveRelativePath(opfDirectory, item.href());
+            byte[] htmlBytes = readEntry(zip, entryPath, MAX_CHAPTER_BYTES);
+            String html = new String(htmlBytes, StandardCharsets.UTF_8);
+            var htmlDocument = Jsoup.parse(html, "", org.jsoup.parser.Parser.htmlParser());
+            htmlDocument.select("script, style, noscript, svg, iframe, object, embed").remove();
+            String chapterTitle = chapterTitle(htmlDocument, spineIndex);
+            String text = extractText(htmlDocument);
+            if (text.isBlank()) {
+                continue;
+            }
+            totalTextChars += text.length();
+            if (totalTextChars > MAX_TOTAL_TEXT_CHARS) {
+                throw new EpubParseException("EPUB extracted text exceeds the 10 MB limit");
+            }
+
+            for (String chunk : splitWithOverlap(text)) {
+                SourceAnchor anchor = new SourceAnchor(chapterTitle, spineIndex,
+                        globalChunkIndex, excerpt(chunk));
+                chunks.add(new ParsedChunk(globalChunkIndex++, chapterTitle, chunk, anchor));
+            }
+        }
+        if (chunks.isEmpty()) {
+            throw new EpubParseException("EPUB contains no readable chapters");
+        }
+        return chunks;
+    }
+
+    private byte[] readEntry(ZipFile zip, String path, int maxBytes) throws IOException {
+        ZipEntry entry = zip.getEntry(path);
+        if (entry == null || entry.isDirectory()) {
+            throw new EpubParseException("EPUB entry was not found: " + path);
+        }
+        try (InputStream input = zip.getInputStream(entry)) {
+            byte[] bytes = input.readNBytes(maxBytes + 1);
+            if (bytes.length > maxBytes) {
+                throw new EpubParseException("EPUB entry exceeds the parser limit: " + path);
+            }
+            return bytes;
+        }
+    }
+
+    private org.w3c.dom.Document parseSecureXml(byte[] content) throws Exception {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+        factory.setXIncludeAware(false);
+        factory.setExpandEntityReferences(false);
+        var builder = factory.newDocumentBuilder();
+        builder.setErrorHandler(new DefaultHandler());
+        builder.setEntityResolver((publicId, systemId) -> new InputSource(new ByteArrayInputStream(new byte[0])));
+        return builder.parse(new ByteArrayInputStream(content));
+    }
+
+    private boolean isHtml(String mediaType) {
+        return "application/xhtml+xml".equalsIgnoreCase(mediaType)
+                || "text/html".equalsIgnoreCase(mediaType);
+    }
+
+    private String chapterTitle(org.jsoup.nodes.Document document, int spineIndex) {
+        String title = document.selectFirst("h1, h2, h3, title") == null
+                ? "" : document.selectFirst("h1, h2, h3, title").text().trim();
+        if (title.isBlank()) {
+            title = "Chapter " + spineIndex;
+        }
+        return title.length() > 255 ? title.substring(0, 255) : title;
+    }
+
+    private String extractText(org.jsoup.nodes.Document document) {
+        var blocks = document.select("h1, h2, h3, h4, p, li, blockquote, pre");
+        String raw = blocks.isEmpty() ? document.text() : String.join("\n", blocks.eachText());
+        String normalized = WHITESPACE.matcher(raw.replace('\u00a0', ' ')).replaceAll(" ").trim();
+        return EXCESS_NEWLINES.matcher(normalized).replaceAll("\n");
+    }
+
+    private List<String> splitWithOverlap(String text) {
+        List<String> chunks = new ArrayList<>();
+        int start = 0;
+        while (start < text.length()) {
+            int end = Math.min(start + CHUNK_SIZE, text.length());
+            if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) {
+                end--;
+            }
+            String chunk = text.substring(start, end).trim();
+            if (!chunk.isEmpty()) {
+                chunks.add(chunk);
+            }
+            if (end >= text.length()) {
+                break;
+            }
+            start = Math.max(start + 1, end - CHUNK_OVERLAP);
+        }
+        return chunks;
+    }
+
+    private String excerpt(String content) {
+        int end = content.offsetByCodePoints(0, Math.min(EXCERPT_CHARS, content.codePointCount(0, content.length())));
+        return content.substring(0, end);
+    }
+
+    private String sanitizeZipPath(String path) {
+        String normalized = path.replace('\\', '/');
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+        if (normalized.isBlank() || normalized.contains("..")) {
+            throw new EpubParseException("EPUB contains an unsafe package path");
+        }
+        return normalized;
+    }
+
+    private String resolveRelativePath(String baseDirectory, String href) {
+        String normalized = java.nio.file.Paths.get(baseDirectory, href).normalize()
+                .toString().replace('\\', '/');
+        if (normalized.startsWith("../") || normalized.contains("/../") || normalized.startsWith("/")) {
+            throw new EpubParseException("EPUB contains an unsafe chapter path");
+        }
+        return normalized;
+    }
+
+    private String directoryOf(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash < 0 ? "" : path.substring(0, slash + 1);
+    }
+
+    private record ManifestItem(String href, String mediaType) {
+    }
+}
