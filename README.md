@@ -54,6 +54,7 @@ The `read-in-books` bucket is created lazily on the first upload. The backend ac
 | POST | `/api/books/{bookId}/sessions` | Append an idempotent authenticated reading session |
 | GET | `/api/reading/stats/summary` | Return authenticated total, today and session statistics |
 | GET | `/api/reading/stats/heatmap?days=30` | Return authenticated daily reading totals |
+| POST | `/api/books/{bookId}/notes` | Create a private note on an owned book |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -85,6 +86,9 @@ returns HTTP 409.
 
 Reading statistics are scoped to the authenticated user. Heatmap ranges accept 1-365 days and return active local
 calendar dates in ascending order with summed reading seconds.
+
+Reading notes are private, user-owned records attached to a book. A note may include an optional EPUB CFI and quoted
+text, with a required note body. Book ownership is checked before creation.
 
 The reading integration suite exercises EPUB upload, progress conflict resolution, automatic book status changes,
 idempotent session reporting, summary and heatmap aggregation, cross-user denial and cascading cleanup.
