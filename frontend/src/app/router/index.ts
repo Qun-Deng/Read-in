@@ -37,6 +37,12 @@ const routes: RouteRecordRaw[] = [
     ],
   },
   {
+    path: '/read/:bookId',
+    name: 'reader',
+    component: () => import('@/features/reader/ReaderPage.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
     path: '/:pathMatch(.*)*',
     name: 'not-found',
     component: () => import('@/shared/components/NotFoundPage.vue'),

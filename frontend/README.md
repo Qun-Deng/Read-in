@@ -25,3 +25,9 @@ Set `VITE_API_BASE_URL` only when the API is served from a different origin.
 - `src/features/stats`: reading statistics
 
 Authentication is hydrated from `/api/auth/me`; a `401` clears the persisted session once and returns to the login route.
+
+The library connects to the real bookshelf endpoints and supports paginated title search, reading-status filters,
+EPUB upload, deletion, status updates, parse-status polling and failed-parse retries. Parse and progress details are
+fetched once for the visible page rather than creating one timer per card.
+
+`npm run test:e2e` expects the Spring Boot API on `http://localhost:8080`; the test creates isolated users and books.
