@@ -96,6 +96,9 @@ Note lists are one-based, default to 20 items and return newest notes first.
 Patch requests leave omitted fields unchanged; sending an empty string clears optional CFI or quote fields.
 Notes that do not belong to the current user return HTTP 404 for update or deletion.
 
+The note integration suite covers full note lifecycle, two-user authorization, book ownership and cascading cleanup
+when the underlying book is deleted.
+
 The reading integration suite exercises EPUB upload, progress conflict resolution, automatic book status changes,
 idempotent session reporting, summary and heatmap aggregation, cross-user denial and cascading cleanup.
 
