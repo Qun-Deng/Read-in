@@ -44,6 +44,10 @@ spring:
 pipeline:
   rabbit:
     initialize-on-startup: ${PIPELINE_RABBIT_INIT:true}
+  worker:
+    enabled: ${PIPELINE_WORKER_ENABLED:true}
+  messaging:
+    enabled: ${PIPELINE_MESSAGING_ENABLED:true}
   embedding:
     expected-dimensions: ${EMBEDDING_DIMENSIONS:1536}
     batch-size: ${EMBEDDING_BATCH_SIZE:20}

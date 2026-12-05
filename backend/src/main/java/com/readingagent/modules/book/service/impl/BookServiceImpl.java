@@ -15,6 +15,7 @@ import com.readingagent.modules.book.model.vo.BookVO;
 import com.readingagent.modules.book.service.BookService;
 import com.readingagent.modules.book.service.EpubFileValidator;
 import com.readingagent.modules.book.service.EpubFileValidator.ValidatedEpub;
+import com.readingagent.modules.pipeline.service.PipelineService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.OffsetDateTime;
@@ -39,13 +40,16 @@ public class BookServiceImpl implements BookService {
     private final BookMapper bookMapper;
     private final FileStorageService fileStorageService;
     private final EpubFileValidator epubFileValidator;
+    private final PipelineService pipelineService;
 
     public BookServiceImpl(BookMapper bookMapper,
                            FileStorageService fileStorageService,
-                           EpubFileValidator epubFileValidator) {
+                           EpubFileValidator epubFileValidator,
+                           PipelineService pipelineService) {
         this.bookMapper = bookMapper;
         this.fileStorageService = fileStorageService;
         this.epubFileValidator = epubFileValidator;
+        this.pipelineService = pipelineService;
     }
 
     @Override
@@ -89,6 +93,7 @@ public class BookServiceImpl implements BookService {
             cleanupObject(objectKey);
             throw new IllegalStateException("Book insert did not return an ID");
         }
+        pipelineService.enqueueBook(userId, book.getId());
         return BookVO.from(book);
     }
 

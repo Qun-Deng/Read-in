@@ -62,6 +62,7 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | GET | `/api/books/{bookId}/notes` | Page through private notes for an owned book |
 | PATCH | `/api/notes/{noteId}` | Update an owned note |
 | DELETE | `/api/notes/{noteId}` | Delete an owned note |
+| GET | `/api/books/{bookId}/parse-status` | Return the authenticated book AI-indexing status |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -102,6 +103,9 @@ Notes that do not belong to the current user return HTTP 404 for update or delet
 
 The note integration suite covers full note lifecycle, two-user authorization, book ownership and cascading cleanup
 when the underlying book is deleted.
+
+Uploading a book now creates a PENDING parse job and publishes an asynchronous indexing message. Queue publication
+failure leaves the uploaded book intact and marks the parse job FAILED for a later retry.
 
 The reading integration suite exercises EPUB upload, progress conflict resolution, automatic book status changes,
 idempotent session reporting, summary and heatmap aggregation, cross-user denial and cascading cleanup.
