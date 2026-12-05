@@ -25,6 +25,7 @@
     "@playwright/test": "^1.57.0",
     "@vitejs/plugin-vue": "^6.0.2",
     "@vue/test-utils": "^2.4.6",
+    "fflate": "^0.8.2",
     "jsdom": "^27.2.0",
     "tailwindcss": "^4.1.17",
     "typescript": "~5.9.3",
