@@ -83,3 +83,5 @@ The test JWT key is generated in memory. No `JWT_SECRET` or running Compose data
 Transactional tests roll back automatically; the concurrent-registration test explicitly cleans its user.
 Coverage includes registration, BCrypt, duplicate/concurrent usernames, login, JWT validation, current-user isolation,
 EPUB structure validation, SHA-256 deduplication and upload rollback cleanup.
+The book integration suite also exercises the complete upload, listing, status, download URL and deletion lifecycle
+for two users, including duplicate-content rules and cross-user authorization failures.
