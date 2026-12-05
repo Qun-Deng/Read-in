@@ -12,6 +12,7 @@ import com.readingagent.modules.note.model.dto.CreateNoteRequest;
 import com.readingagent.modules.note.model.dto.UpdateNoteRequest;
 import com.readingagent.modules.note.model.entity.ReadingNote;
 import com.readingagent.modules.note.model.vo.NoteVO;
+import com.readingagent.modules.note.model.vo.NoteWithBookVO;
 import com.readingagent.modules.note.service.NoteService;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -71,6 +72,19 @@ public class NoteServiceImpl implements NoteService {
                         .orderByDesc(ReadingNote::getId));
         List<NoteVO> records = result.getRecords().stream().map(NoteVO::from).toList();
         return new PageResult<>(records, page, size, result.getTotal(), result.getPages());
+    }
+
+    @Override
+    public PageResult<NoteWithBookVO> listAllNotes(int page, int size, String keywordValue, Long bookId) {
+        Long userId = currentUserId();
+        validatePagination(page, size);
+        if (bookId != null && bookId <= 0) {
+            throw new BusinessException("bookId must be positive");
+        }
+        String keyword = normalizeKeyword(keywordValue);
+        Page<NoteWithBookVO> result = noteMapper.selectGlobalPage(
+                Page.of(page, size), userId, bookId, keyword);
+        return new PageResult<>(result.getRecords(), page, size, result.getTotal(), result.getPages());
     }
 
     @Override
@@ -137,6 +151,26 @@ public class NoteServiceImpl implements NoteService {
         if (count == 0) {
             throw bookNotFound();
         }
+    }
+
+    private void validatePagination(int page, int size) {
+        if (page < 1) {
+            throw new BusinessException("page must be at least 1");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new BusinessException("size must be between 1 and 100");
+        }
+    }
+
+    private String normalizeKeyword(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String normalized = value.trim();
+        if (normalized.length() > 100) {
+            throw new BusinessException("keyword must not exceed 100 characters");
+        }
+        return normalized;
     }
 
     private String normalizeOptional(String value) {

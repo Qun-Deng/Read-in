@@ -94,6 +94,44 @@ class NoteListIntegrationTest {
                 .andExpect(status().isBadRequest());
         mvc.perform(get("/api/books/{bookId}/notes", bookId))
                 .andExpect(status().isUnauthorized());
+
+        Long secondBook = seedBook(userA.id(), "Second notes book");
+        createNote(userA.token(), secondBook, "Across books");
+        Long otherBook = seedBook(userB.id(), "Other user's book");
+        createNote(userB.token(), otherBook, "Private other note");
+
+        mvc.perform(get("/api/notes")
+                        .param("page", "1")
+                        .param("size", "2")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(4))
+                .andExpect(jsonPath("$.data.records[0].bookTitle").value("Second notes book"))
+                .andExpect(jsonPath("$.data.records[0].content").value("Across books"));
+
+        mvc.perform(get("/api/notes")
+                        .param("keyword", "Third")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].content").value("Third"));
+
+        mvc.perform(get("/api/notes")
+                        .param("bookId", secondBook.toString())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].bookId").value(secondBook));
+
+        mvc.perform(get("/api/notes")
+                        .param("keyword", "Private other")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+        mvc.perform(get("/api/notes")
+                        .param("bookId", "0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
+                .andExpect(status().isBadRequest());
     }
 
     private void createNote(String token, Long bookId, String content) throws Exception {

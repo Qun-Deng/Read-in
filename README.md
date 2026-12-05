@@ -62,6 +62,7 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | GET | `/api/reading/stats/heatmap?days=30` | Return authenticated daily reading totals |
 | POST | `/api/books/{bookId}/notes` | Create a private note on an owned book |
 | GET | `/api/books/{bookId}/notes` | Page through private notes for an owned book |
+| GET | `/api/notes` | Search all authenticated notes across books |
 | PATCH | `/api/notes/{noteId}` | Update an owned note |
 | DELETE | `/api/notes/{noteId}` | Delete an owned note |
 | GET | `/api/books/{bookId}/parse-status` | Return the authenticated book AI-indexing status |
