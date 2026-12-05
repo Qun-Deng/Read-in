@@ -1,0 +1,143 @@
+package com.readingagent.modules.note;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.jsonwebtoken.Jwts;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.UUID;
+import javax.crypto.SecretKey;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Testcontainers
+@Transactional
+class NoteCreateIntegrationTest {
+    private static final SecretKey JWT_KEY = Jwts.SIG.HS256.key().build();
+
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17");
+
+    @DynamicPropertySource
+    static void jwtProperties(DynamicPropertyRegistry registry) {
+        registry.add("jwt.secret", () -> Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()));
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+
+    @Test
+    void createsOwnedNotesAndRejectsInvalidOrForeignBookRequests() throws Exception {
+        AuthenticatedUser userA = registerAndLogin("note_a_" + shortId());
+        AuthenticatedUser userB = registerAndLogin("note_b_" + shortId());
+        Long bookId = seedBook(userA.id(), "Note book");
+
+        mvc.perform(post("/api/books/{bookId}/notes", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(noteBody("epubcfi(/6/14)", "Quoted text", "My thought")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bookId").value(bookId))
+                .andExpect(jsonPath("$.data.cfi").value("epubcfi(/6/14)"))
+                .andExpect(jsonPath("$.data.quote").value("Quoted text"))
+                .andExpect(jsonPath("$.data.content").value("My thought"))
+                .andExpect(jsonPath("$.data.userId").doesNotExist());
+
+        var stored = jdbc.queryForMap(
+                "SELECT user_id, cfi, quote, content FROM reading_notes WHERE book_id = ?", bookId);
+        assertThat(stored.get("user_id")).isEqualTo(userA.id());
+        assertThat(stored.get("cfi")).isEqualTo("epubcfi(/6/14)");
+        assertThat(stored.get("quote")).isEqualTo("Quoted text");
+        assertThat(stored.get("content")).isEqualTo("My thought");
+
+        mvc.perform(post("/api/books/{bookId}/notes", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(noteBody(null, null, "Foreign note")))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/books/{bookId}/notes", bookId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(noteBody(null, null, "Unauthenticated")))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/books/{bookId}/notes", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(noteBody(null, null, "   ")))
+                .andExpect(status().isBadRequest());
+    }
+
+    private String noteBody(String cfi, String quote, String content) throws Exception {
+        var body = new java.util.LinkedHashMap<String, Object>();
+        body.put("content", content);
+        if (cfi != null) {
+            body.put("cfi", cfi);
+        }
+        if (quote != null) {
+            body.put("quote", quote);
+        }
+        return json.writeValueAsString(body);
+    }
+
+    private Long seedBook(Long userId, String title) throws Exception {
+        return jdbc.queryForObject("""
+                INSERT INTO books (
+                    user_id, title, original_filename, object_key, file_hash,
+                    file_size, content_type, reading_status
+                ) VALUES (?, ?, ?, ?, ?, 1024, 'application/epub+zip', 'UNREAD')
+                RETURNING id
+                """,
+                Long.class, userId, title, title + ".epub",
+                "books/" + userId + "/" + UUID.randomUUID() + ".epub",
+                sha256(userId + ":" + title));
+    }
+
+    private AuthenticatedUser registerAndLogin(String username) throws Exception {
+        String body = json.writeValueAsString(Map.of(
+                "username", username,
+                "password", "password123"));
+        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        var response = mvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andReturn();
+        var data = json.readTree(response.getResponse().getContentAsByteArray()).path("data");
+        return new AuthenticatedUser(data.path("userId").asLong(), data.path("token").asText());
+    }
+
+    private String sha256(String value) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(value.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private String shortId() {
+        return UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    private record AuthenticatedUser(Long id, String token) {
+    }
+}
