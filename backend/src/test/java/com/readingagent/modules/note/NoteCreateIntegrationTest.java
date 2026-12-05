@@ -39,7 +39,7 @@ class NoteCreateIntegrationTest {
 
     @Container
     @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17");
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("pgvector/pgvector:pg17");
 
     @DynamicPropertySource
     static void jwtProperties(DynamicPropertyRegistry registry) {
