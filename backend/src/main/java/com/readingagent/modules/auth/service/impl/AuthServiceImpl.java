@@ -3,10 +3,12 @@ package com.readingagent.modules.auth.service.impl;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.util.JwtUtil;
+import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.auth.mapper.UserMapper;
 import com.readingagent.modules.auth.model.dto.RegisterRequest;
 import com.readingagent.modules.auth.model.dto.LoginRequest;
 import com.readingagent.modules.auth.model.vo.LoginResponse;
+import com.readingagent.modules.auth.model.vo.UserInfoVO;
 import com.readingagent.modules.auth.model.entity.User;
 import com.readingagent.modules.auth.service.AuthService;
 import java.nio.charset.StandardCharsets;
@@ -25,6 +27,19 @@ public class AuthServiceImpl implements AuthService {
     public AuthServiceImpl(UserMapper userMapper, JwtUtil jwtUtil) {
         this.userMapper = userMapper;
         this.jwtUtil = jwtUtil;
+    }
+
+    @Override
+    public UserInfoVO currentUser() {
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw new BusinessException(401, "Unauthorized");
+        }
+        User user = userMapper.selectById(userId);
+        if (user == null) {
+            throw new BusinessException(401, "Unauthorized");
+        }
+        return new UserInfoVO(user.getId(), user.getUsername(), user.getNickname());
     }
 
     @Override
