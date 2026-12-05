@@ -9,6 +9,7 @@ import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.entity.Book;
 import com.readingagent.modules.note.mapper.NoteMapper;
 import com.readingagent.modules.note.model.dto.CreateNoteRequest;
+import com.readingagent.modules.note.model.dto.UpdateNoteRequest;
 import com.readingagent.modules.note.model.entity.ReadingNote;
 import com.readingagent.modules.note.model.vo.NoteVO;
 import com.readingagent.modules.note.service.NoteService;
@@ -72,6 +73,60 @@ public class NoteServiceImpl implements NoteService {
         return new PageResult<>(records, page, size, result.getTotal(), result.getPages());
     }
 
+    @Override
+    public NoteVO updateNote(Long noteId, UpdateNoteRequest request) {
+        Long userId = currentUserId();
+        if (noteId == null || noteId <= 0) {
+            throw noteNotFound();
+        }
+        if (request.cfi() == null && request.quote() == null && request.content() == null) {
+            throw new BusinessException("At least one note field must be provided");
+        }
+
+        var update = Wrappers.<ReadingNote>lambdaUpdate()
+                .eq(ReadingNote::getId, noteId)
+                .eq(ReadingNote::getUserId, userId)
+                .set(ReadingNote::getUpdatedAt, OffsetDateTime.now(ZoneOffset.UTC));
+        if (request.cfi() != null) {
+            update.set(ReadingNote::getCfi, normalizeOptional(request.cfi()));
+        }
+        if (request.quote() != null) {
+            update.set(ReadingNote::getQuote, normalizeOptional(request.quote()));
+        }
+        if (request.content() != null) {
+            String content = request.content().trim();
+            if (content.isEmpty()) {
+                throw new BusinessException("content must not be blank");
+            }
+            update.set(ReadingNote::getContent, content);
+        }
+        int updated = noteMapper.update(null, update);
+        if (updated == 0) {
+            throw noteNotFound();
+        }
+        ReadingNote note = noteMapper.selectOne(Wrappers.<ReadingNote>lambdaQuery()
+                .eq(ReadingNote::getId, noteId)
+                .eq(ReadingNote::getUserId, userId));
+        if (note == null) {
+            throw noteNotFound();
+        }
+        return NoteVO.from(note);
+    }
+
+    @Override
+    public void deleteNote(Long noteId) {
+        Long userId = currentUserId();
+        if (noteId == null || noteId <= 0) {
+            throw noteNotFound();
+        }
+        int deleted = noteMapper.delete(Wrappers.<ReadingNote>lambdaQuery()
+                .eq(ReadingNote::getId, noteId)
+                .eq(ReadingNote::getUserId, userId));
+        if (deleted == 0) {
+            throw noteNotFound();
+        }
+    }
+
     private void requireOwnedBook(Long userId, Long bookId) {
         if (bookId == null || bookId <= 0) {
             throw bookNotFound();
@@ -101,5 +156,9 @@ public class NoteServiceImpl implements NoteService {
 
     private BusinessException bookNotFound() {
         return new BusinessException(404, BOOK_NOT_FOUND_MESSAGE);
+    }
+
+    private BusinessException noteNotFound() {
+        return new BusinessException(404, "Note not found");
     }
 }
