@@ -1,7 +1,9 @@
 package com.readingagent.modules.note.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.result.PageResult;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.entity.Book;
@@ -12,10 +14,12 @@ import com.readingagent.modules.note.model.vo.NoteVO;
 import com.readingagent.modules.note.service.NoteService;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import org.springframework.stereotype.Service;
 
 @Service
 public class NoteServiceImpl implements NoteService {
+    private static final int MAX_PAGE_SIZE = 100;
     private static final String BOOK_NOT_FOUND_MESSAGE = "\u4e66\u7c4d\u4e0d\u5b58\u5728";
 
     private final NoteMapper noteMapper;
@@ -45,6 +49,27 @@ public class NoteServiceImpl implements NoteService {
             throw new IllegalStateException("Note insert did not return an ID");
         }
         return NoteVO.from(note);
+    }
+
+    @Override
+    public PageResult<NoteVO> listNotes(Long bookId, int page, int size) {
+        Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+        if (page < 1) {
+            throw new BusinessException("page must be at least 1");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new BusinessException("size must be between 1 and 100");
+        }
+
+        Page<ReadingNote> result = noteMapper.selectPage(Page.of(page, size),
+                Wrappers.<ReadingNote>lambdaQuery()
+                        .eq(ReadingNote::getUserId, userId)
+                        .eq(ReadingNote::getBookId, bookId)
+                        .orderByDesc(ReadingNote::getCreatedAt)
+                        .orderByDesc(ReadingNote::getId));
+        List<NoteVO> records = result.getRecords().stream().map(NoteVO::from).toList();
+        return new PageResult<>(records, page, size, result.getTotal(), result.getPages());
     }
 
     private void requireOwnedBook(Long userId, Long bookId) {
