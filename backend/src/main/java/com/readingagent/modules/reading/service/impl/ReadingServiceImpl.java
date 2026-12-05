@@ -1,0 +1,109 @@
+package com.readingagent.modules.reading.service.impl;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.book.mapper.BookMapper;
+import com.readingagent.modules.book.model.ReadingStatus;
+import com.readingagent.modules.book.model.entity.Book;
+import com.readingagent.modules.reading.mapper.ReadingProgressMapper;
+import com.readingagent.modules.reading.model.dto.UpdateProgressRequest;
+import com.readingagent.modules.reading.model.entity.ReadingProgress;
+import com.readingagent.modules.reading.model.vo.ReadingProgressVO;
+import com.readingagent.modules.reading.service.ReadingService;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class ReadingServiceImpl implements ReadingService {
+    private static final BigDecimal FINISHED_THRESHOLD = new BigDecimal("99.00");
+    private static final String BOOK_NOT_FOUND_MESSAGE = "\u4e66\u7c4d\u4e0d\u5b58\u5728";
+    private static final Duration MAX_CLOCK_SKEW = Duration.ofMinutes(5);
+
+    private final ReadingProgressMapper progressMapper;
+    private final BookMapper bookMapper;
+
+    public ReadingServiceImpl(ReadingProgressMapper progressMapper, BookMapper bookMapper) {
+        this.progressMapper = progressMapper;
+        this.bookMapper = bookMapper;
+    }
+
+    @Override
+    @Transactional
+    public ReadingProgressVO updateProgress(Long bookId, UpdateProgressRequest request) {
+        Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+        if (request.clientUpdatedAt().isAfter(OffsetDateTime.now(ZoneOffset.UTC).plus(MAX_CLOCK_SKEW))) {
+            throw new BusinessException("clientUpdatedAt is too far in the future");
+        }
+
+        ReadingProgress winning = progressMapper.upsert(
+                userId, bookId, request.cfi().trim(), request.progressPercent(), request.clientUpdatedAt());
+        if (winning == null) {
+            ReadingProgress current = progressMapper.selectOwned(userId, bookId);
+            if (current == null) {
+                throw new IllegalStateException("Conflicting progress row disappeared");
+            }
+            return ReadingProgressVO.from(current);
+        }
+
+        updateBookStatus(userId, bookId, winning.getProgressPercent());
+        return ReadingProgressVO.from(winning);
+    }
+
+    @Override
+    public ReadingProgressVO getProgress(Long bookId) {
+        Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+        ReadingProgress progress = progressMapper.selectOwned(userId, bookId);
+        return progress == null ? null : ReadingProgressVO.from(progress);
+    }
+
+    private void requireOwnedBook(Long userId, Long bookId) {
+        if (bookId == null || bookId <= 0) {
+            throw bookNotFound();
+        }
+        Long count = bookMapper.selectCount(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (count == 0) {
+            throw bookNotFound();
+        }
+    }
+
+    private void updateBookStatus(Long userId, Long bookId, BigDecimal progressPercent) {
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        if (progressPercent.compareTo(FINISHED_THRESHOLD) >= 0) {
+            bookMapper.update(null, Wrappers.<Book>lambdaUpdate()
+                    .eq(Book::getId, bookId)
+                    .eq(Book::getUserId, userId)
+                    .set(Book::getReadingStatus, ReadingStatus.FINISHED.name())
+                    .set(Book::getUpdatedAt, now));
+            return;
+        }
+        if (progressPercent.compareTo(BigDecimal.ZERO) > 0) {
+            bookMapper.update(null, Wrappers.<Book>lambdaUpdate()
+                    .eq(Book::getId, bookId)
+                    .eq(Book::getUserId, userId)
+                    .eq(Book::getReadingStatus, ReadingStatus.UNREAD.name())
+                    .set(Book::getReadingStatus, ReadingStatus.READING.name())
+                    .set(Book::getUpdatedAt, now));
+        }
+    }
+
+    private Long currentUserId() {
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw new BusinessException(401, "Unauthorized");
+        }
+        return userId;
+    }
+
+    private BusinessException bookNotFound() {
+        return new BusinessException(404, BOOK_NOT_FOUND_MESSAGE);
+    }
+}

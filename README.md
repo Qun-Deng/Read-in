@@ -49,6 +49,8 @@ The `read-in-books` bucket is created lazily on the first upload. The backend ac
 | PATCH | `/api/books/{id}/status` | Authenticated JSON body with `status` |
 | DELETE | `/api/books/{id}` | Authenticated deletion of the book and stored object |
 | GET | `/api/books/{id}/url` | Authenticated temporary download URL |
+| PUT | `/api/books/{bookId}/progress` | Upsert authenticated EPUB reading progress |
+| GET | `/api/books/{bookId}/progress` | Return the latest authenticated reading progress |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -69,6 +71,10 @@ Book deletion removes the object from SeaweedFS before deleting the database row
 remains available for retry; successful repeated deletes return 404.
 Download URLs are generated on demand with the configured 15-minute lifetime and are never stored in PostgreSQL.
 The configured S3 endpoint must also be reachable from the reader's browser for the signed URL to work.
+
+Reading progress stores an opaque EPUB CFI and completion percentage. Concurrent updates use client timestamps
+for last-write-wins conflict resolution. A positive percentage moves `UNREAD` books to `READING`, while 99% or more
+moves the book to `FINISHED`.
 
 ## Tests
 
