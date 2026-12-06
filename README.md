@@ -65,6 +65,7 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | GET | `/api/reading/stats/summary` | Return authenticated total, today and session statistics |
 | GET | `/api/reading/stats/heatmap?days=30` | Return authenticated daily reading totals |
 | GET | `/api/reading/stats/patterns?period=WEEK&date=2026-11-30` | Reading totals by day, book and local start hour |
+| POST | `/api/reading/reviews` | Reflect on a day or week of reading |
 | POST | `/api/books/{bookId}/notes` | Create a private note on an owned book |
 | GET | `/api/books/{bookId}/notes` | Page through private notes for an owned book |
 | GET | `/api/books/{bookId}/notes/export` | Download one book's notes as UTF-8 Markdown |
@@ -114,6 +115,12 @@ Patterns require a local calendar `date` and `period=DAY|WEEK` (Monday through S
 Active dates and local start hours are ascending; books are ordered by seconds descending, then ID.
 Sessions count incremental reports, not visits. Each report contributes its duration to its start date and
 hour. Legacy reports without a local start count toward all totals except `hours`.
+
+Post `{"period":"DAY","date":"2026-11-30"}` (or `WEEK`) to generate a review. The response separates
+`patterns` from the model's qualitative `reflection` (null for no reading). Only aggregate statistics and
+the five most-read titles with durations go to the model, not notes or passages. One result per user and
+calendar period is reused while the model input is unchanged. Concurrent generation returns 409.
+Model failures and timeouts (default 30 seconds, `REVIEW_TIMEOUT_MS`) allow retry.
 
 Reading notes are private, user-owned EPUB highlights attached to a book. Each note stores a CFI range, quoted text,
 optional chapter title and annotation, plus one semantic color (`YELLOW`, `BLUE`, `GREEN`, `RED`).
