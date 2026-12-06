@@ -99,8 +99,9 @@ returns HTTP 409.
 Reading statistics are scoped to the authenticated user. Heatmap ranges accept 1-365 days and return active local
 calendar dates in ascending order with summed reading seconds.
 
-Reading notes are private, user-owned records attached to a book. A note may include an optional EPUB CFI and quoted
-text, with a required note body. Book ownership is checked before creation.
+Reading notes are private, user-owned EPUB highlights attached to a book. Each note stores a CFI range, quoted text,
+optional chapter title and annotation, plus one semantic color (`YELLOW`, `BLUE`, `GREEN`, `RED`).
+Book ownership is checked before creation.
 Note lists are one-based, default to 20 items and return newest notes first.
 Patch requests leave omitted fields unchanged; sending an empty string clears optional CFI or quote fields.
 Notes that do not belong to the current user return HTTP 404 for update or deletion.
