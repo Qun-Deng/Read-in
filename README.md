@@ -139,6 +139,11 @@ The pipeline integration suite covers PENDING, PARSING, INDEXING and READY trans
 idempotency, ownership isolation and deletion during indexing against real pgvector and SeaweedFS services.
 
 Book chat accepts a client-generated `requestId`, optional `sessionId`, `question` and optional `maxChunkIndex`.
+For a chapter reflection, send `reviewSpineIndex` (1-based EPUB spine item) with the reader's thought as
+`question` on either chat endpoint. The server samples up to six passages within that item, at or before
+the optional inclusive book-wide `maxChunkIndex`, without embedding the question. The input token budget
+may omit whole samples. This is excerpt-based, not a claim to cover every page. Reusing a request ID
+with a different spine or reading boundary returns a conflict; pre-V12 questions have unknown (null) bounds.
 Requests are idempotent per user and request ID. Answers are grounded in the user's own indexed chunks and persist
 only citations that still belong to that user and book. Missing supporting text returns a deterministic answer
 without a model call.

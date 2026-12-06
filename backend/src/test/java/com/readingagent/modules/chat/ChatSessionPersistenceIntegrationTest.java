@@ -1,6 +1,7 @@
 package com.readingagent.modules.chat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.modules.chat.model.dto.ChatQuestionRequest;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.chat.model.vo.ChatMessageVO;
@@ -65,17 +66,17 @@ class ChatSessionPersistenceIntegrationTest {
         UserContext.setUserId(userA);
         UUID requestId = UUID.randomUUID();
 
-        ChatTurnVO first = chatSessions.startTurn(book, null, requestId, "  question  ");
+        ChatTurnVO first = chatSessions.startTurn(book, new ChatQuestionRequest(null, requestId, "  question  ", null, null));
 
         assertThat(first.sessionId()).isPositive();
         assertThat(first.question().content()).isEqualTo("question");
         assertThat(first.answer()).isNull();
-        ChatTurnVO repeated = chatSessions.startTurn(book, null, requestId, "question");
+        ChatTurnVO repeated = chatSessions.startTurn(book, new ChatQuestionRequest(null, requestId, "question", null, null));
         assertThat(repeated.sessionId()).isEqualTo(first.sessionId());
         assertThat(messageCount(userA, requestId)).isEqualTo(1);
 
         assertBusinessCode(() ->
-                chatSessions.startTurn(book, null, requestId, "different question"), 409);
+                chatSessions.startTurn(book, new ChatQuestionRequest(null, requestId, "different question", null, null)), 409);
 
         ChatMessageVO answer = chatSessions.completeTurn(first.sessionId(), requestId,
                 "Grounded answer [C1]",
@@ -102,7 +103,7 @@ class ChatSessionPersistenceIntegrationTest {
                 .containsExactly("USER", "ASSISTANT");
 
         UserContext.setUserId(userB);
-        assertBusinessCode(() -> chatSessions.startTurn(book, null, UUID.randomUUID(), "question"), 404);
+        assertBusinessCode(() -> chatSessions.startTurn(book, new ChatQuestionRequest(null, UUID.randomUUID(), "question", null, null)), 404);
         assertBusinessCode(() -> chatSessions.listMessages(first.sessionId()), 404);
         assertBusinessCode(() -> chatSessions.listAnswerCitations(answer.id()), 404);
     }
@@ -114,10 +115,10 @@ class ChatSessionPersistenceIntegrationTest {
         Long secondBook = seedBook(user);
         UserContext.setUserId(user);
         UUID requestId = UUID.randomUUID();
-        ChatTurnVO turn = chatSessions.startTurn(firstBook, null, requestId, "question");
+        ChatTurnVO turn = chatSessions.startTurn(firstBook, new ChatQuestionRequest(null, requestId, "question", null, null));
 
         assertBusinessCode(() ->
-                chatSessions.startTurn(secondBook, null, requestId, "question"), 409);
+                chatSessions.startTurn(secondBook, new ChatQuestionRequest(null, requestId, "question", null, null)), 409);
 
         jdbc.update("DELETE FROM books WHERE id = ? AND user_id = ?", firstBook, user);
         assertThat(jdbc.queryForObject(

@@ -1,5 +1,6 @@
 package com.readingagent.modules.chat.service;
 
+import com.readingagent.modules.chat.model.dto.ChatQuestionRequest;
 import com.readingagent.modules.chat.model.vo.ChatMessageVO;
 import com.readingagent.modules.chat.model.vo.ChatTurnVO;
 import com.readingagent.modules.rag.context.ContextCitation;
@@ -8,7 +9,7 @@ import java.util.UUID;
 
 public interface ChatSessionService {
 
-    ChatTurnVO startTurn(Long bookId, Long sessionId, UUID requestId, String question);
+    ChatTurnVO startTurn(Long bookId, ChatQuestionRequest request);
 
     ChatMessageVO completeTurn(
             Long sessionId,

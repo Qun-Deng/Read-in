@@ -41,15 +41,29 @@ public class RagRetrievalService {
         this.objectMapper = objectMapper;
     }
 
+    public List<RetrievedChunk> reviewChapter(Long bookId, int spineIndex, Integer maxChunkIndex) {
+        Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+        requireReadyIndex(userId, bookId);
+        return chunkMapper.sampleChapter(userId, bookId, spineIndex, maxChunkIndex, 6).stream()
+                .map(this::toRetrievedChunk)
+                .toList();
+    }
+
+    private Long currentUserId() {
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw new BusinessException(401, "Unauthorized");
+        }
+        return userId;
+    }
+
     /**
      * Expands up to limit matches by one adjacent chunk in the same spine item.
      * maxChunkIndex is an inclusive reading boundary; null permits the whole book.
      */
     public List<RetrievedChunk> retrieve(Long bookId, String query, int limit, Integer maxChunkIndex) {
-        Long userId = UserContext.getUserId();
-        if (userId == null) {
-            throw new BusinessException(401, "Unauthorized");
-        }
+        Long userId = currentUserId();
         if (query == null || query.isBlank()) {
             throw new BusinessException("Query must not be blank");
         }
@@ -60,7 +74,9 @@ public class RagRetrievalService {
         EmbeddingClient modelClient = embeddingClient
                 .orElseThrow(() -> new BusinessException(503, "Embedding model is not configured"));
         String model = modelClient.modelName();
-        requireReadyIndex(userId, bookId, model);
+        if (!model.equals(requireReadyIndex(userId, bookId).getEmbeddingModel())) {
+            throw new BusinessException(409, "Book index uses a different embedding model");
+        }
         if (modelClient.dimensions() != VECTOR_DIMENSIONS) {
             throw new IllegalStateException("Embedding dimensions must match vector(1536)");
         }
@@ -97,16 +113,14 @@ public class RagRetrievalService {
         }
     }
 
-    private void requireReadyIndex(Long userId, Long bookId, String model) {
+    private ParseJob requireReadyIndex(Long userId, Long bookId) {
         ParseJob job = jobMapper.selectOne(Wrappers.<ParseJob>lambdaQuery()
                 .eq(ParseJob::getUserId, userId)
                 .eq(ParseJob::getBookId, bookId));
         if (job == null || !ParseJobStatus.READY.name().equals(job.getStatus())) {
             throw new BusinessException(409, "Book index is not ready");
         }
-        if (!model.equals(job.getEmbeddingModel())) {
-            throw new BusinessException(409, "Book index uses a different embedding model");
-        }
+        return job;
     }
 
     private String toJson(float[] vector) {

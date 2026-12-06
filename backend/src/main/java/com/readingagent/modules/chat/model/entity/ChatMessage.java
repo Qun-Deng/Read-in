@@ -20,6 +20,8 @@ public class ChatMessage {
     private Long userId;
     @TableField(typeHandler = UuidTypeHandler.class)
     private UUID requestId;
+    private Integer maxChunkIndex;
+    private Integer reviewSpineIndex;
     private String role;
     private String content;
     private String status;

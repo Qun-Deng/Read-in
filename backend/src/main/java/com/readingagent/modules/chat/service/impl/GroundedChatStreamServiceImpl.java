@@ -76,8 +76,7 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
     private void prepare(
             Long userId, Long bookId, ChatQuestionRequest request, StreamSession session) {
         try {
-            var turn = chatSessions.startTurn(
-                    bookId, request.sessionId(), request.requestId(), request.question());
+            var turn = chatSessions.startTurn(bookId, request);
             session.meta(turn.sessionId(), turn.requestId());
             if (session.cancelled()) {
                 return;
@@ -98,7 +97,7 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
             }
 
             ContextPacket context = contextBuilder.build(
-                    bookId, request.question(), request.maxChunkIndex());
+                    bookId, request.question(), request.maxChunkIndex(), request.reviewSpineIndex());
             if (session.cancelled()) {
                 return;
             }
@@ -120,13 +119,17 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
             Long userId, com.readingagent.modules.chat.model.vo.ChatTurnVO turn,
             ContextPacket context, StreamSession session) {
         StringBuilder answer = new StringBuilder();
+        StringBuilder pending = new StringBuilder();
         Flux<String> stream = answerGenerator.stream(context)
                 .timeout(Duration.ofMillis(timeoutMs))
                 .filter(token -> token != null && !token.isEmpty());
         Disposable subscription = stream.subscribe(
                 token -> {
                     answer.append(token);
-                    session.token(token);
+                    String text = citationValidator.drainCompleteText(context, pending.append(token));
+                    if (!text.isEmpty()) {
+                        session.token(text);
+                    }
                 },
                 session::fail,
                 () -> runAsUser(userId, () -> finish(turn, context, answer.toString(), session)));
@@ -265,7 +268,7 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
             if (exception instanceof TimeoutException) {
                 return new BusinessException(504, "Language model request timed out");
             }
-            log.error("Chat stream failed", exception);
+            log.error("Chat stream failed: {}", exception.getClass().getSimpleName());
             return new BusinessException(500, "Chat stream failed");
         }
     }

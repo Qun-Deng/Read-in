@@ -70,7 +70,7 @@ class ChatStreamControllerIntegrationTest {
         ContextPacket context = new ContextPacket("system", "user", List.of(citation),
                 new ContextSnapshot("book_qa", 1, bookId, 10, 100,
                         List.of(chunkId), List.of(), null));
-        when(contextBuilder.build(bookId, "question", 10)).thenReturn(context);
+        when(contextBuilder.build(bookId, "question", 10, null)).thenReturn(context);
         when(answerGenerator.stream(context)).thenReturn(Flux.just("Answer ", "[C1]"));
 
         var pending = mvc.perform(post("/api/books/{bookId}/chat/stream", bookId)

@@ -56,17 +56,17 @@ class GroundedChatStreamServiceImplTest {
                 return emitter;
             }
         };
-        request = new ChatQuestionRequest(null, UUID.randomUUID(), "question", 10);
+        request = new ChatQuestionRequest(null, UUID.randomUUID(), "question", 10, null);
         turn = new ChatTurnVO(20L, request.requestId(),
                 new ChatMessageVO(30L, "USER", "question", "COMPLETED", OffsetDateTime.now()), null);
         citation = new ContextCitation("C1", 101L, 10L, "content",
                 new SourceAnchor("Chapter", 1, 0, "excerpt"));
-        when(chatSessions.startTurn(10L, null, request.requestId(), "question")).thenReturn(turn);
+        when(chatSessions.startTurn(10L, request)).thenReturn(turn);
     }
 
     @Test
     void streamsValidatedTokensAndCompletesWithStoredAnswer() {
-        when(contextBuilder.build(10L, "question", 10)).thenReturn(packet(citation));
+        when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet(citation));
         when(answerGenerator.stream(packet(citation)))
                 .thenReturn(Flux.just("Grounded ", "[C1]"));
         when(chatSessions.completeTurn(eq(20L), eq(request.requestId()),
@@ -87,8 +87,26 @@ class GroundedChatStreamServiceImplTest {
     }
 
     @Test
+    void chapterReviewNeverStreamsForgedCitationsSplitAcrossTokens() {
+        var chapter = new ChatQuestionRequest(null, request.requestId(), "question", 10, 1);
+        when(chatSessions.startTurn(10L, chapter)).thenReturn(turn);
+        when(contextBuilder.build(10L, "question", 10, 1)).thenReturn(packet(citation));
+        when(answerGenerator.stream(packet(citation)))
+                .thenReturn(Flux.just("Review [", "C9", "9] then [C", "1]"));
+        when(chatSessions.completeTurn(20L, request.requestId(), "Review  then [C1]", List.of(citation)))
+                .thenReturn(new ChatMessageVO(31L, "ASSISTANT", "Review  then [C1]",
+                        "COMPLETED", OffsetDateTime.now()));
+
+        service.start(5L, 10L, chapter);
+
+        assertThat(emitter.payloads).noneMatch(value -> value.contains("C9"));
+        assertThat(emitter.payloads).anyMatch(value -> value.contains("event:done"));
+        assertThat(emitter.payloads).anyMatch(value -> value.contains("label=C1"));
+    }
+
+    @Test
     void sendsAnErrorEventWhenTheModelFails() {
-        when(contextBuilder.build(10L, "question", 10)).thenReturn(packet(citation));
+        when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet(citation));
         when(answerGenerator.stream(packet(citation)))
                 .thenReturn(Flux.error(new BusinessException(502, "model failed")));
 
@@ -103,7 +121,7 @@ class GroundedChatStreamServiceImplTest {
 
     @Test
     void mapsTimeoutsToAnSseTimeoutError() {
-        when(contextBuilder.build(10L, "question", 10)).thenReturn(packet(citation));
+        when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet(citation));
         when(answerGenerator.stream(packet(citation)))
                 .thenReturn(Flux.error(new TimeoutException("slow model")));
 
@@ -116,7 +134,7 @@ class GroundedChatStreamServiceImplTest {
 
     @Test
     void rejectsAStreamedAnswerWithoutAValidCitation() {
-        when(contextBuilder.build(10L, "question", 10)).thenReturn(packet(citation));
+        when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet(citation));
         when(answerGenerator.stream(packet(citation))).thenReturn(Flux.just("No citation"));
 
         service.start(5L, 10L, request);
@@ -129,7 +147,7 @@ class GroundedChatStreamServiceImplTest {
 
     @Test
     void skipsTheModelWhenNoReferencesExist() {
-        when(contextBuilder.build(10L, "question", 10)).thenReturn(packet());
+        when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet());
         when(chatSessions.completeTurn(eq(20L), eq(request.requestId()), eq(
                 "\u5f53\u524d\u4e66\u7c4d\u4e2d\u6ca1\u6709\u627e\u5230\u53ef\u5f15\u7528\u7684\u5185\u5bb9\u3002"), eq(List.of())))
                 .thenReturn(new ChatMessageVO(31L, "ASSISTANT",
@@ -148,7 +166,7 @@ class GroundedChatStreamServiceImplTest {
     @Test
     void clientDisconnectCancelsTheModelSubscription() {
         AtomicBoolean cancelled = new AtomicBoolean();
-        when(contextBuilder.build(10L, "question", 10)).thenReturn(packet(citation));
+        when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet(citation));
         when(answerGenerator.stream(packet(citation)))
                 .thenReturn(Flux.<String>never().doOnCancel(() -> cancelled.set(true)));
 
