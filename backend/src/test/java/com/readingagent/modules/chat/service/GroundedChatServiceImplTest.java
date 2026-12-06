@@ -45,18 +45,18 @@ class GroundedChatServiceImplTest {
         answerGenerator = mock(AnswerGenerator.class);
         service = new GroundedChatServiceImpl(
                 chatSessions, contextBuilder, answerGenerator, new CitationValidator());
-        request = new ChatQuestionRequest(null, UUID.randomUUID(), "question", 10);
+        request = new ChatQuestionRequest(null, UUID.randomUUID(), "question", 10, null);
         turn = new ChatTurnVO(20L, request.requestId(),
                 new ChatMessageVO(30L, "USER", "question", "COMPLETED", OffsetDateTime.now()), null);
         citation = new ContextCitation("C1", 101L, 10L, "content",
                 new SourceAnchor("Chapter", 1, 0, "excerpt"));
-        when(chatSessions.startTurn(10L, null, request.requestId(), "question")).thenReturn(turn);
+        when(chatSessions.startTurn(10L, request)).thenReturn(turn);
     }
 
     @Test
     void generatesValidatesAndPersistsAGroundedAnswer() {
         ContextPacket packet = packet(citation);
-        when(contextBuilder.build(10L, "question", 10)).thenReturn(packet);
+        when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet);
         when(answerGenerator.generate(packet)).thenReturn("Supported [C1] forged [C9]");
         when(chatSessions.completeTurn(eq(20L), eq(request.requestId()),
                 eq("Supported [C1] forged "), anyList()))
@@ -73,7 +73,7 @@ class GroundedChatServiceImplTest {
 
     @Test
     void skipsTheModelWhenRetrievalHasNoCitations() {
-        when(contextBuilder.build(10L, "question", 10)).thenReturn(packet());
+        when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet());
         when(chatSessions.completeTurn(eq(20L), eq(request.requestId()), any(), eq(List.of())))
                 .thenReturn(new ChatMessageVO(31L, "ASSISTANT",
                         "\u5f53\u524d\u4e66\u7c4d\u4e2d\u6ca1\u6709\u627e\u5230\u53ef\u5f15\u7528\u7684\u5185\u5bb9\u3002",
@@ -87,7 +87,7 @@ class GroundedChatServiceImplTest {
 
     @Test
     void rejectsAnswersWithoutAValidCitation() {
-        when(contextBuilder.build(10L, "question", 10)).thenReturn(packet(citation));
+        when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet(citation));
         when(answerGenerator.generate(any())).thenReturn("Unsupported [C9]");
 
         assertThatThrownBy(() -> service.ask(10L, request))
@@ -100,14 +100,14 @@ class GroundedChatServiceImplTest {
     void returnsAnExistingCompletedTurnWithoutCallingTheModel() {
         ChatMessageVO existing = new ChatMessageVO(31L, "ASSISTANT", "Existing [C1]",
                 "COMPLETED", OffsetDateTime.now());
-        when(chatSessions.startTurn(10L, null, request.requestId(), "question"))
+        when(chatSessions.startTurn(10L, request))
                 .thenReturn(new ChatTurnVO(20L, request.requestId(), turn.question(), existing));
         when(chatSessions.listAnswerCitations(31L)).thenReturn(List.of(citation));
 
         GroundedAnswerVO answer = service.ask(10L, request);
 
         assertThat(answer.answer()).isEqualTo("Existing [C1]");
-        verify(contextBuilder, never()).build(any(), any(), any());
+        verify(contextBuilder, never()).build(any(), any(), any(), any());
         verify(answerGenerator, never()).generate(any());
     }
 

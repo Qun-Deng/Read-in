@@ -72,7 +72,7 @@ class GroundedChatControllerIntegrationTest {
         ContextPacket context = new ContextPacket("system", "user", List.of(citation),
                 new ContextSnapshot("book_qa", 1, bookId, 10, 100,
                         List.of(chunkId), List.of(), null));
-        when(contextBuilder.build(bookId, "question", 10)).thenReturn(context);
+        when(contextBuilder.build(bookId, "question", 10, null)).thenReturn(context);
         when(answerGenerator.generate(context)).thenReturn("Answer [C1] forged [C9]");
         UUID requestId = UUID.randomUUID();
         String body = json.writeValueAsString(Map.of(
@@ -108,7 +108,7 @@ class GroundedChatControllerIntegrationTest {
     void returnsADeterministicAnswerForAnEmptyIndexWithoutCallingTheModel() throws Exception {
         AuthenticatedUser user = registerAndLogin("chat_empty_" + shortId());
         Long bookId = seedBook(user.id());
-        when(contextBuilder.build(bookId, "question", null))
+        when(contextBuilder.build(bookId, "question", null, null))
                 .thenReturn(new ContextPacket("system", "user", List.of(),
                         new ContextSnapshot("book_qa", 1, bookId, null, 50,
                                 List.of(), List.of(), null)));

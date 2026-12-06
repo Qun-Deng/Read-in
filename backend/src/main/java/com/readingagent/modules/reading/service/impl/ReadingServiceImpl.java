@@ -10,6 +10,10 @@ import com.readingagent.modules.reading.mapper.ReadingProgressMapper;
 import com.readingagent.modules.reading.mapper.ReadingSessionMapper;
 import com.readingagent.modules.reading.model.dto.UpdateProgressRequest;
 import com.readingagent.modules.reading.model.dto.RecordSessionRequest;
+import com.readingagent.modules.reading.model.dto.ReviewPeriod;
+import com.readingagent.modules.reading.model.vo.ReadingPatternsVO;
+import com.readingagent.modules.reading.model.vo.ReadingPatternsVO.BookTotal;
+import com.readingagent.modules.reading.model.vo.ReadingPatternsVO.HourTotal;
 import com.readingagent.modules.reading.model.entity.ReadingProgress;
 import com.readingagent.modules.reading.model.entity.ReadingSession;
 import com.readingagent.modules.reading.model.vo.ReadingProgressVO;
@@ -19,11 +23,16 @@ import com.readingagent.modules.reading.model.vo.ReadingStatsVO;
 import com.readingagent.modules.reading.service.ReadingService;
 import java.math.BigDecimal;
 import java.time.Duration;
-import java.time.OffsetDateTime;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
+import java.util.TreeMap;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -84,14 +93,25 @@ public class ReadingServiceImpl implements ReadingService {
         if (request.startedAt().isAfter(OffsetDateTime.now(ZoneOffset.UTC).plus(MAX_CLOCK_SKEW))) {
             throw new BusinessException("startedAt is too far in the future");
         }
-        if (Math.abs(ChronoUnit.DAYS.between(
+        // PostgreSQL timestamps retain microseconds. Normalize before both persistence and replay.
+        OffsetDateTime startedAt = request.startedAt().truncatedTo(ChronoUnit.MICROS);
+        LocalDateTime localStartedAt = request.timezoneOffsetMinutes() == null
+                ? null
+                : startedAt.toInstant()
+                        .atOffset(ZoneOffset.ofTotalSeconds(request.timezoneOffsetMinutes() * 60))
+                        .toLocalDateTime();
+        if (localStartedAt != null) {
+            if (!localStartedAt.toLocalDate().equals(request.readDate())) {
+                throw new BusinessException("readDate must match the timezone-adjusted startedAt");
+            }
+        } else if (Math.abs(ChronoUnit.DAYS.between(
                 request.startedAt().toLocalDate(), request.readDate())) > 1) {
             throw new BusinessException("readDate must be within one day of startedAt");
         }
 
         Long insertedId = sessionMapper.insertIdempotent(
-                userId, bookId, request.clientSessionId(), request.startedAt(),
-                request.readDate(), request.durationSeconds());
+                userId, bookId, request.clientSessionId(), startedAt,
+                request.readDate(), localStartedAt, request.durationSeconds());
         ReadingSession stored = sessionMapper.selectByClientSession(
                 userId, request.clientSessionId());
         if (stored == null) {
@@ -99,8 +119,9 @@ public class ReadingServiceImpl implements ReadingService {
         }
         boolean sameSession = stored.getBookId().equals(bookId)
                 && stored.getDurationSeconds().equals(request.durationSeconds())
-                && stored.getStartedAt().isEqual(request.startedAt())
-                && stored.getReadDate().equals(request.readDate());
+                && stored.getStartedAt().isEqual(startedAt)
+                && stored.getReadDate().equals(request.readDate())
+                && Objects.equals(stored.getLocalStartedAt(), localStartedAt);
         if (insertedId == null && !sameSession) {
             throw new BusinessException(409, "clientSessionId was already used for another session");
         }
@@ -126,6 +147,32 @@ public class ReadingServiceImpl implements ReadingService {
         LocalDate endDate = LocalDate.now();
         LocalDate startDate = endDate.minusDays(days - 1L);
         return sessionMapper.selectDailyTotals(userId, startDate, endDate);
+    }
+
+    @Override
+    public ReadingPatternsVO getPatterns(ReviewPeriod period) {
+        var start = period.startDate();
+        var end = period.endDate();
+        var days = new TreeMap<LocalDate, Long>();
+        var hours = new TreeMap<Integer, Long>();
+        var books = new HashMap<Long, BookTotal>();
+        long seconds = 0;
+        long sessions = 0;
+        for (var row : sessionMapper.selectPatterns(currentUserId(), start, end)) {
+            seconds += row.seconds();
+            sessions += row.sessions();
+            days.merge(row.date(), row.seconds(), Long::sum);
+            if (row.hour() != null) {
+                hours.merge(row.hour(), row.seconds(), Long::sum);
+            }
+            books.merge(row.bookId(), new BookTotal(row.bookId(), row.title(), row.seconds()),
+                    (a, b) -> new BookTotal(a.bookId(), a.title(), a.totalSeconds() + b.totalSeconds()));
+        }
+        return new ReadingPatternsVO(start, end, seconds, sessions, days.size(),
+                days.entrySet().stream().map(e -> new DailyReadingVO(e.getKey(), e.getValue())).toList(),
+                books.values().stream().sorted(Comparator.comparingLong(BookTotal::totalSeconds).reversed()
+                        .thenComparingLong(BookTotal::bookId)).toList(),
+                hours.entrySet().stream().map(e -> new HourTotal(e.getKey(), e.getValue())).toList());
     }
 
     private void requireOwnedBook(Long userId, Long bookId) {

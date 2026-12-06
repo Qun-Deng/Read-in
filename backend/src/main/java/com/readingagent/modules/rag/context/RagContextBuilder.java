@@ -35,18 +35,29 @@ public class RagContextBuilder {
         this.objectMapper = objectMapper;
     }
 
-    public ContextPacket build(Long bookId, String question, Integer maxChunkIndex) {
+    public ContextPacket build(Long bookId, String question, Integer maxChunkIndex, Integer reviewSpineIndex) {
         if (question == null || question.isBlank()) {
             throw new BusinessException("Question must not be blank");
         }
         String normalizedQuestion = question.trim();
-        List<RetrievedChunk> chunks = retrievalService.retrieve(
-                bookId, normalizedQuestion, MAX_MATCHES, maxChunkIndex);
+        boolean review = reviewSpineIndex != null;
+        List<RetrievedChunk> chunks = review
+                ? retrievalService.reviewChapter(bookId, reviewSpineIndex, maxChunkIndex)
+                : retrievalService.retrieve(bookId, normalizedQuestion, MAX_MATCHES, maxChunkIndex);
+        String system = review ? SYSTEM_PROMPT + """
+                Review the supplied excerpts from a single chapter with the reader.
+                Address their thought, cite a concrete passage and ask one open follow-up question.
+                Do not assume these samples cover the full chapter or reveal later developments.
+                """ : SYSTEM_PROMPT;
 
         List<ContextCitation> included = new ArrayList<>();
         List<Long> omitted = new ArrayList<>();
         String userPrompt = userPrompt(normalizedQuestion, included);
-        int totalTokens = tokenEstimator.estimate(SYSTEM_PROMPT) + tokenEstimator.estimate(userPrompt);
+        int systemTokens = tokenEstimator.estimate(system);
+        int totalTokens = systemTokens + tokenEstimator.estimate(userPrompt);
+        if (totalTokens > MAX_INPUT_TOKENS) {
+            throw new BusinessException("Question exceeds the input token budget");
+        }
 
         for (RetrievedChunk chunk : chunks) {
             ContextCitation citation = new ContextCitation(
@@ -57,8 +68,7 @@ public class RagContextBuilder {
                     chunk.anchor());
             included.add(citation);
             String candidatePrompt = userPrompt(normalizedQuestion, included);
-            int candidateTokens = tokenEstimator.estimate(SYSTEM_PROMPT)
-                    + tokenEstimator.estimate(candidatePrompt);
+            int candidateTokens = systemTokens + tokenEstimator.estimate(candidatePrompt);
             if (candidateTokens <= MAX_INPUT_TOKENS) {
                 userPrompt = candidatePrompt;
                 totalTokens = candidateTokens;
@@ -69,7 +79,7 @@ public class RagContextBuilder {
         }
 
         ContextSnapshot snapshot = new ContextSnapshot(
-                RECIPE_NAME,
+                review ? "chapter_review" : RECIPE_NAME,
                 RECIPE_VERSION,
                 bookId,
                 maxChunkIndex,
@@ -77,7 +87,7 @@ public class RagContextBuilder {
                 included.stream().map(ContextCitation::chunkId).toList(),
                 List.copyOf(omitted),
                 omitted.isEmpty() ? null : "token_budget");
-        return new ContextPacket(SYSTEM_PROMPT, userPrompt, List.copyOf(included), snapshot);
+        return new ContextPacket(system, userPrompt, List.copyOf(included), snapshot);
     }
 
     private String userPrompt(String question, List<ContextCitation> citations) {

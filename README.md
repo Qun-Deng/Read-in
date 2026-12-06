@@ -64,6 +64,8 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | POST | `/api/books/{bookId}/sessions` | Append an idempotent authenticated reading session |
 | GET | `/api/reading/stats/summary` | Return authenticated total, today and session statistics |
 | GET | `/api/reading/stats/heatmap?days=30` | Return authenticated daily reading totals |
+| GET | `/api/reading/stats/patterns?period=WEEK&date=2026-11-30` | Reading totals by day, book and local start hour |
+| POST | `/api/reading/reviews` | Reflect on a day or week of reading |
 | POST | `/api/books/{bookId}/notes` | Create a private note on an owned book |
 | GET | `/api/books/{bookId}/notes` | Page through private notes for an owned book |
 | GET | `/api/books/{bookId}/notes/export` | Download one book's notes as UTF-8 Markdown |
@@ -101,11 +103,24 @@ for last-write-wins conflict resolution. A positive percentage moves `UNREAD` bo
 moves the book to `FINISHED`.
 
 Reading sessions accept a client-generated UUID, start instant, local `readDate` and 1-7200 second duration.
-Retries with the same UUID are idempotent, while reusing it with different book, duration, date or start instant
-returns HTTP 409.
+Retries with the same UUID are idempotent, while reusing it with different book, duration, date, start instant
+or timezone offset returns HTTP 409.
+New clients also report `timezoneOffsetMinutes` so the server can retain the session's local start time.
+Legacy reports without an offset remain valid but store no inferred local time.
 
 Reading statistics are scoped to the authenticated user. Heatmap ranges accept 1-365 days and return active local
 calendar dates in ascending order with summed reading seconds.
+
+Patterns require a local calendar `date` and `period=DAY|WEEK` (Monday through Sunday containing that date).
+Active dates and local start hours are ascending; books are ordered by seconds descending, then ID.
+Sessions count incremental reports, not visits. Each report contributes its duration to its start date and
+hour. Legacy reports without a local start count toward all totals except `hours`.
+
+Post `{"period":"DAY","date":"2026-11-30"}` (or `WEEK`) to generate a review. The response separates
+`patterns` from the model's qualitative `reflection` (null for no reading). Only aggregate statistics and
+the five most-read titles with durations go to the model, not notes or passages. One result per user and
+calendar period is reused while the model input is unchanged. Concurrent generation returns 409.
+Model failures and timeouts (default 30 seconds, `REVIEW_TIMEOUT_MS`) allow retry.
 
 Reading notes are private, user-owned EPUB highlights attached to a book. Each note stores a CFI range, quoted text,
 optional chapter title and annotation, plus one semantic color (`YELLOW`, `BLUE`, `GREEN`, `RED`).
@@ -124,6 +139,11 @@ The pipeline integration suite covers PENDING, PARSING, INDEXING and READY trans
 idempotency, ownership isolation and deletion during indexing against real pgvector and SeaweedFS services.
 
 Book chat accepts a client-generated `requestId`, optional `sessionId`, `question` and optional `maxChunkIndex`.
+For a chapter reflection, send `reviewSpineIndex` (1-based EPUB spine item) with the reader's thought as
+`question` on either chat endpoint. The server samples up to six passages within that item, at or before
+the optional inclusive book-wide `maxChunkIndex`, without embedding the question. The input token budget
+may omit whole samples. This is excerpt-based, not a claim to cover every page. Reusing a request ID
+with a different spine or reading boundary returns a conflict; pre-V12 questions have unknown (null) bounds.
 Requests are idempotent per user and request ID. Answers are grounded in the user's own indexed chunks and persist
 only citations that still belong to that user and book. Missing supporting text returns a deterministic answer
 without a model call.

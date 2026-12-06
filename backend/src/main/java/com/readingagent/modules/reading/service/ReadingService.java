@@ -2,6 +2,8 @@ package com.readingagent.modules.reading.service;
 
 import com.readingagent.modules.reading.model.dto.UpdateProgressRequest;
 import com.readingagent.modules.reading.model.dto.RecordSessionRequest;
+import com.readingagent.modules.reading.model.dto.ReviewPeriod;
+import com.readingagent.modules.reading.model.vo.ReadingPatternsVO;
 import com.readingagent.modules.reading.model.vo.ReadingProgressVO;
 import com.readingagent.modules.reading.model.vo.ReadingSessionVO;
 import com.readingagent.modules.reading.model.vo.DailyReadingVO;
@@ -19,4 +21,6 @@ public interface ReadingService {
     ReadingStatsVO getStats();
 
     List<DailyReadingVO> getHeatmap(int days);
+
+    ReadingPatternsVO getPatterns(ReviewPeriod period);
 }

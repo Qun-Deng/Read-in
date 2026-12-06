@@ -12,6 +12,7 @@ import com.readingagent.modules.chat.mapper.ChatMessageMapper;
 import com.readingagent.modules.chat.mapper.ChatSessionMapper;
 import com.readingagent.modules.chat.model.ChatMessageStatus;
 import com.readingagent.modules.chat.model.ChatRole;
+import com.readingagent.modules.chat.model.dto.ChatQuestionRequest;
 import com.readingagent.modules.chat.model.entity.ChatMessage;
 import com.readingagent.modules.chat.model.entity.ChatMessageCitation;
 import com.readingagent.modules.chat.model.entity.ChatSession;
@@ -27,6 +28,7 @@ import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -63,10 +65,12 @@ public class ChatSessionServiceImpl implements ChatSessionService {
 
     @Override
     @Transactional
-    public ChatTurnVO startTurn(Long bookId, Long sessionId, UUID requestId, String question) {
+    public ChatTurnVO startTurn(Long bookId, ChatQuestionRequest request) {
         Long userId = currentUserId();
         requireOwnedBook(userId, bookId);
-        String normalizedQuestion = normalizeQuestion(question);
+        Long sessionId = request.sessionId();
+        UUID requestId = request.requestId();
+        String normalizedQuestion = normalizeQuestion(request.question());
         if (requestId == null) {
             throw new BusinessException("requestId is required");
         }
@@ -76,6 +80,8 @@ public class ChatSessionServiceImpl implements ChatSessionService {
             ChatSession existingSession = requireOwnedSession(userId, existingQuestion.getSessionId());
             if (!existingSession.getBookId().equals(bookId)
                     || (sessionId != null && !existingSession.getId().equals(sessionId))
+                    || !Objects.equals(request.reviewSpineIndex(), existingQuestion.getReviewSpineIndex())
+                    || !Objects.equals(request.maxChunkIndex(), existingQuestion.getMaxChunkIndex())
                     || !normalizedQuestion.equals(existingQuestion.getContent())) {
                 throw new BusinessException(409, "requestId was already used for another turn");
             }
@@ -91,6 +97,8 @@ public class ChatSessionServiceImpl implements ChatSessionService {
         message.setUserId(userId);
         message.setRequestId(requestId);
         message.setRole(ChatRole.USER.name());
+        message.setReviewSpineIndex(request.reviewSpineIndex());
+        message.setMaxChunkIndex(request.maxChunkIndex());
         message.setContent(normalizedQuestion);
         message.setStatus(ChatMessageStatus.COMPLETED.name());
         message.setCreatedAt(now);

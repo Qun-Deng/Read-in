@@ -1,9 +1,12 @@
 package com.readingagent.modules.reading.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.modules.reading.model.dto.ReviewPeriod;
+import com.readingagent.modules.reading.model.vo.ReadingPatternsVO;
 import com.readingagent.modules.reading.model.vo.DailyReadingVO;
 import com.readingagent.modules.reading.model.vo.ReadingStatsVO;
 import com.readingagent.modules.reading.service.ReadingService;
+import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -27,5 +30,10 @@ public class ReadingStatsController {
     @GetMapping("/heatmap")
     public Result<List<DailyReadingVO>> heatmap(@RequestParam(defaultValue = "30") int days) {
         return Result.success(readingService.getHeatmap(days));
+    }
+
+    @GetMapping("/patterns")
+    public Result<ReadingPatternsVO> patterns(@Valid ReviewPeriod period) {
+        return Result.success(readingService.getPatterns(period));
     }
 }

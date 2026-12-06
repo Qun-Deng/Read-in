@@ -28,6 +28,7 @@ export interface RecordSessionPayload {
   startedAt: string
   readDate: string
   durationSeconds: number
+  timezoneOffsetMinutes: number
 }
 
 export async function getDownloadUrl(bookId: number): Promise<string> {

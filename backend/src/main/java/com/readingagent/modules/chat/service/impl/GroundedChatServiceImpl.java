@@ -38,8 +38,7 @@ public class GroundedChatServiceImpl implements GroundedChatService {
 
     @Override
     public GroundedAnswerVO ask(Long bookId, ChatQuestionRequest request) {
-        ChatTurnVO turn = chatSessions.startTurn(
-                bookId, request.sessionId(), request.requestId(), request.question());
+        ChatTurnVO turn = chatSessions.startTurn(bookId, request);
         if (turn.answer() != null) {
             if ("COMPLETED".equals(turn.answer().status())) {
                 return completedAnswer(turn);
@@ -48,7 +47,7 @@ public class GroundedChatServiceImpl implements GroundedChatService {
         }
 
         ContextPacket context = contextBuilder.build(
-                bookId, request.question(), request.maxChunkIndex());
+                bookId, request.question(), request.maxChunkIndex(), request.reviewSpineIndex());
         ValidatedAnswer validated;
         if (context.citations().isEmpty()) {
             validated = new ValidatedAnswer(EMPTY_CONTEXT_ANSWER, List.of());

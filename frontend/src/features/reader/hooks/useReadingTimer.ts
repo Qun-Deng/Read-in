@@ -109,6 +109,7 @@ export function buildSessionPayload(
     startedAt: startedAt.toISOString(),
     readDate: localDate(startedAt),
     durationSeconds: Math.min(7_200, durationSeconds),
+    timezoneOffsetMinutes: -startedAt.getTimezoneOffset(),
   }
 }
 

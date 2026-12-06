@@ -4,11 +4,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import javax.crypto.SecretKey;
@@ -23,7 +24,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -36,7 +36,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
-@Transactional
 class ReadingSessionIntegrationTest {
     private static final SecretKey JWT_KEY = Jwts.SIG.HS256.key().build();
 
@@ -59,12 +58,12 @@ class ReadingSessionIntegrationTest {
         AuthenticatedUser userB = registerAndLogin("ses_b_" + shortId());
         Long bookId = seedBook(userA.id(), "Session book");
         UUID clientSessionId = UUID.randomUUID();
-        OffsetDateTime startedAt = OffsetDateTime.now(ZoneId.of("Asia/Shanghai")).minusMinutes(5);
+        OffsetDateTime startedAt = OffsetDateTime.parse("2025-01-02T15:30:01.123456789+08:00");
 
         var first = mvc.perform(post("/api/books/{bookId}/sessions", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(sessionBody(clientSessionId, startedAt, 300)))
+                        .content(sessionBody(clientSessionId, startedAt, 300, 480)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.bookId").value(bookId))
                 .andExpect(jsonPath("$.data.durationSeconds").value(300))
@@ -72,11 +71,15 @@ class ReadingSessionIntegrationTest {
                 .andReturn();
         long sessionId = json.readTree(first.getResponse().getContentAsByteArray())
                 .path("data").path("id").asLong();
+        LocalDateTime localStartedAt = jdbc.queryForObject("""
+                SELECT local_started_at FROM reading_sessions WHERE id = ?
+                """, LocalDateTime.class, sessionId);
+        assertThat(localStartedAt).isEqualTo(LocalDateTime.parse("2025-01-02T15:30:01.123456"));
 
         mvc.perform(post("/api/books/{bookId}/sessions", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(sessionBody(clientSessionId, startedAt, 300)))
+                        .content(sessionBody(clientSessionId, startedAt, 300, 480)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").value(sessionId));
         assertThat(sessionCount(userA.id())).isEqualTo(1);
@@ -84,41 +87,102 @@ class ReadingSessionIntegrationTest {
         mvc.perform(post("/api/books/{bookId}/sessions", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(sessionBody(clientSessionId, startedAt, 301)))
+                        .content(sessionBody(clientSessionId, startedAt, 301, 480)))
+                .andExpect(status().isConflict());
+        assertThat(sessionCount(userA.id())).isEqualTo(1);
+        mvc.perform(post("/api/books/{bookId}/sessions", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(sessionBody(clientSessionId, startedAt, 300, 0)))
                 .andExpect(status().isConflict());
         assertThat(sessionCount(userA.id())).isEqualTo(1);
 
         mvc.perform(post("/api/books/{bookId}/sessions", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(sessionBody(UUID.randomUUID(), startedAt, 0)))
+                        .content(sessionBody(UUID.randomUUID(), startedAt, 0, 480)))
                 .andExpect(status().isBadRequest());
         mvc.perform(post("/api/books/{bookId}/sessions", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(sessionBody(UUID.randomUUID(), startedAt, 7201)))
+                        .content(sessionBody(UUID.randomUUID(), startedAt, 7201, 480)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/books/{bookId}/sessions", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(sessionBody(UUID.randomUUID(), startedAt, 120, -841)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/books/{bookId}/sessions", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(sessionBody(UUID.randomUUID(), startedAt, 120, 841)))
                 .andExpect(status().isBadRequest());
         mvc.perform(post("/api/books/{bookId}/sessions", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(sessionBody(UUID.randomUUID(),
-                                OffsetDateTime.now(ZoneOffset.UTC).plusHours(1), 120)))
+                                OffsetDateTime.now(ZoneOffset.UTC).plusHours(1), 120, 0)))
                 .andExpect(status().isBadRequest());
+        OffsetDateTime dayBoundary = OffsetDateTime.now(ZoneOffset.UTC)
+                .minusDays(1).withHour(0).withMinute(1);
+        mvc.perform(post("/api/books/{bookId}/sessions", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(sessionBody(UUID.randomUUID(), dayBoundary, 120, -720)))
+                .andExpect(status().isBadRequest());
+        assertThat(sessionCount(userA.id())).isEqualTo(1);
 
         mvc.perform(post("/api/books/{bookId}/sessions", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(sessionBody(UUID.randomUUID(), startedAt, 120)))
+                        .content(sessionBody(UUID.randomUUID(), startedAt, 120, 480)))
                 .andExpect(status().isNotFound());
     }
 
-    private String sessionBody(UUID clientSessionId, OffsetDateTime startedAt, int durationSeconds)
-            throws Exception {
-        return json.writeValueAsString(Map.of(
-                "clientSessionId", clientSessionId.toString(),
-                "startedAt", startedAt.toString(),
-                "readDate", startedAt.toLocalDate().toString(),
-                "durationSeconds", durationSeconds));
+    @Test
+    void keepsLegacySessionsUnknownWithoutGuessingTheClientOffset() throws Exception {
+        AuthenticatedUser user = registerAndLogin("ses_legacy_" + shortId());
+        Long bookId = seedBook(user.id(), "Legacy session book");
+        UUID clientSessionId = UUID.randomUUID();
+        OffsetDateTime startedAt = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(5);
+        String body = sessionBody(clientSessionId, startedAt, 120, null);
+
+        var response = mvc.perform(post("/api/books/{bookId}/sessions", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andReturn();
+        long sessionId = json.readTree(response.getResponse().getContentAsByteArray())
+                .path("data").path("id").asLong();
+
+        assertThat(jdbc.queryForObject("""
+                SELECT local_started_at FROM reading_sessions WHERE id = ?
+                """, LocalDateTime.class, sessionId)).isNull();
+
+        mvc.perform(post("/api/books/{bookId}/sessions", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(sessionId));
+        assertThat(sessionCount(user.id())).isEqualTo(1);
+    }
+
+    private String sessionBody(
+            UUID clientSessionId,
+            OffsetDateTime startedAt,
+            int durationSeconds,
+            Integer timezoneOffsetMinutes) throws Exception {
+        var body = new LinkedHashMap<String, Object>();
+        body.put("clientSessionId", clientSessionId.toString());
+        body.put("startedAt", startedAt.toString());
+        body.put("readDate", startedAt.toLocalDate().toString());
+        body.put("durationSeconds", durationSeconds);
+        if (timezoneOffsetMinutes != null) {
+            body.put("timezoneOffsetMinutes", timezoneOffsetMinutes);
+        }
+        return json.writeValueAsString(body);
     }
 
     private Long seedBook(Long userId, String title) throws Exception {

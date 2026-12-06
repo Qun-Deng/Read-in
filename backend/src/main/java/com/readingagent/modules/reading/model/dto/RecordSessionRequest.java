@@ -11,5 +11,6 @@ public record RecordSessionRequest(
         @NotNull UUID clientSessionId,
         @NotNull OffsetDateTime startedAt,
         @NotNull LocalDate readDate,
-        @NotNull @Min(1) @Max(7200) Integer durationSeconds) {
+        @NotNull @Min(1) @Max(7200) Integer durationSeconds,
+        @Min(-840) @Max(840) Integer timezoneOffsetMinutes) {
 }

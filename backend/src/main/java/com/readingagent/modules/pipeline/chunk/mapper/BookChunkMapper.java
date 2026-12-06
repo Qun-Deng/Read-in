@@ -11,6 +11,32 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface BookChunkMapper extends BaseMapper<BookChunk> {
 
+    // Sample across the chapter, keeping its opening and the last permitted passage.
+    @Select("""
+            <script>
+            WITH chapter AS (
+                SELECT c.id, c.chunk_index, ntile(#{limit}) OVER (ORDER BY c.chunk_index) AS bucket
+                FROM book_chunks c
+                JOIN parse_jobs j ON j.user_id = c.user_id AND j.book_id = c.book_id
+                WHERE c.user_id = #{userId} AND c.book_id = #{bookId}
+                  AND j.status = 'READY' AND c.embedding_model = j.embedding_model
+                  AND c.anchor_json ->> 'spineIndex' = CAST(#{spineIndex} AS text)
+                <if test="maxChunkIndex != null">
+                  AND c.chunk_index &lt;= #{maxChunkIndex}
+                </if>
+            ), samples AS (
+                SELECT DISTINCT ON (bucket) id
+                FROM chapter
+                ORDER BY bucket, CASE WHEN bucket = #{limit} THEN -chunk_index ELSE chunk_index END
+            )
+            SELECT c.id, c.book_id, c.anchor_json, c.content
+            FROM book_chunks c JOIN samples s ON s.id = c.id
+            WHERE c.user_id = #{userId} AND c.book_id = #{bookId}
+            ORDER BY c.chunk_index
+            </script>
+            """)
+    List<BookChunk> sampleChapter(Long userId, Long bookId, int spineIndex, Integer maxChunkIndex, int limit);
+
     @Select("""
             <script>
             SELECT c.id AS chunkId, c.book_id AS bookId, b.title AS bookTitle,
