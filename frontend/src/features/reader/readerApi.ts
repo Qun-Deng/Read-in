@@ -10,6 +10,18 @@ export interface ReaderBook {
   fileName: string
 }
 
+export interface ReadingProgress {
+  cfi: string
+  progressPercent: number
+  clientUpdatedAt: string
+}
+
+export interface UpdateProgressPayload {
+  cfi: string
+  progressPercent: number
+  clientUpdatedAt: string
+}
+
 export async function getDownloadUrl(bookId: number): Promise<string> {
   const response = await apiRequest<DownloadUrlResponse>({
     method: 'GET',
@@ -22,6 +34,24 @@ export function getBookInfo(bookId: number): Promise<ReaderBook> {
   return apiRequest({
     method: 'GET',
     url: `/books/${bookId}`,
+  })
+}
+
+export function getProgress(bookId: number): Promise<ReadingProgress | null> {
+  return apiRequest({
+    method: 'GET',
+    url: `/books/${bookId}/progress`,
+  })
+}
+
+export function updateProgress(
+  bookId: number,
+  payload: UpdateProgressPayload,
+): Promise<ReadingProgress> {
+  return apiRequest({
+    method: 'PUT',
+    url: `/books/${bookId}/progress`,
+    data: payload,
   })
 }
 

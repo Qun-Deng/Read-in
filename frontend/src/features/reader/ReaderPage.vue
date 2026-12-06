@@ -7,9 +7,10 @@ import { ApiError } from '@/shared/api/api-error'
 import { useParsePolling } from '@/features/book/useParsePolling'
 
 import { EpubEngine, type ReaderTheme, type TocItem } from './engine/EpubEngine'
-import { getBookInfo, getDownloadUrl } from './readerApi'
+import { getBookInfo, getDownloadUrl, getProgress } from './readerApi'
 import ReaderTopBar from './components/ReaderTopBar.vue'
 import TocDrawer from './components/TocDrawer.vue'
+import { useProgressSync } from './hooks/useProgressSync'
 import { useReaderPreferences } from './useReaderPreferences'
 
 const route = useRoute()
@@ -27,6 +28,7 @@ let unsubscribeRelocate: (() => void) | null = null
 
 const { theme, fontPx, setTheme, setFontPx } = useReaderPreferences()
 const parsePolling = useParsePolling(bookId)
+const progressSync = useProgressSync(bookId)
 const parseStatus = computed(() => parsePolling.status.value)
 const backgroundColor = computed(() => ({
   paper: '#FCFBF9',
@@ -48,19 +50,22 @@ onMounted(async () => {
   }
 
   try {
-    const [url, book] = await Promise.all([
+    const [url, book, progress] = await Promise.all([
       getDownloadUrl(bookId),
       getBookInfo(bookId),
+      getProgress(bookId).catch(() => null),
     ])
     bookTitle.value = book.title
     const nextEngine = new EpubEngine()
-    await nextEngine.open(url, viewer.value)
+    await nextEngine.open(url, viewer.value, progress?.cfi)
     nextEngine.setTheme(theme.value)
     nextEngine.setFontSize(fontPx.value)
     unsubscribeRelocate = nextEngine.onRelocate((location) => {
       percentage.value = location.percentage
+      progressSync.schedule(location.cfi, location.percentage)
     })
     tocItems.value = nextEngine.getToc()
+    percentage.value = Number(progress?.progressPercent ?? 0)
     engine?.destroy()
     engine = nextEngine
     loading.value = false
@@ -89,6 +94,7 @@ async function goTo(item: TocItem): Promise<void> {
 }
 
 async function exitReader(): Promise<void> {
+  await progressSync.flush()
   await router.push('/')
 }
 
