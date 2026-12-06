@@ -140,6 +140,12 @@ class ReaderProfileRefreshIntegrationTest {
         mvc.perform(get("/api/profile")
                         .header(HttpHeaders.AUTHORIZATION, bearer(userB)))
                 .andExpect(jsonPath("$.data.explicitPreferences").isEmpty());
+        mvc.perform(get("/api/profile/advice")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(userA)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profileVersion").value(2))
+                .andExpect(jsonPath("$.data.includedFacets.length()").value(3))
+                .andExpect(jsonPath("$.data.truncated").value(false));
         verify(inference, times(1)).infer(anyList(), any(ProfileEvidenceBundle.class));
     }
 

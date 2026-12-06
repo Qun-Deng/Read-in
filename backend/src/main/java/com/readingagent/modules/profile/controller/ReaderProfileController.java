@@ -1,6 +1,8 @@
 package com.readingagent.modules.profile.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.modules.profile.advisor.ProfileAdviceVO;
+import com.readingagent.modules.profile.advisor.UserProfileAdvisor;
 import com.readingagent.modules.profile.model.dto.CreatePreferenceRequest;
 import com.readingagent.modules.profile.model.dto.RefreshProfileRequest;
 import com.readingagent.modules.profile.model.dto.UpdatePreferenceRequest;
@@ -23,12 +25,15 @@ import org.springframework.web.bind.annotation.RestController;
 public class ReaderProfileController {
     private final ReaderProfileService profileService;
     private final ReaderProfileInferenceService inferenceService;
+    private final UserProfileAdvisor advisor;
 
     public ReaderProfileController(
             ReaderProfileService profileService,
-            ReaderProfileInferenceService inferenceService) {
+            ReaderProfileInferenceService inferenceService,
+            UserProfileAdvisor advisor) {
         this.profileService = profileService;
         this.inferenceService = inferenceService;
+        this.advisor = advisor;
     }
 
     @GetMapping
@@ -56,5 +61,10 @@ public class ReaderProfileController {
     @PostMapping("/refresh")
     public Result<ReaderProfileVO> refresh(@Valid @RequestBody RefreshProfileRequest request) {
         return Result.success(inferenceService.refresh(request.requestId()));
+    }
+
+    @GetMapping("/advice")
+    public Result<ProfileAdviceVO> advice() {
+        return Result.success(ProfileAdviceVO.from(advisor.advise()));
     }
 }

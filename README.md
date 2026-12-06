@@ -71,6 +71,7 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | PUT | `/api/profile/preferences/{facetId}` | Update an owned explicit profile preference |
 | DELETE | `/api/profile/preferences/{facetId}` | Delete an owned explicit profile preference |
 | POST | `/api/profile/refresh` | Refresh evidence-backed inferred profile facets |
+| GET | `/api/profile/advice` | Return the bounded reader-profile context used by agents |
 | POST | `/api/books/{bookId}/notes` | Create a private note on an owned book |
 | GET | `/api/books/{bookId}/notes` | Page through private notes for an owned book |
 | GET | `/api/books/{bookId}/notes/export` | Download one book's notes as UTF-8 Markdown |

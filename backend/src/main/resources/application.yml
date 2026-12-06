@@ -79,6 +79,8 @@ profile:
   inference:
     timeout-ms: ${PROFILE_INFERENCE_TIMEOUT_MS:20000}
     refresh-lock-ms: ${PROFILE_REFRESH_LOCK_MS:120000}
+  advisor:
+    max-tokens: ${PROFILE_ADVISOR_MAX_TOKENS:800}
 
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.
