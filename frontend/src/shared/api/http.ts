@@ -5,6 +5,12 @@ import type { ApiResult } from '@/shared/types/api'
 import { ApiError } from './api-error'
 import { getStoredToken } from './token'
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    skipAuth?: boolean
+  }
+}
+
 let unauthorizedHandler: (() => void) | null = null
 let unauthorizedPending = false
 
@@ -16,7 +22,7 @@ export const http = axios.create({
 
 http.interceptors.request.use((config) => {
   const token = getStoredToken()
-  if (token) {
+  if (token && !config.skipAuth) {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
@@ -25,7 +31,7 @@ http.interceptors.request.use((config) => {
 http.interceptors.response.use(
   (response) => response,
   (error: AxiosError<ApiResult<unknown>>) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !error.config?.skipAuth) {
       notifyUnauthorized()
     }
     return Promise.reject(toApiError(error))
