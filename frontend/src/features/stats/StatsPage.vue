@@ -80,22 +80,18 @@ function tooltip(seconds: number, date: string): string {
             <article class="border border-[#E5E2DC] bg-[#FCFBF9] p-5">
               <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">累计阅读</p>
               <p class="mt-5 font-serif text-[25px] leading-tight">{{ formatReadingDuration(summary.totalSeconds) }}</p>
-              <p class="mt-3 text-[10px] text-[#8C8881]">近一年共阅读 {{ metrics.activeDays }} 天</p>
             </article>
             <article class="border border-[#E5E2DC] bg-[#FCFBF9] p-5">
               <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">今日阅读</p>
               <p class="mt-5 font-serif text-[25px] leading-tight">{{ formatReadingDuration(summary.todaySeconds) }}</p>
-              <p class="mt-3 text-[10px] text-[#8C8881]">累计阅读 {{ summary.totalSessions }} 次</p>
             </article>
             <article class="border border-[#E5E2DC] bg-[#FCFBF9] p-5">
               <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">日均阅读</p>
               <p class="mt-5 font-serif text-[25px] leading-tight">{{ formatReadingDuration(metrics.averageSeconds) }}</p>
-              <p class="mt-3 text-[10px] text-[#8C8881]">仅统计活跃阅读日</p>
             </article>
             <article class="border border-[#E5E2DC] bg-[#FCFBF9] p-5">
               <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">连续阅读</p>
               <p class="mt-5 font-serif text-[25px] leading-tight">{{ metrics.currentStreak }} <span class="font-sans text-sm text-[#7A7770]">天</span></p>
-              <p class="mt-3 text-[10px] text-[#8C8881]">近一年最长连续 {{ metrics.longestStreak }} 天</p>
             </article>
           </section>
 
