@@ -4,33 +4,20 @@
 
 @theme {
   --font-sans: "Manrope Variable", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-  --font-serif: "Newsreader Variable", "Noto Serif SC", Georgia, serif;
-  --color-forest-950: #16382c;
-  --color-forest-900: #1b4132;
-  --color-forest-700: #38614d;
-  --color-moss-300: #b7c7b5;
-  --color-moss-100: #e1e8df;
-  --color-parchment-50: #fbf9f3;
-  --color-parchment-100: #f4f0e7;
-  --color-parchment-200: #e8e1d4;
-  --color-clay-600: #b65734;
-  --color-clay-100: #f4dfd5;
-  --color-ink-950: #18241f;
-  --color-ink-700: #42524a;
-  --color-ink-500: #78847e;
+  --font-serif: "Newsreader Variable", "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif;
+  --color-forest-950: #1A1918;
+  --color-clay-600: #1A1918;
 }
 
 :root {
-  color: #18241f;
-  background: #f4f0e7;
-  font-family: "Manrope Variable", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  color: #1A1918;
+  background: #FCFBF9;
+  font-family: var(--font-sans);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
 
-* {
-  box-sizing: border-box;
-}
+* { box-sizing: border-box; }
 
 html,
 body,
@@ -39,110 +26,20 @@ body,
   margin: 0;
 }
 
-body {
-  min-width: 320px;
-}
+body { min-width: 320px; }
 
 button,
-input {
-  font: inherit;
-}
+input { font-family: inherit; }
 
-button {
-  cursor: pointer;
-}
-
-button:disabled {
-  cursor: not-allowed;
-}
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
 
 ::selection {
-  color: #fbfff9;
-  background: #38614d;
+  color: #FCFBF9;
+  background: #1A1918;
 }
 
 .focus-ring:focus-visible {
-  outline: 2px solid #b65734;
+  outline: 2px solid #1A1918;
   outline-offset: 3px;
-}
-
-.quote-mask {
-  mask-image: linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%);
-}
-
-.quote-track {
-  display: flex;
-  flex-direction: column;
-  animation: quote-up var(--quote-duration) linear infinite;
-  will-change: transform;
-}
-
-.quote-track--down {
-  animation-name: quote-down;
-}
-
-.quote-column:hover .quote-track {
-  animation-play-state: paused;
-}
-
-.quote-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-  padding-bottom: 0.9rem;
-}
-
-.quote-card {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid rgb(255 255 255 / 9%);
-  border-radius: 8px;
-  background: rgb(255 255 255 / 2.4%);
-  padding: 1.25rem 1.2rem 1.15rem;
-  backdrop-filter: blur(2px);
-  transition:
-    border-color 220ms ease,
-    background-color 220ms ease;
-}
-
-.quote-card:hover {
-  border-color: rgb(255 255 255 / 24%);
-  background: rgb(255 255 255 / 4.5%);
-}
-
-.quote-card--featured {
-  border-color: rgb(255 255 255 / 13%);
-  background: rgb(255 255 255 / 3.6%);
-  padding-top: 1.55rem;
-  padding-bottom: 1.45rem;
-}
-
-@keyframes quote-up {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(-50%);
-  }
-}
-
-@keyframes quote-down {
-  from {
-    transform: translateY(-50%);
-  }
-  to {
-    transform: translateY(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .quote-track {
-    animation: none;
-    transform: none;
-  }
-
-  .quote-stack[aria-hidden="true"] {
-    display: none;
-  }
 }

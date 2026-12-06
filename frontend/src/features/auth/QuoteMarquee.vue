@@ -1,92 +1,111 @@
 <script setup lang="ts">
 import { readingQuotes } from './quotes'
 
-const columnConfig = [
-  { direction: 'up', duration: '52s', start: 0 },
-  { direction: 'down', duration: '58s', start: 4 },
-  { direction: 'up', duration: '55s', start: 8 },
-] as const
-
-const columns = columnConfig.map((config, index) => ({
-  ...config,
-  quotes: readingQuotes.slice(config.start, config.start + 4),
-  featured: index === 1,
-}))
+const rows = [
+  { duration: '68s', delay: '-5s', reverse: false, quotes: readingQuotes.slice(0, 3) },
+  { duration: '76s', delay: '-26s', reverse: true, quotes: readingQuotes.slice(3, 6) },
+  { duration: '72s', delay: '-12s', reverse: false, quotes: readingQuotes.slice(6, 9) },
+  { duration: '80s', delay: '-38s', reverse: true, quotes: readingQuotes.slice(9, 12) },
+]
 </script>
 
 <template>
-  <section class="absolute inset-0 overflow-hidden" aria-label="经典阅读名言">
-    <div class="quote-mask absolute inset-0">
-      <div class="grid h-full grid-cols-3 gap-4 px-7 pb-36 pt-20 xl:gap-6 xl:px-10 xl:pt-24">
+  <section class="quote-gallery relative flex h-full flex-col justify-between overflow-hidden bg-[#F3F1EC]" aria-label="经典阅读名言">
+    <header class="px-12 pt-11">
+      <p class="font-serif text-[36px] font-medium leading-none text-[#1A1918]">Read/In</p>
+    </header>
+
+    <div class="quote-rows grid gap-12 py-10">
+      <div
+        v-for="(row, index) in rows"
+        :key="index"
+        class="quote-row focus-ring"
+        tabindex="0"
+        :aria-label="`阅读摘录 ${index + 1}`"
+        data-testid="quote-row"
+      >
         <div
-          v-for="(column, columnIndex) in columns"
-          :key="columnIndex"
-          class="quote-column relative min-h-0 overflow-hidden"
-          data-testid="quote-column"
+          class="quote-track"
+          :class="{ 'quote-track--reverse': row.reverse }"
+          :style="{ '--quote-duration': row.duration, '--quote-delay': row.delay }"
+          data-testid="quote-track"
         >
-          <div
-            class="quote-track"
-            :class="{ 'quote-track--down': column.direction === 'down' }"
-            :style="{ '--quote-duration': column.duration }"
-            data-testid="quote-track"
-          >
-            <div
-              v-for="copy in 2"
-              :key="copy"
-              class="quote-stack"
-              :aria-hidden="copy === 2"
-            >
-              <blockquote
-                v-for="quote in column.quotes"
-                :key="`${columnIndex}-${quote.author}-${copy}`"
-                class="quote-card"
-                :class="{ 'quote-card--featured': column.featured }"
-              >
-                <span class="pointer-events-none absolute right-4 top-2 font-serif text-[44px] leading-none text-white/[0.055]">”</span>
-                <p class="relative font-serif text-[16px] leading-[1.68] tracking-[-0.012em] text-stone-100/90 xl:text-[17px]">
-                  {{ quote.text }}
-                </p>
-                <footer class="relative mt-5">
-                  <p class="flex items-center gap-2 text-[9px] font-medium uppercase tracking-[0.2em] text-stone-300/55">
-                    <span class="h-px w-4 bg-clay-600/80" />
-                    {{ quote.author }}
-                  </p>
-                  <p v-if="quote.work" class="mt-1.5 pl-6 text-[9px] tracking-[0.08em] text-stone-400/40">
-                    {{ quote.work }}
-                  </p>
-                </footer>
-              </blockquote>
-            </div>
+          <div v-for="copy in 2" :key="copy" class="quote-stack" :aria-hidden="copy === 2 || undefined">
+            <figure v-for="quote in row.quotes" :key="quote.text" class="quote-entry">
+              <blockquote class="font-serif text-2xl leading-relaxed text-[#2C2A28]">{{ quote.text }}</blockquote>
+              <figcaption class="text-xs leading-6 text-[#8C8881]" :title="quote.work">{{ quote.author }}</figcaption>
+              <span class="quote-separator text-[#8C8881]" aria-hidden="true">·</span>
+            </figure>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between px-10 pt-8">
-      <p class="text-[9px] font-semibold uppercase tracking-[0.28em] text-stone-300/45">A private reading room</p>
-      <p class="text-[9px] tracking-[0.16em] text-stone-300/30">Notes on reading · 01</p>
-    </div>
-
-    <div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-[linear-gradient(180deg,transparent_0%,rgba(24,24,23,0.74)_34%,#181817_100%)] px-10 pb-10 pt-24">
-      <div class="flex items-end justify-between gap-8">
-        <div>
-          <p class="font-serif text-[26px] font-medium italic tracking-[-0.03em] text-stone-100">
-            Read<span class="not-italic text-clay-600">/</span>In
-          </p>
-          <p class="mt-3 text-[11px] leading-6 tracking-[0.04em] text-stone-400/55">
-            与每一页文字，建立长久的对话。
-          </p>
-        </div>
-        <p class="max-w-[180px] text-right text-[9px] leading-5 tracking-[0.12em] text-stone-400/35">
-          12 notes from writers, poets and readers
-        </p>
-      </div>
-    </div>
-
-    <ul class="sr-only">
-      <li v-for="quote in readingQuotes" :key="`${quote.author}-${quote.text}`">
-        {{ quote.text }}，{{ quote.author }}<template v-if="quote.work">，{{ quote.work }}</template>
-      </li>
-    </ul>
+    <footer class="px-12 pb-11">
+      <p class="text-xs leading-6 text-[#7A7770]">A quiet space for reading.</p>
+    </footer>
   </section>
 </template>
+
+<style scoped>
+.quote-row {
+  overflow: hidden;
+  padding-block: 8px;
+  mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
+}
+
+.quote-track {
+  display: flex;
+  width: max-content;
+  animation: quote-flow var(--quote-duration) var(--quote-delay) linear infinite;
+}
+
+.quote-track--reverse {
+  animation-direction: reverse;
+}
+
+.quote-stack,
+.quote-entry {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.quote-entry {
+  gap: 28px;
+  /* Include the trailing space in each copy so the loop seam stays identical. */
+  padding-inline-end: 48px;
+}
+
+.quote-separator {
+  margin-inline-start: 20px;
+}
+
+.quote-row:hover .quote-track,
+.quote-row:focus-visible .quote-track {
+  animation-play-state: paused;
+}
+
+@keyframes quote-flow {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quote-row {
+    overflow-x: auto;
+    mask-image: none;
+    scrollbar-width: thin;
+    scrollbar-color: #8C8881 #F3F1EC;
+  }
+
+  .quote-track {
+    animation: none;
+  }
+
+  .quote-stack[aria-hidden="true"] {
+    display: none;
+  }
+}
+</style>
