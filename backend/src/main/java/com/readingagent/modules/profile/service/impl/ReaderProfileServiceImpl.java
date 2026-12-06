@@ -2,17 +2,21 @@ package com.readingagent.modules.profile.service.impl;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.profile.evidence.mapper.ProfileEvidenceMapper;
 import com.readingagent.modules.profile.mapper.ProfileFacetMapper;
 import com.readingagent.modules.profile.mapper.ReaderProfileMapper;
 import com.readingagent.modules.profile.model.dto.CreatePreferenceRequest;
 import com.readingagent.modules.profile.model.dto.UpdatePreferenceRequest;
 import com.readingagent.modules.profile.model.entity.ProfileFacet;
 import com.readingagent.modules.profile.model.entity.ReaderProfile;
+import com.readingagent.modules.profile.model.vo.ProfileEvidenceVO;
 import com.readingagent.modules.profile.model.vo.ProfileFacetVO;
 import com.readingagent.modules.profile.model.vo.ReaderProfileVO;
 import com.readingagent.modules.profile.service.ReaderProfileService;
+import com.readingagent.modules.profile.validation.ProfileValueNormalizer;
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,11 +26,15 @@ public class ReaderProfileServiceImpl implements ReaderProfileService {
 
     private final ReaderProfileMapper profileMapper;
     private final ProfileFacetMapper facetMapper;
+    private final ProfileEvidenceMapper evidenceMapper;
 
     public ReaderProfileServiceImpl(
-            ReaderProfileMapper profileMapper, ProfileFacetMapper facetMapper) {
+            ReaderProfileMapper profileMapper,
+            ProfileFacetMapper facetMapper,
+            ProfileEvidenceMapper evidenceMapper) {
         this.profileMapper = profileMapper;
         this.facetMapper = facetMapper;
+        this.evidenceMapper = evidenceMapper;
     }
 
     @Override
@@ -44,8 +52,8 @@ public class ReaderProfileServiceImpl implements ReaderProfileService {
     public ProfileFacetVO createPreference(CreatePreferenceRequest request) {
         Long userId = currentUserId();
         ReaderProfile profile = lockProfile(userId);
-        String value = normalizeDisplay(request.value());
-        String normalized = normalizeIdentity(value);
+        String value = ProfileValueNormalizer.display(request.value());
+        String normalized = ProfileValueNormalizer.identity(value);
         String type = request.type().name();
         String stance = request.stance().name();
         ProfileFacet existing = facetMapper.findExplicitIdentity(
@@ -78,8 +86,8 @@ public class ReaderProfileServiceImpl implements ReaderProfileService {
         Long userId = currentUserId();
         lockProfile(userId);
         ProfileFacet current = requireExplicit(userId, facetId);
-        String value = normalizeDisplay(request.value());
-        String normalized = normalizeIdentity(value);
+        String value = ProfileValueNormalizer.display(request.value());
+        String normalized = ProfileValueNormalizer.identity(value);
         String type = request.type().name();
         String stance = request.stance().name();
         if (current.getFacetType().equals(type)
@@ -138,19 +146,25 @@ public class ReaderProfileServiceImpl implements ReaderProfileService {
     }
 
     private ReaderProfileVO response(Long userId, Long version, java.time.OffsetDateTime updatedAt) {
+        Map<Long, List<ProfileEvidenceVO>> evidence = evidenceMapper.facetEvidence(userId).stream()
+                .collect(Collectors.groupingBy(
+                        ProfileEvidenceMapper.FacetEvidenceRow::facetId,
+                        Collectors.mapping(
+                                row -> new ProfileEvidenceVO(
+                                        com.readingagent.modules.profile.evidence.model.ProfileEvidenceType
+                                                .valueOf(row.evidenceType()),
+                                        row.sourceId(),
+                                        row.bookId(),
+                                        row.label()),
+                                Collectors.toList())));
         return new ReaderProfileVO(
                 version,
                 facetMapper.listExplicit(userId).stream().map(ProfileFacetVO::from).toList(),
-                facetMapper.listInferred(userId).stream().map(ProfileFacetVO::from).toList(),
+                facetMapper.listInferred(userId).stream()
+                        .map(facet -> ProfileFacetVO.from(
+                                facet, evidence.getOrDefault(facet.getId(), List.of())))
+                        .toList(),
                 updatedAt);
-    }
-
-    private String normalizeDisplay(String value) {
-        return value == null ? "" : value.trim().replaceAll("\\s+", " ");
-    }
-
-    private String normalizeIdentity(String value) {
-        return value.toLowerCase(Locale.ROOT);
     }
 
     private Long currentUserId() {

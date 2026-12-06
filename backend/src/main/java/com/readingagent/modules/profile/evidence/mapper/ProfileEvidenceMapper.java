@@ -5,6 +5,8 @@ import com.readingagent.modules.profile.evidence.model.ProfileEchoEvidence;
 import com.readingagent.modules.profile.evidence.model.ProfileNoteEvidence;
 import com.readingagent.modules.profile.evidence.model.ReadingSessionEvidence;
 import java.util.List;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -121,4 +123,44 @@ public interface ProfileEvidenceMapper {
     List<ProfileEchoEvidence> savedEchoes(
             @Param("userId") Long userId,
             @Param("limit") int limit);
+
+    record FacetEvidenceRow(
+            Long facetId,
+            String evidenceType,
+            Long sourceId,
+            Long bookId,
+            String label) {
+    }
+
+    @Select("""
+            SELECT facet_id, evidence_type, source_id, book_id, label
+            FROM profile_evidence
+            WHERE user_id = #{userId}
+            ORDER BY facet_id, id
+            """)
+    List<FacetEvidenceRow> facetEvidence(@Param("userId") Long userId);
+
+    @Delete("""
+            DELETE FROM profile_evidence
+            WHERE user_id = #{userId} AND facet_id = #{facetId}
+            """)
+    int deleteFacetEvidence(
+            @Param("userId") Long userId,
+            @Param("facetId") Long facetId);
+
+    @Insert("""
+            INSERT INTO profile_evidence (
+                user_id, facet_id, evidence_type, source_id, book_id, label
+            ) VALUES (
+                #{userId}, #{facetId}, #{type}, #{sourceId}, #{bookId}, #{label}
+            )
+            ON CONFLICT (facet_id, evidence_type, source_id) DO NOTHING
+            """)
+    int insertFacetEvidence(
+            @Param("userId") Long userId,
+            @Param("facetId") Long facetId,
+            @Param("type") String type,
+            @Param("sourceId") Long sourceId,
+            @Param("bookId") Long bookId,
+            @Param("label") String label);
 }

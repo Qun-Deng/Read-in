@@ -76,6 +76,9 @@ profile:
     max-steps: ${PROFILE_EVIDENCE_MAX_STEPS:4}
     max-tool-calls: ${PROFILE_EVIDENCE_MAX_TOOL_CALLS:4}
     timeout-ms: ${PROFILE_EVIDENCE_TIMEOUT_MS:10000}
+  inference:
+    timeout-ms: ${PROFILE_INFERENCE_TIMEOUT_MS:20000}
+    refresh-lock-ms: ${PROFILE_REFRESH_LOCK_MS:120000}
 
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.

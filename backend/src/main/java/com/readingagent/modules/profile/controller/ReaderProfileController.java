@@ -2,10 +2,12 @@ package com.readingagent.modules.profile.controller;
 
 import com.readingagent.common.result.Result;
 import com.readingagent.modules.profile.model.dto.CreatePreferenceRequest;
+import com.readingagent.modules.profile.model.dto.RefreshProfileRequest;
 import com.readingagent.modules.profile.model.dto.UpdatePreferenceRequest;
 import com.readingagent.modules.profile.model.vo.ProfileFacetVO;
 import com.readingagent.modules.profile.model.vo.ReaderProfileVO;
 import com.readingagent.modules.profile.service.ReaderProfileService;
+import com.readingagent.modules.profile.service.impl.ReaderProfileInferenceService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,9 +22,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/profile")
 public class ReaderProfileController {
     private final ReaderProfileService profileService;
+    private final ReaderProfileInferenceService inferenceService;
 
-    public ReaderProfileController(ReaderProfileService profileService) {
+    public ReaderProfileController(
+            ReaderProfileService profileService,
+            ReaderProfileInferenceService inferenceService) {
         this.profileService = profileService;
+        this.inferenceService = inferenceService;
     }
 
     @GetMapping
@@ -45,5 +51,10 @@ public class ReaderProfileController {
     @DeleteMapping("/preferences/{facetId}")
     public Result<ReaderProfileVO> delete(@PathVariable Long facetId) {
         return Result.success(profileService.deletePreference(facetId));
+    }
+
+    @PostMapping("/refresh")
+    public Result<ReaderProfileVO> refresh(@Valid @RequestBody RefreshProfileRequest request) {
+        return Result.success(inferenceService.refresh(request.requestId()));
     }
 }

@@ -5,6 +5,9 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+import java.time.OffsetDateTime;
+import java.util.UUID;
 
 @Mapper
 public interface ReaderProfileMapper {
@@ -38,4 +41,44 @@ public interface ReaderProfileMapper {
             RETURNING version
             """)
     Long incrementVersion(@Param("userId") Long userId);
+
+    @Select("""
+            UPDATE reader_profiles
+            SET last_refresh_request_id = #{requestId},
+                refreshing_since = #{now},
+                updated_at = #{now}
+            WHERE user_id = #{userId}
+              AND (refreshing_since IS NULL OR refreshing_since <= #{staleBefore})
+            RETURNING version
+            """)
+    Long claimRefresh(
+            @Param("userId") Long userId,
+            @Param("requestId") UUID requestId,
+            @Param("now") OffsetDateTime now,
+            @Param("staleBefore") OffsetDateTime staleBefore);
+
+    @Select("""
+            UPDATE reader_profiles
+            SET version = version + 1,
+                refreshing_since = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = #{userId}
+              AND last_refresh_request_id = #{requestId}
+              AND refreshing_since IS NOT NULL
+            RETURNING version
+            """)
+    Long completeRefresh(
+            @Param("userId") Long userId,
+            @Param("requestId") UUID requestId);
+
+    @Update("""
+            UPDATE reader_profiles
+            SET last_refresh_request_id = NULL, refreshing_since = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = #{userId} AND last_refresh_request_id = #{requestId}
+              AND refreshing_since IS NOT NULL
+            """)
+    int releaseRefresh(
+            @Param("userId") Long userId,
+            @Param("requestId") UUID requestId);
 }

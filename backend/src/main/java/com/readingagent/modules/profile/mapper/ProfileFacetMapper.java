@@ -70,6 +70,15 @@ public interface ProfileFacetMapper extends BaseMapper<ProfileFacet> {
             @Param("stance") String stance);
 
     @Select("""
+            SELECT id, user_id, facet_type, facet_value, normalized_value, stance, origin,
+                   confidence, statement, status, last_observed_at, created_at, updated_at
+            FROM profile_facets
+            WHERE user_id = #{userId} AND origin = 'EXPLICIT'
+            ORDER BY updated_at DESC, id DESC
+            """)
+    List<ProfileFacet> listExplicitAll(@Param("userId") Long userId);
+
+    @Select("""
             SELECT COUNT(*)
             FROM profile_facets
             WHERE user_id = #{userId} AND origin = 'EXPLICIT' AND status = 'ACTIVE'
@@ -98,4 +107,37 @@ public interface ProfileFacetMapper extends BaseMapper<ProfileFacet> {
     int deleteExplicit(
             @Param("userId") Long userId,
             @Param("facetId") Long facetId);
+
+    @Update("""
+            UPDATE profile_facets
+            SET status = 'RETIRED', updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = #{userId} AND origin = 'INFERRED' AND status = 'ACTIVE'
+            """)
+    int retireInferred(@Param("userId") Long userId);
+
+    @Select("""
+            INSERT INTO profile_facets (
+                user_id, facet_type, facet_value, normalized_value, stance, origin,
+                confidence, statement, status, last_observed_at
+            ) VALUES (
+                #{userId}, #{type}, #{value}, #{normalizedValue}, #{stance}, 'INFERRED',
+                #{confidence}, #{statement}, 'ACTIVE', CURRENT_TIMESTAMP
+            )
+            ON CONFLICT (user_id, origin, facet_type, normalized_value, stance) DO UPDATE
+            SET facet_value = excluded.facet_value,
+                confidence = excluded.confidence,
+                statement = excluded.statement,
+                status = 'ACTIVE',
+                last_observed_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
+            RETURNING id
+            """)
+    Long upsertInferred(
+            @Param("userId") Long userId,
+            @Param("type") String type,
+            @Param("value") String value,
+            @Param("normalizedValue") String normalizedValue,
+            @Param("stance") String stance,
+            @Param("confidence") java.math.BigDecimal confidence,
+            @Param("statement") String statement);
 }
