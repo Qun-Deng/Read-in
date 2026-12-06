@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, LoaderCircle } from 'lucide-vue-next'
 import { useQuery } from '@tanstack/vue-query'
 
 import { patternsQuery, type Period } from '@/features/review/reviewApi'
+import ReadingReflection from './ReadingReflection.vue'
 import { formatReadingDuration, localIsoDate, parseLocalDate } from './heatmap'
 
 const period = ref<Period>('WEEK')
@@ -128,5 +129,6 @@ function duration(seconds: number) {
         </ol>
       </div>
     </div>
+    <ReadingReflection v-if="data?.totalSeconds && !isError" :key="period + first" :range="range" />
   </section>
 </template>
