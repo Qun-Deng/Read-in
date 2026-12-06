@@ -15,6 +15,8 @@ class RabbitMqConfigTest {
         DirectExchange exchange = config.parseExchange();
         Queue queue = config.parseQueue();
         Queue deadLetterQueue = config.deadLetterQueue();
+        Queue echoQueue = config.echoQueue();
+        Queue echoDeadLetterQueue = config.echoDeadLetterQueue();
 
         assertThat(exchange.getName()).isEqualTo(RabbitMqNames.PARSE_EXCHANGE);
         assertThat(exchange.isDurable()).isTrue();
@@ -25,6 +27,13 @@ class RabbitMqConfigTest {
                 .containsEntry("x-dead-letter-routing-key", RabbitMqNames.DEAD_LETTER_ROUTING_KEY);
         assertThat(deadLetterQueue.getName()).isEqualTo(RabbitMqNames.DEAD_LETTER_QUEUE);
         assertThat(deadLetterQueue.isDurable()).isTrue();
+        assertThat(echoQueue.getName()).isEqualTo(RabbitMqNames.ECHO_QUEUE);
+        assertThat(echoQueue.isDurable()).isTrue();
+        assertThat(echoQueue.getArguments())
+                .containsEntry("x-dead-letter-exchange", RabbitMqNames.ECHO_DEAD_LETTER_EXCHANGE)
+                .containsEntry("x-dead-letter-routing-key", RabbitMqNames.ECHO_DEAD_LETTER_ROUTING_KEY);
+        assertThat(echoDeadLetterQueue.getName()).isEqualTo(RabbitMqNames.ECHO_DEAD_LETTER_QUEUE);
+        assertThat(echoDeadLetterQueue.isDurable()).isTrue();
     }
 
     @Test

@@ -63,6 +63,12 @@ echo:
     max-steps: ${ECHO_AGENT_MAX_STEPS:4}
     max-tool-calls: ${ECHO_AGENT_MAX_TOOL_CALLS:3}
     timeout-ms: ${ECHO_AGENT_TIMEOUT_MS:20000}
+  outbox:
+    enabled: ${ECHO_OUTBOX_ENABLED:true}
+    poll-interval-ms: ${ECHO_OUTBOX_POLL_INTERVAL_MS:2000}
+    batch-size: ${ECHO_OUTBOX_BATCH_SIZE:20}
+  worker:
+    enabled: ${ECHO_WORKER_ENABLED:true}
 
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.

@@ -64,6 +64,12 @@ echo:
     max-steps: 4
     max-tool-calls: 3
     timeout-ms: 5000
+  outbox:
+    enabled: false
+    poll-interval-ms: 2000
+    batch-size: 20
+  worker:
+    enabled: false
 
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.
