@@ -1,0 +1,76 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { createNote, type BookNote } from '@/features/note/noteApi'
+import type { SelectionEvent } from '../engine/EpubEngine'
+import HighlightPopover from './HighlightPopover.vue'
+
+vi.mock('@/features/note/noteApi', () => ({ createNote: vi.fn() }))
+
+const selection: SelectionEvent = {
+  cfiRange: 'epubcfi(/6/4!/4/2/1:0,/6/4!/4/2/1:12)',
+  quoteText: 'A memorable sentence.',
+  chapterTitle: 'Chapter One',
+  x: 320,
+  y: 260,
+  width: 180,
+  height: 24,
+}
+
+const created: BookNote = {
+  id: 11,
+  bookId: 7,
+  cfiRange: selection.cfiRange,
+  quoteText: selection.quoteText,
+  chapterTitle: selection.chapterTitle,
+  noteContent: null,
+  color: 'YELLOW',
+  createdAt: '2026-12-06T08:00:00Z',
+  updatedAt: '2026-12-06T08:00:00Z',
+}
+
+function mountPopover() {
+  return mount(HighlightPopover, {
+    props: { bookId: 7, selection },
+  })
+}
+
+describe('HighlightPopover', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.mocked(createNote).mockResolvedValue(created)
+  })
+
+  it('creates a pure yellow highlight and closes', async () => {
+    const wrapper = mountPopover()
+    await wrapper.get('button[aria-label="核心观点高亮"]').trigger('click')
+    await flushPromises()
+
+    expect(createNote).toHaveBeenCalledWith(7, expect.objectContaining({
+      cfiRange: selection.cfiRange,
+      quoteText: selection.quoteText,
+      chapterTitle: selection.chapterTitle,
+      color: 'YELLOW',
+      noteContent: undefined,
+    }))
+    expect(wrapper.emitted('created')?.[0]?.[0]).toEqual(created)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('expands the editor and submits annotation content with the selected color', async () => {
+    const wrapper = mountPopover()
+    await wrapper.get('button[aria-expanded]').trigger('click')
+    await wrapper.get('button[aria-label="概念定义高亮"]').trigger('click')
+    await wrapper.get('textarea').setValue('A note about this passage.')
+    await wrapper.findAll('button').find((button) => button.text() === '保存')!.trigger('click')
+    await flushPromises()
+
+    expect(createNote).toHaveBeenCalledWith(7, expect.objectContaining({
+      cfiRange: selection.cfiRange,
+      quoteText: selection.quoteText,
+      color: 'BLUE',
+      noteContent: 'A note about this passage.',
+    }))
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+})
