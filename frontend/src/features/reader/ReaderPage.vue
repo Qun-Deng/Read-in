@@ -20,6 +20,7 @@ import { useReaderPreferences } from './useReaderPreferences'
 const route = useRoute()
 const router = useRouter()
 const bookId = Number(route.params.bookId)
+const requestedCfi = typeof route.query.cfi === 'string' ? route.query.cfi : null
 const viewer = ref<HTMLElement | null>(null)
 const loading = ref(true)
 const errorMessage = ref('')
@@ -69,9 +70,6 @@ onMounted(async () => {
     ])
     bookTitle.value = book.title
     const nextEngine = new EpubEngine()
-    await nextEngine.open(url, viewer.value, progress?.cfi)
-    nextEngine.setTheme(theme.value)
-    nextEngine.setFontSize(fontPx.value)
     unsubscribeRelocate = nextEngine.onRelocate((location) => {
       percentage.value = location.percentage
       readingTimer.markActivity()
@@ -84,6 +82,9 @@ onMounted(async () => {
     unsubscribeContentPointer = nextEngine.onContentPointerDown(() => {
       selectionEvent.value = null
     })
+    await nextEngine.open(url, viewer.value, requestedCfi || progress?.cfi)
+    nextEngine.setTheme(theme.value)
+    nextEngine.setFontSize(fontPx.value)
     tocItems.value = nextEngine.getToc()
     percentage.value = Number(progress?.progressPercent ?? 0)
     engine?.destroy()
@@ -235,6 +236,7 @@ function retry(): void {
       :open="tocOpen"
       :items="tocItems"
       :notes="bookNotes"
+      :book-id="bookId"
       @close="tocOpen = false"
       @select="goTo"
       @select-note="goToNote"

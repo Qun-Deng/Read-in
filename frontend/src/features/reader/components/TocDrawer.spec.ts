@@ -28,7 +28,7 @@ const Harness = defineComponent({
     }
     return { notes, onDeleted }
   },
-  template: '<TocDrawer :open="true" :items="[]" :notes="notes" @deleted="onDeleted" />',
+  template: '<TocDrawer :open="true" :items="[]" :notes="notes" :book-id="7" @deleted="onDeleted" />',
 })
 
 function mountDrawer() {

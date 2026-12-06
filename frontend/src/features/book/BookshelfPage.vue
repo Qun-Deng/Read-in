@@ -2,22 +2,18 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   BookOpen,
-  ChartColumn,
   ChevronLeft,
   ChevronRight,
   LoaderCircle,
-  LogOut,
-  NotebookPen,
   Search,
   Upload,
-  UserRound,
   X,
 } from 'lucide-vue-next'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
-import { useAuthSession } from '@/features/auth/useAuthSession'
 import type { PageResult } from '@/shared/types/api'
+import AppSidebar from '@/shared/components/AppSidebar.vue'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 
 import { deleteBook, listBooks, updateBookStatus, uploadBook } from './book-api'
@@ -44,7 +40,6 @@ const deleteTarget = ref<Book | null>(null)
 const deleting = ref(false)
 const deleteError = ref('')
 const notice = ref<Notice | null>(null)
-const { session, logout } = useAuthSession()
 let searchTimer: number | undefined
 let noticeTimer: number | undefined
 let dragDepth = 0
@@ -54,13 +49,6 @@ const statusOptions: { value: StatusFilter; label: string }[] = [
   { value: 'UNREAD', label: '未读' },
   { value: 'READING', label: '在读' },
   { value: 'FINISHED', label: '已读' },
-]
-
-const navItems = [
-  { label: '我的书架', icon: BookOpen, active: true },
-  { label: '全部笔记', icon: NotebookPen, active: false },
-  { label: '阅读统计', icon: ChartColumn, active: false },
-  { label: '画像与计划', icon: UserRound, active: false },
 ]
 
 watch(searchInput, (value) => {
@@ -90,7 +78,6 @@ const books = computed<Book[]>(() => booksQuery.data.value?.records ?? [])
 const total = computed(() => booksQuery.data.value?.total ?? 0)
 const totalPages = computed(() => booksQuery.data.value?.pages ?? 0)
 const filtered = computed(() => statusFilter.value !== 'ALL' || Boolean(debouncedKeyword.value))
-const displayName = computed(() => session.user?.nickname || session.user?.username || '读者')
 
 const paginationItems = computed<PaginationItem[]>(() => {
   if (totalPages.value <= 7) {
@@ -278,50 +265,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <aside class="flex w-[232px] shrink-0 flex-col border-r border-[#E5E2DC] bg-[#F3F1EC] px-6 py-8">
-      <div>
-        <p class="font-serif text-[30px] leading-none">Read/In</p>
-        <p class="mt-3 text-[10px] tracking-[0.18em] text-[#8C8881]">PRIVATE READING ROOM</p>
-      </div>
-
-      <nav class="mt-16 space-y-1" aria-label="主导航">
-        <template v-for="item in navItems" :key="item.label">
-          <RouterLink
-            v-if="item.active"
-            to="/"
-            class="focus-ring flex w-full items-center gap-3 border-l-2 border-[#1A1918] py-2.5 pl-3 text-sm text-[#1A1918]"
-            aria-current="page"
-          >
-            <component :is="item.icon" :size="17" :stroke-width="1.6" aria-hidden="true" />
-            {{ item.label }}
-          </RouterLink>
-          <span
-            v-else
-            class="flex w-full cursor-not-allowed items-center gap-3 border-l-2 border-transparent py-2.5 pl-3 text-sm text-[#B4B0A8]"
-            aria-disabled="true"
-          >
-            <component :is="item.icon" :size="17" :stroke-width="1.6" aria-hidden="true" />
-            {{ item.label }}
-          </span>
-        </template>
-      </nav>
-
-      <div class="mt-auto border-t border-[#E5E2DC] pt-5">
-        <div class="flex items-center gap-3">
-          <span class="grid size-9 place-items-center rounded-full bg-[#1A1918] text-xs text-[#FCFBF9]">
-            {{ displayName.slice(0, 1).toUpperCase() }}
-          </span>
-          <div class="min-w-0">
-            <p class="truncate text-sm text-[#1A1918]">{{ displayName }}</p>
-            <p class="mt-0.5 truncate text-[11px] text-[#8C8881]">@{{ session.user?.username }}</p>
-          </div>
-        </div>
-        <button type="button" class="focus-ring mt-5 flex items-center gap-2 text-xs text-[#7A7770] transition-colors hover:text-[#1A1918]" @click="logout">
-          <LogOut :size="15" aria-hidden="true" />
-          退出登录
-        </button>
-      </div>
-    </aside>
+    <AppSidebar active="bookshelf" stats-available />
 
     <section class="min-w-0 flex-1 overflow-y-auto">
       <div class="mx-auto max-w-[1120px] px-12 py-11">
