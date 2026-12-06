@@ -20,6 +20,12 @@ export const router = createRouter({
       component: () => import('@/features/auth/SessionRecoveryPage.vue'),
     },
     {
+      path: '/notes',
+      name: 'notes',
+      component: () => import('@/features/note/NotesPage.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/read/:bookId',
       name: 'reader',
       component: () => import('@/features/reader/ReaderPage.vue'),
