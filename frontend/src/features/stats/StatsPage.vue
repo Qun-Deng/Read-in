@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { LoaderCircle } from 'lucide-vue-next'
+import { ArrowLeft, LoaderCircle } from 'lucide-vue-next'
 import { useQuery } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
 import AppSidebar from '@/shared/components/AppSidebar.vue'
+import ReadingPatterns from './ReadingPatterns.vue'
 
 import {
   buildHeatmap,
@@ -54,13 +55,16 @@ function tooltip(seconds: number, date: string): string {
 
 <template>
   <main class="flex h-screen w-screen overflow-hidden bg-[#FCFBF9] text-[#1A1918]">
-    <AppSidebar active="stats" stats-available />
+    <AppSidebar class="max-md:hidden" active="stats" stats-available />
 
     <section class="min-w-0 flex-1 overflow-y-auto">
-      <div class="mx-auto max-w-[1120px] px-12 py-11">
-        <header class="border-b border-[#E5E2DC] pb-7">
+      <div class="mx-auto max-w-[1120px] px-5 py-6 sm:px-8 lg:px-12 lg:py-11">
+        <header class="border-b border-[#E5E2DC] pb-5">
+          <RouterLink to="/" class="focus-ring mb-5 flex items-center gap-2 text-sm md:hidden">
+            <ArrowLeft :size="16" /> 我的书架
+          </RouterLink>
           <p class="text-[10px] tracking-[0.2em] text-[#8C8881]">READING TIME</p>
-          <h1 class="mt-3 font-serif text-[42px] leading-none">阅读统计</h1>
+          <h1 class="mt-3 font-serif text-3xl leading-none sm:text-[42px]">阅读统计</h1>
         </header>
 
         <div v-if="summaryQuery.isPending.value || heatmapQuery.isPending.value" class="grid min-h-[520px] place-items-center" role="status">
@@ -76,7 +80,7 @@ function tooltip(seconds: number, date: string): string {
         </div>
 
         <template v-else>
-          <section class="mt-8 grid grid-cols-4 gap-4" aria-label="阅读统计概览">
+          <section class="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4 max-lg:[&>article]:p-3 max-lg:[&>article>p+p]:mt-2 max-lg:[&>article>p+p]:text-xl" aria-label="阅读统计概览">
             <article class="border border-[#E5E2DC] bg-[#FCFBF9] p-5">
               <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">累计阅读</p>
               <p class="mt-5 font-serif text-[25px] leading-tight">{{ formatReadingDuration(summary.totalSeconds) }}</p>
@@ -95,16 +99,18 @@ function tooltip(seconds: number, date: string): string {
             </article>
           </section>
 
-          <section class="mt-6 border border-[#E5E2DC] bg-[#FCFBF9] p-6" aria-labelledby="heatmap-title">
-            <div class="flex items-center justify-between gap-6">
+          <ReadingPatterns />
+
+          <section class="mt-8 border-t border-[#E5E2DC] pt-6" aria-labelledby="heatmap-title">
+            <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 id="heatmap-title" class="font-serif text-2xl">阅读热力图</h2>
-                <p class="mt-1 text-xs text-[#8C8881]">每一次翻开书页，都在这里留下一点墨色。</p>
               </div>
               <span class="text-[11px] tracking-[0.05em] text-[#8C8881]">{{ rangeLabel }}</span>
             </div>
 
-            <div class="mt-7 w-full min-w-0">
+            <div class="mt-6 w-full min-w-0 overflow-x-auto pb-2" dir="rtl">
+              <div dir="ltr" class="min-w-max">
               <div class="flex">
                 <div class="w-7 shrink-0" aria-hidden="true" />
                 <div class="relative h-5 shrink-0" :style="{ width: `${gridWidth}px` }" aria-hidden="true">
@@ -171,7 +177,8 @@ function tooltip(seconds: number, date: string): string {
               </div>
             </div>
 
-            <div class="mt-5 flex items-center justify-between border-t border-[#E5E2DC] pt-4">
+            </div>
+            <div class="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E2DC] pt-4">
               <p v-if="!hasReading" class="text-xs text-[#7A7770]">这段时间还没有阅读记录，翻开一本书开始积累吧。</p>
               <span v-else />
               <div class="ml-auto flex items-center gap-1.5 text-[10px] text-[#8C8881]" aria-label="阅读热力图图例">

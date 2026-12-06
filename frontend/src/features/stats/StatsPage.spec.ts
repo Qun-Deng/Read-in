@@ -24,7 +24,7 @@ function mountPage() {
   return mount(StatsPage, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }]],
-      stubs: { AppSidebar: true },
+      stubs: { AppSidebar: true, RouterLink: true, ReadingPatterns: true },
     },
   })
 }
