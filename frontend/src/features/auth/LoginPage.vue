@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { Eye, EyeOff } from 'lucide-vue-next'
+import { Eye, EyeOff, LoaderCircle } from 'lucide-vue-next'
+import { useRouter } from 'vue-router'
 
+import { ApiError } from '@/shared/api/api-error'
+import { login, register } from './authApi'
+import { useSessionStore } from './session-store'
 import QuoteMarquee from './QuoteMarquee.vue'
 
 type AuthMode = 'login' | 'register'
 
 const mode = ref<AuthMode>('login')
 const showPassword = ref(false)
+const remember = ref(false)
+const session = useSessionStore()
+const router = useRouter()
+const submitting = ref(false)
+const errorMessage = ref('')
+const successMessage = ref('')
 const form = reactive({
   username: '',
   nickname: '',
@@ -15,7 +25,56 @@ const form = reactive({
 })
 
 function selectMode(next: AuthMode): void {
+  if (submitting.value) return
   mode.value = next
+  errorMessage.value = ''
+  successMessage.value = ''
+}
+
+function validate(): string {
+  if (!form.username.trim() || form.username.length < 3 || form.username.length > 20) {
+    return '用户名需为 3–20 个字符'
+  }
+  if (!form.password.trim() || form.password.length < 6 || form.password.length > 32) {
+    return '密码需为 6–32 个字符'
+  }
+  if (new TextEncoder().encode(form.password).length > 72) {
+    return '密码的 UTF-8 编码长度不能超过 72 字节'
+  }
+  if (mode.value === 'register' && form.nickname.length > 50) {
+    return '昵称不能超过 50 个字符'
+  }
+  return ''
+}
+
+async function submit(): Promise<void> {
+  if (submitting.value) return
+  successMessage.value = ''
+  errorMessage.value = validate()
+  if (errorMessage.value) return
+
+  submitting.value = true
+  try {
+    const credentials = { username: form.username, password: form.password }
+    if (mode.value === 'register') {
+      await register({ ...credentials, nickname: form.nickname || undefined })
+      mode.value = 'login'
+      form.password = ''
+      showPassword.value = false
+      successMessage.value = '账号已创建，请登录'
+    } else {
+      const response = await login(credentials)
+      session.start(response, remember.value)
+      form.password = ''
+      await router.replace('/')
+    }
+  } catch (error) {
+    errorMessage.value = error instanceof ApiError && error.code !== 0
+      ? error.message
+      : '暂时无法连接服务，请稍后重试'
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -38,6 +97,7 @@ function selectMode(next: AuthMode): void {
               type="button"
               role="tab"
               :aria-selected="mode === option.value"
+              :disabled="submitting"
               class="focus-ring relative pb-4 text-xl font-medium text-[#7A7770] transition-colors hover:text-[#1A1918]"
               :class="mode === option.value ? '!text-[#1A1918]' : ''"
               @click="selectMode(option.value)"
@@ -47,7 +107,7 @@ function selectMode(next: AuthMode): void {
             </button>
           </div>
 
-          <form class="mt-9 space-y-6" @submit.prevent>
+          <form class="mt-9 space-y-6" novalidate :aria-busy="submitting" aria-describedby="auth-feedback" @submit.prevent="submit">
             <label class="block">
               <span class="sr-only">用户名</span>
               <input
@@ -55,6 +115,7 @@ function selectMode(next: AuthMode): void {
                 name="username"
                 autocomplete="username"
                 maxlength="20"
+                :disabled="submitting"
                 class="auth-input"
                 placeholder="用户名"
               />
@@ -67,6 +128,7 @@ function selectMode(next: AuthMode): void {
                 name="nickname"
                 autocomplete="nickname"
                 maxlength="50"
+                :disabled="submitting"
                 class="auth-input"
                 placeholder="昵称（可选）"
               />
@@ -81,6 +143,7 @@ function selectMode(next: AuthMode): void {
                   name="password"
                   :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
                   maxlength="32"
+                  :disabled="submitting"
                   class="auth-input pr-11"
                   placeholder="密码"
                 />
@@ -99,18 +162,24 @@ function selectMode(next: AuthMode): void {
 
             <div class="pt-1">
               <label class="flex w-fit items-center gap-2.5 text-xs text-[#7A7770]">
-                <input type="checkbox" class="focus-ring size-3.5 accent-[#1A1918]" />
+                <input v-model="remember" :disabled="submitting" type="checkbox" class="focus-ring size-3.5 accent-[#1A1918]" />
                 保持登录
               </label>
             </div>
 
             <button
               type="submit"
-              class="focus-ring flex h-12 w-full items-center justify-center rounded-md bg-[#1A1918] text-sm font-medium text-white transition-colors hover:bg-[#2C2A28]"
+              :disabled="submitting"
+              class="focus-ring flex h-12 w-full items-center justify-center gap-2 rounded-md bg-[#1A1918] text-sm font-medium text-white transition-colors hover:bg-[#2C2A28] disabled:opacity-60"
             >
-              {{ mode === 'login' ? '登录' : '创建账号' }}
+              <LoaderCircle v-if="submitting" :size="16" class="motion-safe:animate-spin" aria-hidden="true" />
+              {{ submitting ? '提交中' : mode === 'login' ? '登录' : '创建账号' }}
             </button>
           </form>
+          <div id="auth-feedback" class="mt-4 min-h-10 text-xs leading-5">
+            <p v-if="errorMessage" role="alert" class="text-[#8B4940]">{{ errorMessage }}</p>
+            <p v-if="successMessage" role="status" class="text-[#7A7770]">{{ successMessage }}</p>
+          </div>
         </div>
       </div>
     </section>

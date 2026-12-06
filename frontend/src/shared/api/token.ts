@@ -1,25 +1,32 @@
 const TOKEN_KEY = 'readin.auth.token'
 
-export function getStoredToken(): string | null {
+function read(storage: 'localStorage' | 'sessionStorage'): string | null {
   try {
-    return localStorage.getItem(TOKEN_KEY)
+    return window[storage].getItem(TOKEN_KEY)
   } catch {
     return null
   }
 }
 
-export function setStoredToken(token: string): void {
+export function getStoredToken(): string | null {
+  return read('sessionStorage') || read('localStorage')
+}
+
+export function setStoredToken(token: string, remember = false): void {
+  clearStoredToken()
   try {
-    localStorage.setItem(TOKEN_KEY, token)
+    window[remember ? 'localStorage' : 'sessionStorage'].setItem(TOKEN_KEY, token)
   } catch {
-    // The in-memory store remains usable if storage is unavailable.
+    // Authentication still works in memory when browser storage is unavailable.
   }
 }
 
 export function clearStoredToken(): void {
-  try {
-    localStorage.removeItem(TOKEN_KEY)
-  } catch {
-    // Ignore unavailable storage.
+  for (const storage of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      window[storage].removeItem(TOKEN_KEY)
+    } catch {
+      // Attempt both stores even when one is unavailable.
+    }
   }
 }
