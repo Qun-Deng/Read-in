@@ -82,3 +82,75 @@ test('does not offer generation for an unready index', async ({ page }) => {
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
+
+test('stops a live stream on request or drawer close', async ({ page }) => {
+  // A buffered route.fulfill cannot keep a response open after the first token.
+  await page.addInitScript(() => {
+    const original = window.fetch
+    window.fetch = async (input, init) => {
+      if (!(input instanceof Request) || !input.url.endsWith('/chat/stream')) return original(input, init)
+      const data = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('event:token\ndata:{"text":"尚未完成"}\n\n'))
+          input.signal.addEventListener('abort', () => {
+            const root = document.documentElement
+            root.dataset.aborts = String(Number(root.dataset.aborts ?? 0) + 1)
+            controller.error(input.signal.reason)
+          }, { once: true })
+        },
+      })
+      return new Response(data, { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+  })
+  await openChapter(page)
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('回顾整章').click()
+  await expect(dialog.getByText('尚未完成')).toBeVisible()
+  await dialog.getByText('停止生成').click()
+  await expect(page.locator('html')).toHaveAttribute('data-aborts', '1')
+  await expect(dialog.getByText('尚未完成')).toHaveCount(0)
+  await dialog.getByText('重试').click()
+  await expect(dialog.getByText('尚未完成')).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭章节回顾' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-aborts', '2')
+})
+
+test('reuses a timed-out request and never links a different spine', async ({ page }) => {
+  await openChapter(page)
+  const ids: string[] = []
+  await page.route('**/api/books/7/chat/stream', route => {
+    const { requestId } = route.request().postDataJSON()
+    ids.push(requestId)
+    const done = {
+      requestId,
+      sessionId: 5,
+      answer: '已完成',
+      citations: [{
+        label: 'C2',
+        chapterTitle: '另一章',
+        spineIndex: 3,
+        excerpt: '未读内容',
+        chunkId: 99,
+        chunkIndex: 10,
+      }],
+    }
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: ids.length === 1
+        ? 'event:error\ndata:{"code":504,"message":"timeout"}\n\n'
+        : 'event:done\ndata:' + JSON.stringify(done) + '\n\n',
+    })
+  })
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('回顾整章').click()
+  await expect(dialog.getByRole('alert')).toContainText('生成超时')
+  await dialog.getByRole('button', { name: '重试' }).click()
+  await expect(dialog.getByText('已完成')).toBeVisible()
+  expect(ids).toEqual([expect.any(String), ids[0]])
+  await expect(dialog.getByText('未读内容')).toHaveCount(0)
+  await expect(dialog.getByText('回到本章开头')).toHaveCount(0)
+  await dialog.getByLabel('我的想法').fill('换一个问题')
+  await dialog.getByText('回顾整章').click()
+  await expect.poll(() => ids.length).toBe(3)
+  expect(ids[2]).not.toBe(ids[0])
+})

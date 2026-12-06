@@ -84,3 +84,41 @@ test('only generates on demand and retries a busy review without leaking it into
   await expect(result).toHaveCount(0)
   expect(requests).toHaveLength(2)
 })
+
+test('does not show stale reflections after a date change or generate for an empty period', async ({ page }) => {
+  await stats(page)
+  const delayed = Promise.withResolvers<void>()
+  await page.route('**/api/reading/reviews', async route => {
+    await delayed.promise
+    await route.fulfill({ json: { code: 200, data: { patterns: week, reflection: '迟到的周回顾' } } })
+  })
+  await page.getByRole('button', { name: '生成周回顾' }).click()
+  await expect(page.getByRole('button', { name: '正在生成周回顾' })).toBeDisabled()
+  await page.getByRole('button', { name: '按日' }).click()
+  await expect(page.getByText('生成日回顾')).toBeVisible()
+  const response = page.waitForResponse('**/api/reading/reviews')
+  delayed.resolve()
+  await response
+  await expect(page.getByText('迟到的周回顾')).toHaveCount(0)
+
+  await page.route('**/api/reading/stats/patterns**', route => route.fulfill({
+    json: {
+      code: 200,
+      data: { ...week, totalSeconds: 0, activeDays: 0, daily: [], hours: [], books: [] },
+    },
+  }))
+  await page.getByRole('button', { name: '前一天' }).click()
+  await expect(page.getByText('这段时间暂无阅读记录')).toBeVisible()
+  await expect(page.getByText('生成日回顾')).toHaveCount(0)
+})
+
+test('keeps legacy reading time without claiming a peak hour', async ({ page }) => {
+  await stats(page)
+  await page.route('**/api/reading/stats/patterns**', route => route.fulfill({
+    json: { code: 200, data: { ...week, hours: [] } },
+  }))
+  await page.getByRole('button', { name: '按日' }).click()
+  await expect(page.getByText('暂无本地时段记录')).toBeVisible()
+  await expect(page.getByText(/阅读高峰/)).toHaveCount(0)
+  await expect(page.getByText('生成日回顾')).toBeVisible()
+})
