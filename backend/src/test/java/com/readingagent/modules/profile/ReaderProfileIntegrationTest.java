@@ -80,6 +80,19 @@ class ReaderProfileIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, bearer(userA)))
                 .andExpect(jsonPath("$.data.version").value(1))
                 .andExpect(jsonPath("$.data.explicitPreferences.length()").value(1));
+        var second = mvc.perform(post("/api/profile/preferences")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(userA))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(preference("TOPIC", "小说", "LIKE", null)))
+                .andExpect(status().isOk())
+                .andReturn();
+        long secondId = json.readTree(second.getResponse().getContentAsByteArray())
+                .path("data").path("id").asLong();
+        mvc.perform(put("/api/profile/preferences/{id}", secondId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(userA))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(preference("TOPIC", "社科", "DISLIKE", null)))
+                .andExpect(status().isConflict());
 
         mvc.perform(get("/api/profile")
                         .header(HttpHeaders.AUTHORIZATION, bearer(userB)))
@@ -103,17 +116,23 @@ class ReaderProfileIntegrationTest {
                 .andExpect(jsonPath("$.data.value").value("社会议题"));
         mvc.perform(get("/api/profile")
                         .header(HttpHeaders.AUTHORIZATION, bearer(userA)))
-                .andExpect(jsonPath("$.data.version").value(2));
+                .andExpect(jsonPath("$.data.version").value(3));
 
         mvc.perform(delete("/api/profile/preferences/{id}", facetId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(userA)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.version").value(3))
-                .andExpect(jsonPath("$.data.explicitPreferences").isEmpty());
+                .andExpect(jsonPath("$.data.version").value(4))
+                .andExpect(jsonPath("$.data.explicitPreferences.length()").value(1))
+                .andExpect(jsonPath("$.data.explicitPreferences[0].id").value(secondId));
         mvc.perform(delete("/api/profile/preferences/{id}", facetId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(userA)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.version").value(3));
+                .andExpect(jsonPath("$.data.version").value(4));
+        mvc.perform(delete("/api/profile/preferences/{id}", secondId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(userA)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(5))
+                .andExpect(jsonPath("$.data.explicitPreferences").isEmpty());
     }
 
     @Test

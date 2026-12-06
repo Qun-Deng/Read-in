@@ -17,6 +17,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -185,6 +188,48 @@ class ReaderProfileRefreshIntegrationTest {
                 .andExpect(jsonPath("$.data.version").value(1))
                 .andExpect(jsonPath("$.data.inferredFacets[0].value").value("失败重试"));
         verify(inference, times(2)).infer(anyList(), any(ProfileEvidenceBundle.class));
+    }
+
+    @Test
+    void concurrentRefreshesRunTheModelOnceAndTheSecondRequestGetsAConflict() throws Exception {
+        AuthenticatedUser user = registerAndLogin("pr_conc_" + shortId());
+        Long book = seedBook(user.id(), "并发刷新");
+        Long note = seedNote(user.id(), book, "并发笔记", "并发想法");
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(inference.infer(anyList(), any(ProfileEvidenceBundle.class))).thenAnswer(invocation -> {
+            started.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("test release timeout");
+            }
+            return List.of(new InferredFacetDraft(
+                    ProfileFacetType.TOPIC,
+                    "并发主题",
+                    ProfileStance.LIKE,
+                    new BigDecimal("0.75"),
+                    "并发刷新只执行一次。",
+                    List.of("N:" + note)));
+        });
+        UUID requestId = UUID.randomUUID();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = executor.submit(() -> mvc.perform(post("/api/profile/refresh")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(user))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(refresh(requestId)))
+                    .andReturn());
+            try {
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                mvc.perform(post("/api/profile/refresh")
+                                .header(HttpHeaders.AUTHORIZATION, bearer(user))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(refresh(UUID.randomUUID())))
+                        .andExpect(status().isConflict());
+            } finally {
+                release.countDown();
+            }
+            assertThat(first.get().getResponse().getStatus()).isEqualTo(200);
+        }
+        verify(inference, times(1)).infer(anyList(), any(ProfileEvidenceBundle.class));
     }
 
     private void createPreference(
