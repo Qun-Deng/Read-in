@@ -65,6 +65,17 @@ class SpringAiStreamingAnswerGeneratorTest {
                         exception -> assertThat(exception.getCode()).isEqualTo(502));
     }
 
+    @Test
+    void mapsProviderExceptionsWithoutLeakingDetails() {
+        when(chatClient.prompt()).thenThrow(new IllegalStateException("sensitive provider detail"));
+
+        assertThatThrownBy(() -> generator.stream(packet()).blockFirst())
+                .isInstanceOfSatisfying(BusinessException.class, exception -> {
+                    assertThat(exception.getCode()).isEqualTo(502);
+                    assertThat(exception.getMessage()).isEqualTo("Language model request failed");
+                });
+    }
+
     private ContextPacket packet() {
         return new ContextPacket("system", "user", List.of(),
                 new ContextSnapshot("book_qa", 1, 10L, null, 10,

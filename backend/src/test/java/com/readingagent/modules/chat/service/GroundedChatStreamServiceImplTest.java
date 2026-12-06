@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -98,6 +99,32 @@ class GroundedChatStreamServiceImplTest {
         assertThat(emitter.payloads).anyMatch(value -> value.contains("code=502"));
         verify(chatSessions, never()).completeTurn(eq(20L), eq(request.requestId()), eq("anything"),
                 anyList());
+    }
+
+    @Test
+    void mapsTimeoutsToAnSseTimeoutError() {
+        when(contextBuilder.build(10L, "question", 10)).thenReturn(packet(citation));
+        when(answerGenerator.stream(packet(citation)))
+                .thenReturn(Flux.error(new TimeoutException("slow model")));
+
+        service.start(5L, 10L, request);
+
+        assertThat(emitter.completed).isTrue();
+        assertThat(emitter.payloads).anyMatch(value -> value.contains("event:error"));
+        assertThat(emitter.payloads).anyMatch(value -> value.contains("code=504"));
+    }
+
+    @Test
+    void rejectsAStreamedAnswerWithoutAValidCitation() {
+        when(contextBuilder.build(10L, "question", 10)).thenReturn(packet(citation));
+        when(answerGenerator.stream(packet(citation))).thenReturn(Flux.just("No citation"));
+
+        service.start(5L, 10L, request);
+
+        assertThat(emitter.completed).isTrue();
+        assertThat(emitter.payloads).anyMatch(value -> value.contains("code=502"));
+        verify(chatSessions, never()).completeTurn(eq(20L), eq(request.requestId()),
+                eq("No citation"), anyList());
     }
 
     @Test

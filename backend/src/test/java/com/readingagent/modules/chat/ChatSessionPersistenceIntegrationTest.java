@@ -104,6 +104,7 @@ class ChatSessionPersistenceIntegrationTest {
         UserContext.setUserId(userB);
         assertBusinessCode(() -> chatSessions.startTurn(book, null, UUID.randomUUID(), "question"), 404);
         assertBusinessCode(() -> chatSessions.listMessages(first.sessionId()), 404);
+        assertBusinessCode(() -> chatSessions.listAnswerCitations(answer.id()), 404);
     }
 
     @Test
