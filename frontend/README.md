@@ -16,7 +16,8 @@ npm run test:e2e -- --project=desktop
 - Real `/api/auth/register`, `/api/auth/login` and `/api/auth/me` integration.
 - Remembered sessions use localStorage; other sessions use sessionStorage.
 - Refresh restores identity through `/me`. A 401 clears the session; network/server failures allow retry.
-- Protected routes and a bookshelf home page with list, status filter, title search and pagination.
+- Protected routes and an editorial bookshelf grid with title search, status filters, pagination and a reserved `/read/:bookId` entry.
+- The backend does not yet return an author field, so cards render an explicit fallback until EPUB metadata is added.
 - Upload, book management, reader and mobile UI are not implemented yet.
 
 Vite proxies `/api` to `http://localhost:8080`. Run the Spring Boot backend and its PostgreSQL/SeaweedFS dependencies

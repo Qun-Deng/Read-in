@@ -2,11 +2,14 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   BookOpen,
+  ChartColumn,
   ChevronLeft,
   ChevronRight,
-  LogOut,
   LoaderCircle,
+  LogOut,
+  NotebookPen,
   Search,
+  UserRound,
   X,
 } from 'lucide-vue-next'
 import { keepPreviousData, useQuery } from '@tanstack/vue-query'
@@ -16,6 +19,7 @@ import { useAuthSession } from '@/features/auth/useAuthSession'
 
 import { listBooks } from './book-api'
 import type { Book, ReadingStatus } from './types'
+import BookCard from './BookCard.vue'
 
 type StatusFilter = 'ALL' | ReadingStatus
 type PaginationItem = number | 'ellipsis'
@@ -35,12 +39,19 @@ const statusOptions: { value: StatusFilter; label: string }[] = [
   { value: 'FINISHED', label: '已读' },
 ]
 
+const navItems = [
+  { label: '我的书架', icon: BookOpen, active: true },
+  { label: '全部笔记', icon: NotebookPen, active: false },
+  { label: '阅读统计', icon: ChartColumn, active: false },
+  { label: '画像与计划', icon: UserRound, active: false },
+]
+
 watch(searchInput, (value) => {
   window.clearTimeout(searchTimer)
   searchTimer = window.setTimeout(() => {
     debouncedKeyword.value = value.trim()
     page.value = 1
-  }, 350)
+  }, 300)
 })
 
 watch(statusFilter, () => {
@@ -87,25 +98,6 @@ function clearSearch(): void {
   searchInput.value = ''
 }
 
-function statusLabel(status: ReadingStatus): string {
-  return statusOptions.find((option) => option.value === status)?.label ?? status
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function formatDate(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '日期未知'
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date)
-}
-
 function previousPage(): void {
   if (page.value > 1) page.value -= 1
 }
@@ -127,11 +119,26 @@ onBeforeUnmount(() => {
         <p class="mt-3 text-[10px] tracking-[0.18em] text-[#8C8881]">PRIVATE READING ROOM</p>
       </div>
 
-      <nav class="mt-16" aria-label="主导航">
-        <div class="flex w-full items-center gap-3 border-l-2 border-[#1A1918] py-2 pl-3 text-sm text-[#1A1918]" aria-current="page">
-          <BookOpen :size="17" :stroke-width="1.6" aria-hidden="true" />
-          我的书架
-        </div>
+      <nav class="mt-16 space-y-1" aria-label="主导航">
+        <template v-for="item in navItems" :key="item.label">
+          <RouterLink
+            v-if="item.active"
+            to="/"
+            class="focus-ring flex w-full items-center gap-3 border-l-2 border-[#1A1918] py-2.5 pl-3 text-sm text-[#1A1918]"
+            aria-current="page"
+          >
+            <component :is="item.icon" :size="17" :stroke-width="1.6" aria-hidden="true" />
+            {{ item.label }}
+          </RouterLink>
+          <span
+            v-else
+            class="flex w-full cursor-not-allowed items-center gap-3 border-l-2 border-transparent py-2.5 pl-3 text-sm text-[#B4B0A8]"
+            aria-disabled="true"
+          >
+            <component :is="item.icon" :size="17" :stroke-width="1.6" aria-hidden="true" />
+            {{ item.label }}
+          </span>
+        </template>
       </nav>
 
       <div class="mt-auto border-t border-[#E5E2DC] pt-5">
@@ -229,27 +236,16 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-else>
-          <div class="mt-3" :class="{ 'opacity-70': booksQuery.isFetching.value }" :aria-busy="booksQuery.isFetching.value">
-            <article
+          <div
+            class="mt-7 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3"
+            :class="{ 'opacity-70': booksQuery.isFetching.value }"
+            :aria-busy="booksQuery.isFetching.value"
+          >
+            <BookCard
               v-for="book in books"
               :key="book.id"
-              class="book-row grid grid-cols-[minmax(0,1fr)_130px_110px] items-center gap-8 py-5"
-            >
-              <div class="flex min-w-0 items-center gap-4">
-                <span class="grid size-11 shrink-0 place-items-center border border-[#E5E2DC] text-[#7A7770]">
-                  <BookOpen :size="19" :stroke-width="1.35" aria-hidden="true" />
-                </span>
-                <div class="min-w-0">
-                  <h2 class="truncate font-serif text-[19px] leading-tight">{{ book.title }}</h2>
-                  <p class="mt-2 truncate text-xs text-[#8C8881]">{{ book.fileName }} · {{ formatFileSize(book.fileSize) }}</p>
-                </div>
-              </div>
-              <p class="text-xs text-[#7A7770]">
-                <span class="mr-2 inline-block size-1.5 rounded-full bg-[#8C8881] align-middle" aria-hidden="true" />
-                {{ statusLabel(book.status) }}
-              </p>
-              <time class="text-right text-xs text-[#8C8881]" :datetime="book.createdAt">{{ formatDate(book.createdAt) }}</time>
-            </article>
+              :book="book"
+            />
           </div>
 
           <nav v-if="totalPages > 1" class="mt-8 flex items-center justify-center gap-2 border-t border-[#E5E2DC] pt-6" aria-label="书架分页">
@@ -278,14 +274,3 @@ onBeforeUnmount(() => {
     </section>
   </main>
 </template>
-
-<style scoped>
-.book-row {
-  border-bottom: 1px solid #e5e2dc;
-  transition: background-color 160ms;
-}
-
-.book-row:hover {
-  background: #f3f1ec;
-}
-</style>

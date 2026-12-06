@@ -6,6 +6,7 @@ const books = [
   {
     id: 1,
     title: '夜航西飞',
+    author: '柏瑞尔·马卡姆',
     fileName: '夜航西飞.epub',
     fileSize: 2_400_000,
     status: 'READING',
@@ -14,6 +15,7 @@ const books = [
   {
     id: 2,
     title: '三体',
+    author: '刘慈欣',
     fileName: '三体.epub',
     fileSize: 3_100_000,
     status: 'UNREAD',
@@ -62,10 +64,23 @@ test('renders the editorial bookshelf and sends search, status and paging querie
   await page.goto('/')
   await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
   await expect(page.getByRole('heading', { name: '夜航西飞' })).toBeVisible()
+  await expect(page.getByText('柏瑞尔·马卡姆')).toBeVisible()
   await expect(page.getByText('2.3 MB')).toBeVisible()
   await expect(page.getByText('共 12 本')).toBeVisible()
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  for (const label of ['我的书架', '全部笔记', '阅读统计', '画像与计划']) {
+    await expect(nav.getByText(label, { exact: true })).toBeVisible()
+  }
   expect(queries[0]?.get('page')).toBe('1')
   expect(queries[0]?.get('size')).toBe('10')
+
+  const firstBook = page.getByRole('link', { name: '打开《夜航西飞》' })
+  await expect(firstBook).toHaveAttribute('href', '/read/1')
+  await firstBook.click()
+  await expect(page).toHaveURL(/\/read\/1$/)
+  await expect(page.getByRole('heading', { name: '阅读器' })).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
 
   await page.getByRole('button', { name: '下一页' }).click()
   await expect.poll(() => queries.at(-1)?.get('page')).toBe('2')
