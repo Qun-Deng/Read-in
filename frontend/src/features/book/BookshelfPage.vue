@@ -9,28 +9,45 @@ import {
   LogOut,
   NotebookPen,
   Search,
+  Upload,
   UserRound,
   X,
 } from 'lucide-vue-next'
-import { keepPreviousData, useQuery } from '@tanstack/vue-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
 import { useAuthSession } from '@/features/auth/useAuthSession'
+import type { PageResult } from '@/shared/types/api'
+import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 
-import { listBooks } from './book-api'
+import { deleteBook, listBooks, updateBookStatus, uploadBook } from './book-api'
+import { validateEpubFile } from './book-file'
 import type { Book, ReadingStatus } from './types'
 import BookCard from './BookCard.vue'
 
 type StatusFilter = 'ALL' | ReadingStatus
 type PaginationItem = number | 'ellipsis'
+type Notice = { tone: 'success' | 'error'; message: string }
 
 const pageSize = 10
+const queryClient = useQueryClient()
 const page = ref(1)
 const searchInput = ref('')
 const debouncedKeyword = ref('')
 const statusFilter = ref<StatusFilter>('ALL')
+const fileInput = ref<HTMLInputElement | null>(null)
+const uploading = ref(false)
+const uploadProgress = ref(0)
+const dragActive = ref(false)
+const updatingBookId = ref<number | null>(null)
+const deleteTarget = ref<Book | null>(null)
+const deleting = ref(false)
+const deleteError = ref('')
+const notice = ref<Notice | null>(null)
 const { session, logout } = useAuthSession()
 let searchTimer: number | undefined
+let noticeTimer: number | undefined
+let dragDepth = 0
 
 const statusOptions: { value: StatusFilter; label: string }[] = [
   { value: 'ALL', label: '全部' },
@@ -98,6 +115,131 @@ function clearSearch(): void {
   searchInput.value = ''
 }
 
+function showNotice(tone: Notice['tone'], message: string): void {
+  notice.value = { tone, message }
+  window.clearTimeout(noticeTimer)
+  noticeTimer = window.setTimeout(() => {
+    notice.value = null
+  }, 4_500)
+}
+
+function apiErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof ApiError && error.code !== 0 ? error.message : fallback
+}
+
+function openFilePicker(): void {
+  if (!uploading.value) fileInput.value?.click()
+}
+
+async function startUpload(file: File): Promise<void> {
+  if (uploading.value) return
+  const validationError = validateEpubFile(file)
+  if (validationError) {
+    showNotice('error', validationError)
+    return
+  }
+
+  uploading.value = true
+  uploadProgress.value = 0
+  try {
+    const created = await uploadBook(file, (percent) => {
+      uploadProgress.value = percent
+    })
+    window.clearTimeout(searchTimer)
+    searchInput.value = ''
+    debouncedKeyword.value = ''
+    statusFilter.value = 'ALL'
+    page.value = 1
+    await queryClient.invalidateQueries({ queryKey: ['bookshelf'] })
+    showNotice('success', `已上传《${created.title}》`)
+  } catch (error) {
+    showNotice('error', apiErrorMessage(error, '上传失败，请稍后重试'))
+  } finally {
+    uploading.value = false
+    uploadProgress.value = 0
+  }
+}
+
+function onFileSelected(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) void startUpload(file)
+}
+
+function onDragEnter(event: DragEvent): void {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  dragDepth += 1
+  dragActive.value = true
+}
+
+function onDragLeave(): void {
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) dragActive.value = false
+}
+
+function onDrop(event: DragEvent): void {
+  dragDepth = 0
+  dragActive.value = false
+  const file = event.dataTransfer?.files[0]
+  if (file) void startUpload(file)
+}
+
+async function changeStatus(book: Book, status: ReadingStatus): Promise<void> {
+  if (updatingBookId.value !== null) return
+  updatingBookId.value = book.id
+  try {
+    const updated = await updateBookStatus(book.id, status)
+    queryClient.setQueriesData<PageResult<Book>>({ queryKey: ['bookshelf'] }, (data) => {
+      if (!data) return data
+      const stillVisible = statusFilter.value === 'ALL' || statusFilter.value === updated.status
+      const records = data.records
+        .filter((item) => stillVisible || item.id !== updated.id)
+        .map((item) => item.id === updated.id ? updated : item)
+      return {
+        ...data,
+        records,
+        total: Math.max(0, data.total + (stillVisible ? 0 : -1)),
+      }
+    })
+    await queryClient.invalidateQueries({ queryKey: ['bookshelf'] })
+    showNotice('success', '阅读状态已更新')
+  } catch (error) {
+    showNotice('error', apiErrorMessage(error, '状态更新失败'))
+  } finally {
+    updatingBookId.value = null
+  }
+}
+
+function requestDelete(book: Book): void {
+  deleteTarget.value = book
+  deleteError.value = ''
+}
+
+function cancelDelete(): void {
+  if (deleting.value) return
+  deleteTarget.value = null
+  deleteError.value = ''
+}
+
+async function confirmDelete(): Promise<void> {
+  const target = deleteTarget.value
+  if (!target || deleting.value) return
+  deleting.value = true
+  deleteError.value = ''
+  try {
+    await deleteBook(target.id)
+    if (books.value.length === 1 && page.value > 1) page.value -= 1
+    await queryClient.invalidateQueries({ queryKey: ['bookshelf'] })
+    deleteTarget.value = null
+    showNotice('success', `已删除《${target.title}》`)
+  } catch (error) {
+    deleteError.value = apiErrorMessage(error, '删除失败，请稍后重试')
+  } finally {
+    deleting.value = false
+  }
+}
+
 function previousPage(): void {
   if (page.value > 1) page.value -= 1
 }
@@ -108,11 +250,34 @@ function nextPage(): void {
 
 onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
+  window.clearTimeout(noticeTimer)
 })
 </script>
 
 <template>
-  <main class="flex h-screen w-screen overflow-hidden bg-[#FCFBF9] text-[#1A1918]">
+  <main
+    class="relative flex h-screen w-screen overflow-hidden bg-[#FCFBF9] text-[#1A1918]"
+    @dragenter.prevent="onDragEnter"
+    @dragover.prevent
+    @dragleave.prevent="onDragLeave"
+    @drop.prevent="onDrop"
+  >
+    <input
+      ref="fileInput"
+      type="file"
+      class="sr-only"
+      accept=".epub,application/epub+zip"
+      aria-label="选择 EPUB 文件"
+      @change="onFileSelected"
+    />
+
+    <div v-if="dragActive" class="pointer-events-none absolute inset-4 z-40 grid place-items-center border border-[#1A1918]/25 bg-[#FCFBF9]/95" aria-hidden="true">
+      <div class="flex items-center gap-3 text-sm text-[#1A1918]">
+        <Upload :size="18" aria-hidden="true" />
+        松开以上传 EPUB
+      </div>
+    </div>
+
     <aside class="flex w-[232px] shrink-0 flex-col border-r border-[#E5E2DC] bg-[#F3F1EC] px-6 py-8">
       <div>
         <p class="font-serif text-[30px] leading-none">Read/In</p>
@@ -189,7 +354,7 @@ onBeforeUnmount(() => {
             </button>
           </label>
 
-          <div class="flex shrink-0 items-center gap-6" role="group" aria-label="阅读状态筛选">
+          <div class="ml-auto flex shrink-0 items-center gap-6" role="group" aria-label="阅读状态筛选">
             <button
               v-for="option in statusOptions"
               :key="option.value"
@@ -203,7 +368,30 @@ onBeforeUnmount(() => {
               <span v-if="statusFilter === option.value" class="absolute inset-x-0 -bottom-[17px] h-px bg-[#1A1918]" aria-hidden="true" />
             </button>
           </div>
+
+          <button
+            type="button"
+            class="focus-ring flex h-10 shrink-0 items-center gap-2 rounded-md bg-[#1A1918] px-4 text-sm text-white transition-colors hover:bg-[#2C2A28] disabled:opacity-60"
+            :disabled="uploading"
+            @click="openFilePicker"
+          >
+            <LoaderCircle v-if="uploading" :size="15" class="animate-spin" aria-hidden="true" />
+            <Upload v-else :size="15" aria-hidden="true" />
+            {{ uploading ? (uploadProgress > 0 ? `上传中 ${uploadProgress}%` : '上传中') : '上传书籍' }}
+          </button>
         </section>
+
+        <div
+          v-if="notice"
+          role="status"
+          class="mt-4 flex items-center justify-between border-l-2 py-1 pl-3 text-xs leading-5"
+          :class="notice.tone === 'error' ? 'border-[#8B4940] text-[#8B4940]' : 'border-[#1A1918] text-[#7A7770]'"
+        >
+          <span>{{ notice.message }}</span>
+          <button type="button" class="focus-ring grid size-7 place-items-center hover:text-[#1A1918]" aria-label="关闭提示" @click="notice = null">
+            <X :size="14" aria-hidden="true" />
+          </button>
+        </div>
 
         <div v-if="booksQuery.isPending.value" class="grid min-h-[430px] place-items-center" role="status" aria-live="polite">
           <div class="flex items-center gap-3 text-sm text-[#7A7770]">
@@ -225,6 +413,9 @@ onBeforeUnmount(() => {
             <BookOpen class="mx-auto text-[#8C8881]" :size="30" :stroke-width="1.2" aria-hidden="true" />
             <p class="mt-5 font-serif text-2xl">书架还是空的</p>
             <p class="mt-3 text-sm text-[#7A7770]">你的阅读空间会从这里开始。</p>
+            <button type="button" class="focus-ring mt-6 rounded-md bg-[#1A1918] px-5 py-2.5 text-sm text-white" @click="openFilePicker">
+              上传第一本书
+            </button>
           </div>
         </div>
 
@@ -245,6 +436,9 @@ onBeforeUnmount(() => {
               v-for="book in books"
               :key="book.id"
               :book="book"
+              :updating="updatingBookId === book.id"
+              @update-status="changeStatus(book, $event)"
+              @delete="requestDelete(book)"
             />
           </div>
 
@@ -272,5 +466,16 @@ onBeforeUnmount(() => {
         </template>
       </div>
     </section>
+
+    <ConfirmModal
+      :open="Boolean(deleteTarget)"
+      title="删除这本书？"
+      :description="deleteTarget ? `《${deleteTarget.title}》及其阅读进度将被永久删除。` : ''"
+      confirm-label="删除"
+      :busy="deleting"
+      :error="deleteError"
+      @cancel="cancelDelete"
+      @confirm="confirmDelete"
+    />
   </main>
 </template>

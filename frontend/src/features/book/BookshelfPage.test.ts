@@ -2,10 +2,15 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { listBooks } from './book-api'
+import { deleteBook, listBooks, updateBookStatus, uploadBook } from './book-api'
 import BookshelfPage from './BookshelfPage.vue'
 
-vi.mock('./book-api', () => ({ listBooks: vi.fn() }))
+vi.mock('./book-api', () => ({
+  listBooks: vi.fn(),
+  uploadBook: vi.fn(),
+  updateBookStatus: vi.fn(),
+  deleteBook: vi.fn(),
+}))
 vi.mock('@/features/auth/useAuthSession', () => ({
   useAuthSession: () => ({
     session: { user: { userId: 1, username: 'reader', nickname: 'Reader' } },
@@ -39,6 +44,7 @@ function mountPage() {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }]],
       stubs: {
+        Teleport: true,
         RouterLink: {
           props: ['to'],
           template: '<a><slot /></a>',
@@ -52,6 +58,9 @@ describe('BookshelfPage', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(listBooks).mockResolvedValue(pageResult)
+    vi.mocked(uploadBook).mockResolvedValue({ ...pageResult.records[0], id: 2, title: '新书' })
+    vi.mocked(updateBookStatus).mockResolvedValue({ ...pageResult.records[0], status: 'FINISHED' })
+    vi.mocked(deleteBook).mockResolvedValue(undefined)
   })
 
   it('renders the signed-in shelf and formats the book metadata', async () => {
@@ -103,5 +112,55 @@ describe('BookshelfPage', () => {
     await flushPromises()
     expect((wrapper.get('input[type="search"]').element as HTMLInputElement).value).toBe('')
     vi.useRealTimers()
+  })
+
+  it('validates dropped files, uploads a valid EPUB and refreshes the shelf', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('main').trigger('drop', {
+      dataTransfer: { files: [new File(['pdf'], 'book.pdf', { type: 'application/pdf' })], types: ['Files'] },
+    })
+    expect(uploadBook).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="status"]').text()).toContain('EPUB')
+
+    const file = new File(['PK'], 'book.epub', { type: 'application/epub+zip' })
+    await wrapper.get('main').trigger('drop', {
+      dataTransfer: { files: [file], types: ['Files'] },
+    })
+    await flushPromises()
+    expect(uploadBook).toHaveBeenCalledWith(file, expect.any(Function))
+    expect(wrapper.text()).toContain('已上传《新书》')
+  })
+
+  it('changes reading status through the card menu', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('button[aria-label="更改《夜航西飞》的阅读状态"]').trigger('click')
+    const finished = wrapper.findAll('[role="menuitemradio"]').find((item) => item.text().includes('已读'))
+    await finished!.trigger('click')
+    await flushPromises()
+
+    expect(updateBookStatus).toHaveBeenCalledWith(1, 'FINISHED')
+    expect(wrapper.text()).toContain('阅读状态已更新')
+  })
+
+  it('requires confirmation before deleting a book', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('button[aria-label="更改《夜航西飞》的阅读状态"]').trigger('click')
+    const deleteAction = wrapper.findAll('[role="menuitem"]').find((item) => item.text().includes('删除'))
+    await deleteAction!.trigger('click')
+    expect(deleteBook).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="dialog"]').text()).toContain('夜航西飞')
+
+    const confirm = wrapper.get('[role="dialog"]').findAll('button').at(-1)!
+    await confirm.trigger('click')
+    await flushPromises()
+
+    expect(deleteBook).toHaveBeenCalledWith(1)
+    expect(wrapper.text()).toContain('已删除《夜航西飞》')
   })
 })

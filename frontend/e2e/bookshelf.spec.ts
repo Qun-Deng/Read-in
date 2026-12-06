@@ -115,3 +115,99 @@ test('shows a quiet empty state without inventing book data', async ({ page, isM
   await expect(page.getByText('共 0 本')).toBeVisible()
   await expect(page.getByRole('navigation', { name: '书架分页' })).toHaveCount(0)
 })
+
+test('uploads, updates and confirms deletion of a book', async ({ page, isMobile }, testInfo) => {
+  test.skip(isMobile, 'This stage is intentionally desktop-only.')
+  await authenticate(page)
+  let currentBooks = [books[0]]
+  await page.route('**/api/books**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const method = request.method()
+
+    if (url.pathname.endsWith('/upload')) {
+      expect(request.headers()['content-type']).toContain('multipart/form-data')
+      expect(request.postDataBuffer()?.toString('utf8')).toContain('新书.epub')
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      const uploaded = {
+        id: 3,
+        title: '新书',
+        author: null,
+        fileName: '新书.epub',
+        fileSize: 2_048,
+        status: 'UNREAD',
+        createdAt: '2026-12-06T09:00:00Z',
+      }
+      currentBooks = [uploaded, ...currentBooks]
+      await route.fulfill({ json: { code: 200, data: uploaded } })
+      return
+    }
+
+    const statusMatch = url.pathname.match(/\/api\/books\/(\d+)\/status$/)
+    if (statusMatch) {
+      const id = Number(statusMatch[1])
+      const status = request.postDataJSON().status
+      const updated = { ...currentBooks.find((book) => book.id === id)!, status }
+      currentBooks = currentBooks.map((book) => book.id === id ? updated : book)
+      await route.fulfill({ json: { code: 200, data: updated } })
+      return
+    }
+
+    const deleteMatch = url.pathname.match(/\/api\/books\/(\d+)$/)
+    if (method === 'DELETE' && deleteMatch) {
+      const id = Number(deleteMatch[1])
+      currentBooks = currentBooks.filter((book) => book.id !== id)
+      await route.fulfill({ json: { code: 200, data: null } })
+      return
+    }
+
+    await route.fulfill({
+      json: {
+        code: 200,
+        data: {
+          records: currentBooks,
+          page: 1,
+          size: 10,
+          total: currentBooks.length,
+          pages: currentBooks.length > 0 ? 1 : 0,
+        },
+      },
+    })
+  })
+
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '夜航西飞' })).toBeVisible()
+  const chooserPromise = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: '上传书籍', exact: true }).click()
+  const chooser = await chooserPromise
+  await chooser.setFiles({
+    name: '新书.epub',
+    mimeType: 'application/epub+zip',
+    buffer: Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+  })
+  await expect(page.getByRole('button', { name: /上传中/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '新书' })).toBeVisible()
+  await expect(page.getByText('已上传《新书》')).toBeVisible()
+
+  const statusTrigger = page.getByRole('button', { name: '更改《新书》的阅读状态' })
+  await statusTrigger.click()
+  await page.getByRole('menuitemradio', { name: '已读' }).click()
+  await expect(statusTrigger).toContainText('已读')
+
+  await statusTrigger.click()
+  await page.getByRole('menuitem', { name: '删除' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('《新书》')
+  await page.waitForTimeout(220)
+  await page.screenshot({ path: testInfo.outputPath('delete-confirm.png') })
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '新书' })).toBeVisible()
+
+  await statusTrigger.click()
+  await page.getByRole('menuitem', { name: '删除' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '删除' }).click()
+  await expect(page.getByRole('heading', { name: '新书' })).toHaveCount(0)
+  await expect(page.getByText('已删除《新书》')).toBeVisible()
+})

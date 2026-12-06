@@ -18,7 +18,8 @@ npm run test:e2e -- --project=desktop
 - Refresh restores identity through `/me`. A 401 clears the session; network/server failures allow retry.
 - Protected routes and an editorial bookshelf grid with title search, status filters, pagination and a reserved `/read/:bookId` entry.
 - The backend does not yet return an author field, so cards render an explicit fallback until EPUB metadata is added.
-- Upload, book management, reader and mobile UI are not implemented yet.
+- EPUB upload supports picker and drag/drop with 20 MB client validation and upload progress.
+- Cards support status updates and confirmed deletion. The reader screen and mobile UI are not implemented yet.
 
 Vite proxies `/api` to `http://localhost:8080`. Run the Spring Boot backend and its PostgreSQL/SeaweedFS dependencies
 for real authentication. A stored token does not extend the backend JWT expiration; there is no refresh-token endpoint.
