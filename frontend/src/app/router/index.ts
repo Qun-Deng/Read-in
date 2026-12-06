@@ -5,7 +5,9 @@ export const router = createRouter({
   routes: [
     {
       path: '/',
-      redirect: '/login',
+      name: 'home',
+      component: () => import('@/features/auth/AccountPage.vue'),
+      meta: { requiresAuth: true },
     },
     {
       path: '/login',
@@ -13,8 +15,13 @@ export const router = createRouter({
       component: () => import('@/features/auth/LoginPage.vue'),
     },
     {
+      path: '/session-recovery',
+      name: 'session-recovery',
+      component: () => import('@/features/auth/SessionRecoveryPage.vue'),
+    },
+    {
       path: '/:pathMatch(.*)*',
-      redirect: '/login',
+      redirect: '/',
     },
   ],
   scrollBehavior: () => ({ top: 0 }),

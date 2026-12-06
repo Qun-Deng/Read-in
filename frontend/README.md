@@ -1,15 +1,34 @@
 # Read-in Web
 
-Vue 3, TypeScript, Vite and Tailwind foundation for the Read-in reading workspace.
+Vue 3, TypeScript, Vite and Tailwind frontend for Read-in.
 
 ```powershell
 npm install
 npm run dev
 npm test
 npm run build
-npm run test:e2e
+npm run test:e2e -- --project=desktop
 ```
 
-This first stage contains the visual system, router, state/query providers and a desktop authentication sample with a
-three-column, continuously moving collection of classic reading quotes. Business authentication, bookshelf behavior and
-mobile-specific adaptation are intentionally deferred.
+## Current Scope
+
+- Desktop login/registration with four horizontal quote marquees.
+- Real `/api/auth/register`, `/api/auth/login` and `/api/auth/me` integration.
+- Remembered sessions use localStorage; other sessions use sessionStorage.
+- Refresh restores identity through `/me`. A 401 clears the session; network/server failures allow retry.
+- Protected routes and a minimal account page with logout. Bookshelf and mobile UI are not implemented yet.
+
+Vite proxies `/api` to `http://localhost:8080`. Run the Spring Boot backend and its PostgreSQL/SeaweedFS dependencies
+for real authentication. A stored token does not extend the backend JWT expiration; there is no refresh-token endpoint.
+Only the token is persisted, not the password or user profile. Logout clears browser state and cached queries,
+but does not revoke the stateless token on the server.
+
+## Verification
+
+Unit tests cover form validation, API contracts, persistence, concurrent session restoration, stale responses and guards.
+Browser tests use mocked API responses by default and preserve the desktop visual/marquee checks.
+
+For an opt-in real-backend browser smoke test, use a disposable local database and set `AUTH_SMOKE_USER` to a fresh
+username (3-20 characters) before running the desktop tests. It creates that account and checks duplicate registration,
+wrong-password login, successful login, refresh and logout. Remove the test account from the disposable database afterwards.
+Without this variable, only the real-backend smoke test is skipped. Never run it against production.

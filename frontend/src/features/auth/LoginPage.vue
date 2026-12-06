@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { Eye, EyeOff, LoaderCircle } from 'lucide-vue-next'
+import { useRouter } from 'vue-router'
 
 import { ApiError } from '@/shared/api/api-error'
 import { login, register } from './authApi'
+import { useSessionStore } from './session-store'
 import QuoteMarquee from './QuoteMarquee.vue'
 
 type AuthMode = 'login' | 'register'
 
 const mode = ref<AuthMode>('login')
 const showPassword = ref(false)
+const remember = ref(false)
+const session = useSessionStore()
+const router = useRouter()
 const submitting = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
@@ -58,8 +63,10 @@ async function submit(): Promise<void> {
       showPassword.value = false
       successMessage.value = '账号已创建，请登录'
     } else {
-      await login(credentials)
-      successMessage.value = '登录成功'
+      const response = await login(credentials)
+      session.start(response, remember.value)
+      form.password = ''
+      await router.replace('/')
     }
   } catch (error) {
     errorMessage.value = error instanceof ApiError && error.code !== 0
@@ -100,7 +107,7 @@ async function submit(): Promise<void> {
             </button>
           </div>
 
-          <form class="mt-9 space-y-6" novalidate :aria-busy="submitting" @submit.prevent="submit">
+          <form class="mt-9 space-y-6" novalidate :aria-busy="submitting" aria-describedby="auth-feedback" @submit.prevent="submit">
             <label class="block">
               <span class="sr-only">用户名</span>
               <input
@@ -155,7 +162,7 @@ async function submit(): Promise<void> {
 
             <div class="pt-1">
               <label class="flex w-fit items-center gap-2.5 text-xs text-[#7A7770]">
-                <input type="checkbox" class="focus-ring size-3.5 accent-[#1A1918]" />
+                <input v-model="remember" :disabled="submitting" type="checkbox" class="focus-ring size-3.5 accent-[#1A1918]" />
                 保持登录
               </label>
             </div>
@@ -169,7 +176,7 @@ async function submit(): Promise<void> {
               {{ submitting ? '提交中' : mode === 'login' ? '登录' : '创建账号' }}
             </button>
           </form>
-          <div class="mt-4 min-h-10 text-xs leading-5">
+          <div id="auth-feedback" class="mt-4 min-h-10 text-xs leading-5">
             <p v-if="errorMessage" role="alert" class="text-[#8B4940]">{{ errorMessage }}</p>
             <p v-if="successMessage" role="status" class="text-[#7A7770]">{{ successMessage }}</p>
           </div>

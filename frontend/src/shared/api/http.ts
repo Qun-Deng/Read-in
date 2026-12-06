@@ -12,7 +12,7 @@ declare module 'axios' {
 }
 
 let unauthorizedHandler: (() => void) | null = null
-let unauthorizedPending = false
+let authTokenProvider: () => string | null = getStoredToken
 
 export const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
@@ -21,7 +21,7 @@ export const http = axios.create({
 })
 
 http.interceptors.request.use((config) => {
-  const token = getStoredToken()
+  const token = authTokenProvider()
   if (token && !config.skipAuth) {
     config.headers.Authorization = `Bearer ${token}`
   }
@@ -32,7 +32,7 @@ http.interceptors.response.use(
   (response) => response,
   (error: AxiosError<ApiResult<unknown>>) => {
     if (error.response?.status === 401 && !error.config?.skipAuth) {
-      notifyUnauthorized()
+      notifyUnauthorized(error.config)
     }
     return Promise.reject(toApiError(error))
   },
@@ -42,12 +42,17 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler
 }
 
+export function setAuthTokenProvider(provider: () => string | null): void {
+  authTokenProvider = provider
+}
+
 export async function apiRequest<T>(config: AxiosRequestConfig): Promise<T> {
   try {
     const response = await http.request<ApiResult<T>>(config)
     const body = response.data
     if (!body || body.code !== 200) {
-      throw new ApiError(body?.message || '请求失败', body?.code ?? response.status)
+      if (body?.code === 401) notifyUnauthorized(response.config)
+      throw new ApiError(body?.message || '请求失败', body?.code ?? response.status, response.status)
     }
     return body.data
   } catch (error) {
@@ -55,18 +60,12 @@ export async function apiRequest<T>(config: AxiosRequestConfig): Promise<T> {
   }
 }
 
-function notifyUnauthorized(): void {
-  if (unauthorizedPending || !unauthorizedHandler) {
-    return
-  }
-  unauthorizedPending = true
-  try {
-    unauthorizedHandler()
-  } finally {
-    window.setTimeout(() => {
-      unauthorizedPending = false
-    }, 250)
-  }
+function notifyUnauthorized(config?: AxiosRequestConfig): void {
+  const token = authTokenProvider()
+  if (!token || config?.skipAuth || config?.headers?.Authorization !== `Bearer ${token}`) return
+  // The handler synchronously clears the session. Later 401s for it become no-ops,
+  // and an old request cannot clear a newer login's token.
+  unauthorizedHandler?.()
 }
 
 function toApiError(error: unknown): ApiError {

@@ -1,15 +1,22 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { ApiError } from '@/shared/api/api-error'
 import { login, register } from './authApi'
+import { useSessionStore } from './session-store'
 
 import LoginPage from './LoginPage.vue'
 
 vi.mock('./authApi', () => ({ login: vi.fn(), register: vi.fn() }))
+const { replace } = vi.hoisted(() => ({ replace: vi.fn() }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ replace }) }))
 
 describe('LoginPage', () => {
-  beforeEach(() => vi.resetAllMocks())
+  beforeEach(() => {
+    vi.resetAllMocks()
+    setActivePinia(createPinia())
+  })
   it('switches between the visual login and registration samples', async () => {
     const wrapper = mount(LoginPage)
 
@@ -46,8 +53,10 @@ describe('LoginPage', () => {
 
   it.each([
     ['ab', 'secret123', '用户名'],
+    ['a'.repeat(21), 'secret123', '用户名'],
     ['   ', 'secret123', '用户名'],
     ['reader', 'short', '密码'],
+    ['reader', 'a'.repeat(33), '密码'],
     ['reader', '      ', '密码'],
     ['reader', '书'.repeat(25), '72 字节'],
   ])('rejects invalid credentials before requesting the backend', async (username, password, message) => {
@@ -101,5 +110,19 @@ describe('LoginPage', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('稍后重试')
+  })
+
+  it.each([false, true])('starts a session with the selected remember preference (%s)', async (remember) => {
+    vi.mocked(login).mockResolvedValue({ token: 'token', userId: 1, username: 'reader', nickname: null })
+    const wrapper = mount(LoginPage)
+    await wrapper.get('input[name="username"]').setValue('reader')
+    await wrapper.get('input[name="password"]').setValue('secret123')
+    await wrapper.get('input[type="checkbox"]').setValue(remember)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(useSessionStore().user?.username).toBe('reader')
+    expect((remember ? localStorage : sessionStorage).getItem('readin.auth.token')).toBe('token')
+    expect((remember ? sessionStorage : localStorage).getItem('readin.auth.token')).toBeNull()
+    expect(replace).toHaveBeenCalledWith('/')
   })
 })
