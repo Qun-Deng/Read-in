@@ -1,9 +1,13 @@
 package com.readingagent.common.storage;
 
 import com.readingagent.config.S3StorageProperties;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
@@ -56,10 +60,28 @@ public class S3StorageService implements FileStorageService {
                 .contentLength(contentLength)
                 .contentType(contentType)
                 .build();
+        Path stagedFile = null;
         try {
-            s3Client.putObject(request, RequestBody.fromInputStream(content, contentLength));
+            stagedFile = Files.createTempFile("read-in-upload-", ".tmp");
+            try (OutputStream output = Files.newOutputStream(stagedFile)) {
+                long copied = content.transferTo(output);
+                if (copied != contentLength) {
+                    throw new IOException("Upload stream length did not match declared content length");
+                }
+            }
+            s3Client.putObject(request, RequestBody.fromFile(stagedFile));
         } catch (SdkException exception) {
             throw new StorageException("Unable to upload file", exception);
+        } catch (IOException exception) {
+            throw new StorageException("Unable to stage file for upload", exception);
+        } finally {
+            if (stagedFile != null) {
+                try {
+                    Files.deleteIfExists(stagedFile);
+                } catch (IOException ignored) {
+                    // Temporary upload files can be left for OS cleanup.
+                }
+            }
         }
     }
 

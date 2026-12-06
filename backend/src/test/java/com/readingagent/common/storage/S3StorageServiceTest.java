@@ -3,6 +3,8 @@ package com.readingagent.common.storage;
 import com.readingagent.config.S3StorageProperties;
 import com.readingagent.config.S3StorageConfig;
 import java.io.ByteArrayInputStream;
+import java.io.FilterInputStream;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -69,7 +71,7 @@ class S3StorageServiceTest {
         byte[] original = "EPUB fixture bytes".getBytes(StandardCharsets.UTF_8);
         String objectKey = "books/fixture.epub";
 
-        storage.upload(objectKey, new ByteArrayInputStream(original), original.length, "application/epub+zip");
+        storage.upload(objectKey, nonMarkable(original), original.length, "application/epub+zip");
 
         try (StoredObject downloaded = storage.download(objectKey)) {
             assertThat(downloaded.contentLength()).isEqualTo(original.length);
@@ -97,5 +99,14 @@ class S3StorageServiceTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> storage.createPresignedDownloadUrl("books/book.epub", Duration.ofDays(8)))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private InputStream nonMarkable(byte[] content) {
+        return new FilterInputStream(new ByteArrayInputStream(content)) {
+            @Override
+            public boolean markSupported() {
+                return false;
+            }
+        };
     }
 }
