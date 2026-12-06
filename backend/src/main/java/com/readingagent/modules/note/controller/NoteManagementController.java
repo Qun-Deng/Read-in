@@ -1,15 +1,20 @@
 package com.readingagent.modules.note.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.common.result.PageResult;
 import com.readingagent.modules.note.model.dto.UpdateNoteRequest;
+import com.readingagent.modules.note.model.NoteColor;
 import com.readingagent.modules.note.model.vo.NoteVO;
+import com.readingagent.modules.note.model.vo.NoteWithBookVO;
 import com.readingagent.modules.note.service.NoteService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -19,6 +24,16 @@ public class NoteManagementController {
 
     public NoteManagementController(NoteService noteService) {
         this.noteService = noteService;
+    }
+
+    @GetMapping
+    public Result<PageResult<NoteWithBookVO>> search(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) NoteColor color,
+            @RequestParam(required = false) Long bookId) {
+        return Result.success(noteService.searchNotes(page, size, keyword, color, bookId));
     }
 
     @PatchMapping("/{noteId}")

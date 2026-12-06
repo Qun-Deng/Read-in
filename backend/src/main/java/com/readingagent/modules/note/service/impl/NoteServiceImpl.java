@@ -10,8 +10,11 @@ import com.readingagent.modules.book.model.entity.Book;
 import com.readingagent.modules.note.mapper.NoteMapper;
 import com.readingagent.modules.note.model.dto.CreateNoteRequest;
 import com.readingagent.modules.note.model.dto.UpdateNoteRequest;
+import com.readingagent.modules.note.model.NoteColor;
 import com.readingagent.modules.note.model.entity.ReadingNote;
+import com.readingagent.modules.note.model.vo.NoteExport;
 import com.readingagent.modules.note.model.vo.NoteVO;
+import com.readingagent.modules.note.model.vo.NoteWithBookVO;
 import com.readingagent.modules.note.service.NoteService;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -76,6 +79,22 @@ public class NoteServiceImpl implements NoteService {
     }
 
     @Override
+    public PageResult<NoteWithBookVO> searchNotes(
+            int page, int size, String keywordValue, NoteColor color, Long bookId) {
+        Long userId = currentUserId();
+        validatePaging(page, size);
+        if (bookId != null) requireOwnedBook(userId, bookId);
+        String keyword = normalizeKeyword(keywordValue);
+        String colorValue = color == null ? null : color.name();
+        long offset = (long) (page - 1) * size;
+        var records = noteMapper.searchNotes(
+                userId, bookId, colorValue, keyword, size, offset);
+        long total = noteMapper.countNotes(userId, bookId, colorValue, keyword);
+        long pages = total == 0 ? 0 : (total + size - 1) / size;
+        return new PageResult<>(records, page, size, total, pages);
+    }
+
+    @Override
     public NoteVO updateNote(Long noteId, UpdateNoteRequest request) {
         Long userId = currentUserId();
         if (noteId == null || noteId <= 0) {
@@ -122,16 +141,48 @@ public class NoteServiceImpl implements NoteService {
         }
     }
 
-    private void requireOwnedBook(Long userId, Long bookId) {
+    @Override
+    public NoteExport exportBookNotes(Long bookId) {
+        Long userId = currentUserId();
+        Book book = requireOwnedBook(userId, bookId);
+        List<ReadingNote> notes = noteMapper.selectList(Wrappers.<ReadingNote>lambdaQuery()
+                .eq(ReadingNote::getUserId, userId)
+                .eq(ReadingNote::getBookId, bookId)
+                .orderByAsc(ReadingNote::getCreatedAt)
+                .orderByAsc(ReadingNote::getId));
+
+        StringBuilder markdown = new StringBuilder("# ").append(book.getTitle()).append("\n\n");
+        if (notes.isEmpty()) {
+            markdown.append("_No notes yet._\n");
+        }
+        for (ReadingNote note : notes) {
+            String chapterTitle = note.getChapterTitle() == null
+                    ? "Unknown chapter" : note.getChapterTitle();
+            markdown.append("## ").append(chapterTitle).append("\n\n");
+            if (note.getQuote() != null) {
+                markdown.append("> ")
+                        .append(note.getQuote().replace("\n", "\n> "))
+                        .append("\n\n");
+            }
+            if (note.getContent() != null) {
+                markdown.append(note.getContent()).append("\n\n");
+            }
+            markdown.append("---\n\n");
+        }
+        return new NoteExport(exportFilename(book), markdown.toString());
+    }
+
+    private Book requireOwnedBook(Long userId, Long bookId) {
         if (bookId == null || bookId <= 0) {
             throw bookNotFound();
         }
-        Long count = bookMapper.selectCount(Wrappers.<Book>lambdaQuery()
+        Book book = bookMapper.selectOne(Wrappers.<Book>lambdaQuery()
                 .eq(Book::getId, bookId)
                 .eq(Book::getUserId, userId));
-        if (count == 0) {
+        if (book == null) {
             throw bookNotFound();
         }
+        return book;
     }
 
     private String normalizeOptional(String value) {
@@ -139,6 +190,32 @@ public class NoteServiceImpl implements NoteService {
             return null;
         }
         return value.trim();
+    }
+
+    private void validatePaging(int page, int size) {
+        if (page < 1) {
+            throw new BusinessException("page must be at least 1");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new BusinessException("size must be between 1 and 100");
+        }
+    }
+
+    private String normalizeKeyword(String value) {
+        if (value == null || value.isBlank()) return null;
+        String keyword = value.trim();
+        if (keyword.length() > 100) {
+            throw new BusinessException("keyword must not exceed 100 characters");
+        }
+        return keyword;
+    }
+
+    private String exportFilename(Book book) {
+        String safeTitle = book.getTitle()
+                .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_")
+                .trim();
+        if (safeTitle.isBlank()) safeTitle = "book-" + book.getId();
+        return safeTitle + "-notes.md";
     }
 
     private Long currentUserId() {
