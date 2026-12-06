@@ -17,7 +17,9 @@ public class ReadingNote {
     private Long bookId;
     private String cfi;
     private String quote;
+    private String chapterTitle;
     private String content;
+    private String color;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

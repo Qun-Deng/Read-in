@@ -106,22 +106,24 @@ class NoteIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(1))
-                .andExpect(jsonPath("$.data.records[0].content").value("First note"));
+                .andExpect(jsonPath("$.data.records[0].noteContent").value("First note"))
+                .andExpect(jsonPath("$.data.records[0].chapterTitle").value("Chapter One"))
+                .andExpect(jsonPath("$.data.records[0].color").value("YELLOW"));
 
         mvc.perform(patch("/api/notes/{noteId}", noteId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(
-                                "quote", "Updated quote",
-                                "content", "Updated note"))))
+                                "noteContent", "Updated note",
+                                "color", "GREEN"))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.quote").value("Updated quote"))
-                .andExpect(jsonPath("$.data.content").value("Updated note"));
+                .andExpect(jsonPath("$.data.noteContent").value("Updated note"))
+                .andExpect(jsonPath("$.data.color").value("GREEN"));
 
         mvc.perform(post("/api/books/{bookId}/notes", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("content", "Foreign"))))
+                        .content(noteBody("epubcfi(/6/14)", "Foreign quote", "Foreign", "BLUE")))
                 .andExpect(status().isNotFound());
         mvc.perform(get("/api/books/{bookId}/notes", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token()))
@@ -129,7 +131,7 @@ class NoteIntegrationTest {
         mvc.perform(patch("/api/notes/{noteId}", noteId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("content", "Hijacked"))))
+                        .content(json.writeValueAsString(Map.of("noteContent", "Hijacked", "color", "RED"))))
                 .andExpect(status().isNotFound());
         mvc.perform(delete("/api/notes/{noteId}", noteId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token()))
@@ -152,9 +154,11 @@ class NoteIntegrationTest {
 
     private Long createNote(String token, Long bookId, String content) throws Exception {
         var body = new LinkedHashMap<String, Object>();
-        body.put("cfi", "epubcfi(/6/14!/4/2/1:0)");
-        body.put("quote", "Quoted text");
-        body.put("content", content);
+        body.put("cfiRange", "epubcfi(/6/14!/4/2/1:0)");
+        body.put("quoteText", "Quoted text");
+        body.put("chapterTitle", "Chapter One");
+        body.put("noteContent", content);
+        body.put("color", "YELLOW");
         var response = mvc.perform(post("/api/books/{bookId}/notes", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -163,6 +167,16 @@ class NoteIntegrationTest {
                 .andReturn();
         return json.readTree(response.getResponse().getContentAsByteArray())
                 .path("data").path("id").asLong();
+    }
+
+    private String noteBody(String cfiRange, String quoteText, String noteContent, String color)
+            throws Exception {
+        var body = new LinkedHashMap<String, Object>();
+        body.put("cfiRange", cfiRange);
+        body.put("quoteText", quoteText);
+        body.put("noteContent", noteContent);
+        body.put("color", color);
+        return json.writeValueAsString(body);
     }
 
     private Long uploadBook(String token, String title) throws Exception {

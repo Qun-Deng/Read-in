@@ -40,9 +40,11 @@ public class NoteServiceImpl implements NoteService {
         ReadingNote note = new ReadingNote();
         note.setUserId(userId);
         note.setBookId(bookId);
-        note.setCfi(normalizeOptional(request.cfi()));
-        note.setQuote(normalizeOptional(request.quote()));
-        note.setContent(request.content().trim());
+        note.setCfi(request.cfiRange().trim());
+        note.setQuote(request.quoteText().trim());
+        note.setChapterTitle(normalizeOptional(request.chapterTitle()));
+        note.setContent(normalizeOptional(request.noteContent()));
+        note.setColor(request.color().name());
         note.setCreatedAt(now);
         note.setUpdatedAt(now);
         noteMapper.insert(note);
@@ -79,7 +81,7 @@ public class NoteServiceImpl implements NoteService {
         if (noteId == null || noteId <= 0) {
             throw noteNotFound();
         }
-        if (request.cfi() == null && request.quote() == null && request.content() == null) {
+        if (request.noteContent() == null && request.color() == null) {
             throw new BusinessException("At least one note field must be provided");
         }
 
@@ -87,18 +89,11 @@ public class NoteServiceImpl implements NoteService {
                 .eq(ReadingNote::getId, noteId)
                 .eq(ReadingNote::getUserId, userId)
                 .set(ReadingNote::getUpdatedAt, OffsetDateTime.now(ZoneOffset.UTC));
-        if (request.cfi() != null) {
-            update.set(ReadingNote::getCfi, normalizeOptional(request.cfi()));
+        if (request.noteContent() != null) {
+            update.set(ReadingNote::getContent, normalizeOptional(request.noteContent()));
         }
-        if (request.quote() != null) {
-            update.set(ReadingNote::getQuote, normalizeOptional(request.quote()));
-        }
-        if (request.content() != null) {
-            String content = request.content().trim();
-            if (content.isEmpty()) {
-                throw new BusinessException("content must not be blank");
-            }
-            update.set(ReadingNote::getContent, content);
+        if (request.color() != null) {
+            update.set(ReadingNote::getColor, request.color().name());
         }
         int updated = noteMapper.update(null, update);
         if (updated == 0) {

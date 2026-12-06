@@ -59,46 +59,50 @@ class NoteCreateIntegrationTest {
         mvc.perform(post("/api/books/{bookId}/notes", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(noteBody("epubcfi(/6/14)", "Quoted text", "My thought")))
+                        .content(noteBody("epubcfi(/6/14)", "Quoted text", "My thought", "YELLOW", "Chapter One")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.bookId").value(bookId))
-                .andExpect(jsonPath("$.data.cfi").value("epubcfi(/6/14)"))
-                .andExpect(jsonPath("$.data.quote").value("Quoted text"))
-                .andExpect(jsonPath("$.data.content").value("My thought"))
+                .andExpect(jsonPath("$.data.cfiRange").value("epubcfi(/6/14)"))
+                .andExpect(jsonPath("$.data.quoteText").value("Quoted text"))
+                .andExpect(jsonPath("$.data.chapterTitle").value("Chapter One"))
+                .andExpect(jsonPath("$.data.noteContent").value("My thought"))
+                .andExpect(jsonPath("$.data.color").value("YELLOW"))
                 .andExpect(jsonPath("$.data.userId").doesNotExist());
 
         var stored = jdbc.queryForMap(
-                "SELECT user_id, cfi, quote, content FROM reading_notes WHERE book_id = ?", bookId);
+                "SELECT user_id, cfi, quote, chapter_title, content, color "
+                        + "FROM reading_notes WHERE book_id = ?", bookId);
         assertThat(stored.get("user_id")).isEqualTo(userA.id());
         assertThat(stored.get("cfi")).isEqualTo("epubcfi(/6/14)");
         assertThat(stored.get("quote")).isEqualTo("Quoted text");
+        assertThat(stored.get("chapter_title")).isEqualTo("Chapter One");
         assertThat(stored.get("content")).isEqualTo("My thought");
+        assertThat(stored.get("color")).isEqualTo("YELLOW");
 
         mvc.perform(post("/api/books/{bookId}/notes", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(noteBody(null, null, "Foreign note")))
+                        .content(noteBody("epubcfi(/6/14)", "Foreign", "Foreign note", "BLUE", null)))
                 .andExpect(status().isNotFound());
         mvc.perform(post("/api/books/{bookId}/notes", bookId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(noteBody(null, null, "Unauthenticated")))
+                        .content(noteBody("epubcfi(/6/14)", "Unauthenticated", null, "GREEN", null)))
                 .andExpect(status().isUnauthorized());
         mvc.perform(post("/api/books/{bookId}/notes", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(noteBody(null, null, "   ")))
+                        .content(noteBody("epubcfi(/6/14)", "Quoted", null, "PINK", null)))
                 .andExpect(status().isBadRequest());
     }
 
-    private String noteBody(String cfi, String quote, String content) throws Exception {
+    private String noteBody(String cfiRange, String quoteText, String noteContent,
+                            String color, String chapterTitle) throws Exception {
         var body = new java.util.LinkedHashMap<String, Object>();
-        body.put("content", content);
-        if (cfi != null) {
-            body.put("cfi", cfi);
-        }
-        if (quote != null) {
-            body.put("quote", quote);
-        }
+        body.put("cfiRange", cfiRange);
+        body.put("quoteText", quoteText);
+        body.put("color", color);
+        if (noteContent != null) body.put("noteContent", noteContent);
+        if (chapterTitle != null) body.put("chapterTitle", chapterTitle);
         return json.writeValueAsString(body);
     }
 

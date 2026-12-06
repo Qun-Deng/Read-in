@@ -64,19 +64,20 @@ class NoteManagementIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(
-                                "quote", "Updated quote",
-                                "content", "Updated content"))))
+                                "noteContent", "Updated content",
+                                "color", "BLUE"))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.quote").value("Updated quote"))
-                .andExpect(jsonPath("$.data.content").value("Updated content"));
+                .andExpect(jsonPath("$.data.noteContent").value("Updated content"))
+                .andExpect(jsonPath("$.data.color").value("BLUE"));
         assertThat(jdbc.queryForObject(
                 "SELECT content FROM reading_notes WHERE id = ?", String.class, noteId))
                 .isEqualTo("Updated content");
+        assertThat(noteColor(noteId)).isEqualTo("BLUE");
 
         mvc.perform(patch("/api/notes/{noteId}", noteId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("content", "Hijacked"))))
+                        .content(json.writeValueAsString(Map.of("noteContent", "Hijacked", "color", "RED"))))
                 .andExpect(status().isNotFound());
         assertThat(noteContent(noteId)).isEqualTo("Updated content");
 
@@ -88,7 +89,7 @@ class NoteManagementIntegrationTest {
         mvc.perform(patch("/api/notes/{noteId}", noteId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("content", "   "))))
+                        .content(json.writeValueAsString(Map.of("color", "PINK"))))
                 .andExpect(status().isBadRequest());
 
         mvc.perform(delete("/api/notes/{noteId}", noteId)
@@ -109,9 +110,11 @@ class NoteManagementIntegrationTest {
 
     private Long createNote(String token, Long bookId) throws Exception {
         var body = new LinkedHashMap<String, Object>();
-        body.put("cfi", "epubcfi(/6/14)");
-        body.put("quote", "Original quote");
-        body.put("content", "Original content");
+        body.put("cfiRange", "epubcfi(/6/14)");
+        body.put("quoteText", "Original quote");
+        body.put("chapterTitle", "Chapter One");
+        body.put("noteContent", "Original content");
+        body.put("color", "YELLOW");
         var response = mvc.perform(post("/api/books/{bookId}/notes", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -125,6 +128,11 @@ class NoteManagementIntegrationTest {
     private String noteContent(Long noteId) {
         return jdbc.queryForObject(
                 "SELECT content FROM reading_notes WHERE id = ?", String.class, noteId);
+    }
+
+    private String noteColor(Long noteId) {
+        return jdbc.queryForObject(
+                "SELECT color FROM reading_notes WHERE id = ?", String.class, noteId);
     }
 
     private long noteCount(Long noteId) {
