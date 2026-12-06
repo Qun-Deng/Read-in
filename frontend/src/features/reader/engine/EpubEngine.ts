@@ -94,6 +94,14 @@ export class EpubEngine {
     await this.rendition?.display(target)
   }
 
+  async goToSpine(spineIndex: number): Promise<void> {
+    if (!Number.isInteger(spineIndex) || spineIndex < 1) return
+    const section = this.book?.spine.get(spineIndex - 1)
+    if (section?.href) {
+      await this.rendition?.display(section.href)
+    }
+  }
+
   getToc(): TocItem[] {
     return mapToc(this.book?.navigation.toc ?? [])
   }
