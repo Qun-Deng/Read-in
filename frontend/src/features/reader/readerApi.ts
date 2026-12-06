@@ -4,12 +4,25 @@ interface DownloadUrlResponse {
   url: string
 }
 
+export interface ReaderBook {
+  id: number
+  title: string
+  fileName: string
+}
+
 export async function getDownloadUrl(bookId: number): Promise<string> {
   const response = await apiRequest<DownloadUrlResponse>({
     method: 'GET',
     url: `/books/${bookId}/url`,
   })
   return toSameOriginStorageUrl(response.url)
+}
+
+export function getBookInfo(bookId: number): Promise<ReaderBook> {
+  return apiRequest({
+    method: 'GET',
+    url: `/books/${bookId}`,
+  })
 }
 
 export function toSameOriginStorageUrl(url: string): string {
