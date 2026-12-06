@@ -132,7 +132,12 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
                     }
                 },
                 session::fail,
-                () -> runAsUser(userId, () -> finish(turn, context, answer.toString(), session)));
+                () -> {
+                    if (!pending.isEmpty()) {
+                        session.token(pending.toString());
+                    }
+                    runAsUser(userId, () -> finish(turn, context, answer.toString(), session));
+                });
         session.subscription(subscription);
     }
 

@@ -13,6 +13,9 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.Test;
@@ -44,7 +47,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = "review.timeout-ms=500")
+@SpringBootTest(properties = "review.timeout-ms=2000")
 @AutoConfigureMockMvc
 @Testcontainers
 class ReadingStatsIntegrationTest {
@@ -225,6 +228,33 @@ class ReadingStatsIntegrationTest {
         when(generator.stream(any())).thenReturn(Flux.just("Recovered"));
         review(reader, "DAY", "2025-01-02").andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.reflection").value("Recovered"));
+    }
+
+    @Test
+    void overlappingRequestsGenerateOnceAndThenReplayTheCompletedReview() throws Exception {
+        var reader = registerAndLogin("concurrent_" + shortId());
+        reportLocal(reader.token(), seedBook(reader.id(), "Concurrency"),
+                OffsetDateTime.parse("2025-01-02T10:00:00Z"), 60);
+        var started = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        when(generator.stream(any())).thenAnswer(call -> {
+            started.countDown();
+            assertThat(finish.await(5, TimeUnit.SECONDS)).isTrue();
+            return Flux.just("Only once");
+        });
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = executor.submit(() -> review(reader, "DAY", "2025-01-02"));
+            try {
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                review(reader, "DAY", "2025-01-02").andExpect(status().isConflict());
+            } finally {
+                finish.countDown();
+            }
+            first.get().andExpect(status().isOk());
+        }
+        review(reader, "DAY", "2025-01-02").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reflection").value("Only once"));
+        verify(generator).stream(any());
     }
 
     @Test

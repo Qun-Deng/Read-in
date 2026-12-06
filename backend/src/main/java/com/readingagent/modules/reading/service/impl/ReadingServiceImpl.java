@@ -93,9 +93,11 @@ public class ReadingServiceImpl implements ReadingService {
         if (request.startedAt().isAfter(OffsetDateTime.now(ZoneOffset.UTC).plus(MAX_CLOCK_SKEW))) {
             throw new BusinessException("startedAt is too far in the future");
         }
+        // PostgreSQL timestamps retain microseconds. Normalize before both persistence and replay.
+        OffsetDateTime startedAt = request.startedAt().truncatedTo(ChronoUnit.MICROS);
         LocalDateTime localStartedAt = request.timezoneOffsetMinutes() == null
                 ? null
-                : request.startedAt().toInstant()
+                : startedAt.toInstant()
                         .atOffset(ZoneOffset.ofTotalSeconds(request.timezoneOffsetMinutes() * 60))
                         .toLocalDateTime();
         if (localStartedAt != null) {
@@ -108,7 +110,7 @@ public class ReadingServiceImpl implements ReadingService {
         }
 
         Long insertedId = sessionMapper.insertIdempotent(
-                userId, bookId, request.clientSessionId(), request.startedAt(),
+                userId, bookId, request.clientSessionId(), startedAt,
                 request.readDate(), localStartedAt, request.durationSeconds());
         ReadingSession stored = sessionMapper.selectByClientSession(
                 userId, request.clientSessionId());
@@ -117,7 +119,7 @@ public class ReadingServiceImpl implements ReadingService {
         }
         boolean sameSession = stored.getBookId().equals(bookId)
                 && stored.getDurationSeconds().equals(request.durationSeconds())
-                && stored.getStartedAt().isEqual(request.startedAt())
+                && stored.getStartedAt().isEqual(startedAt)
                 && stored.getReadDate().equals(request.readDate())
                 && Objects.equals(stored.getLocalStartedAt(), localStartedAt);
         if (insertedId == null && !sameSession) {

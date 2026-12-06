@@ -4,10 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -26,7 +24,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -39,7 +36,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
-@Transactional
 class ReadingSessionIntegrationTest {
     private static final SecretKey JWT_KEY = Jwts.SIG.HS256.key().build();
 
@@ -62,7 +58,7 @@ class ReadingSessionIntegrationTest {
         AuthenticatedUser userB = registerAndLogin("ses_b_" + shortId());
         Long bookId = seedBook(userA.id(), "Session book");
         UUID clientSessionId = UUID.randomUUID();
-        OffsetDateTime startedAt = OffsetDateTime.now(ZoneId.of("Asia/Shanghai")).minusMinutes(5);
+        OffsetDateTime startedAt = OffsetDateTime.parse("2025-01-02T15:30:01.123456789+08:00");
 
         var first = mvc.perform(post("/api/books/{bookId}/sessions", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
@@ -78,9 +74,7 @@ class ReadingSessionIntegrationTest {
         LocalDateTime localStartedAt = jdbc.queryForObject("""
                 SELECT local_started_at FROM reading_sessions WHERE id = ?
                 """, LocalDateTime.class, sessionId);
-        assertThat(Math.abs(Duration.between(
-                localStartedAt, startedAt.toLocalDateTime()).toNanos()))
-                .isLessThanOrEqualTo(1_000);
+        assertThat(localStartedAt).isEqualTo(LocalDateTime.parse("2025-01-02T15:30:01.123456"));
 
         mvc.perform(post("/api/books/{bookId}/sessions", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())

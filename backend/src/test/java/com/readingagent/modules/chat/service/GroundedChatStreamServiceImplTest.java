@@ -105,6 +105,20 @@ class GroundedChatStreamServiceImplTest {
     }
 
     @Test
+    void flushesATrailingLiteralBracketWhenTheModelCompletes() {
+        when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet(citation));
+        when(answerGenerator.stream(packet(citation))).thenReturn(Flux.just("Symbol [C1]: ", "["));
+        when(chatSessions.completeTurn(20L, request.requestId(), "Symbol [C1]: [", List.of(citation)))
+                .thenReturn(new ChatMessageVO(31L, "ASSISTANT", "Symbol [C1]: [",
+                        "COMPLETED", OffsetDateTime.now()));
+
+        service.start(5L, 10L, request);
+
+        assertThat(emitter.payloads).contains("{text=[}");
+        assertThat(emitter.payloads).anyMatch(value -> value.contains("event:done"));
+    }
+
+    @Test
     void sendsAnErrorEventWhenTheModelFails() {
         when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet(citation));
         when(answerGenerator.stream(packet(citation)))
