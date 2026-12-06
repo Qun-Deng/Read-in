@@ -236,6 +236,7 @@ function retry(): void {
       :open="tocOpen"
       :items="tocItems"
       :notes="bookNotes"
+      :book-id="bookId"
       @close="tocOpen = false"
       @select="goTo"
       @select-note="goToNote"

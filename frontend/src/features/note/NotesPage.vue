@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ChevronLeft, ChevronRight, LoaderCircle, Search, Trash2, X } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Download, LoaderCircle, Search, Trash2, X } from 'lucide-vue-next'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
@@ -9,7 +9,7 @@ import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 import { listBooks } from '@/features/book/book-api'
 import type { HighlightColor } from '@/features/reader/engine/EpubEngine'
 import { HIGHLIGHT_OPTIONS, highlightSwatch } from './highlightOptions'
-import { deleteNote, searchNotes, type CrossBookNote } from './noteApi'
+import { deleteNote, exportBookNotes, searchNotes, type CrossBookNote } from './noteApi'
 
 type ColorFilter = 'ALL' | HighlightColor
 type PaginationItem = number | 'ellipsis'
@@ -25,6 +25,8 @@ const deleteTarget = ref<CrossBookNote | null>(null)
 const deleting = ref(false)
 const deleteError = ref('')
 const notice = ref('')
+const noticeTone = ref<'success' | 'error'>('success')
+const exportingBookId = ref<number | null>(null)
 let searchTimer: number | undefined
 
 watch(keywordInput, (value) => {
@@ -116,10 +118,27 @@ async function confirmDelete(): Promise<void> {
     await queryClient.invalidateQueries({ queryKey: ['cross-book-notes'] })
     deleteTarget.value = null
     notice.value = '笔记已删除'
+    noticeTone.value = 'success'
   } catch (error) {
     deleteError.value = error instanceof ApiError ? error.message : '删除失败，请稍后重试'
   } finally {
     deleting.value = false
+  }
+}
+
+async function runExport(bookId: number): Promise<void> {
+  if (exportingBookId.value !== null) return
+  exportingBookId.value = bookId
+  notice.value = ''
+  try {
+    await exportBookNotes(bookId)
+    notice.value = 'Markdown 已开始下载'
+    noticeTone.value = 'success'
+  } catch (error) {
+    notice.value = error instanceof ApiError ? error.message : '导出失败，请稍后重试'
+    noticeTone.value = 'error'
+  } finally {
+    exportingBookId.value = null
   }
 }
 
@@ -176,9 +195,20 @@ onBeforeUnmount(() => {
             <option value="">全部书籍</option>
             <option v-for="book in books" :key="book.id" :value="book.id">{{ book.title }}</option>
           </select>
+          <button
+            v-if="selectedBookId !== ''"
+            type="button"
+            class="focus-ring flex h-9 shrink-0 items-center gap-1.5 rounded bg-[#1A1918] px-3 text-xs text-white disabled:opacity-60"
+            :disabled="exportingBookId !== null"
+            @click="runExport(Number(selectedBookId))"
+          >
+            <LoaderCircle v-if="exportingBookId === selectedBookId" :size="13" class="animate-spin" aria-hidden="true" />
+            <Download v-else :size="13" aria-hidden="true" />
+            导出本书 Markdown
+          </button>
         </section>
 
-        <div v-if="notice" class="mt-4 flex items-center justify-between border-l-2 border-[#1A1918] py-1 pl-3 text-xs text-[#7A7770]" role="status">
+        <div v-if="notice" class="mt-4 flex items-center justify-between border-l-2 py-1 pl-3 text-xs" :class="noticeTone === 'error' ? 'border-[#8B4940] text-[#8B4940]' : 'border-[#1A1918] text-[#7A7770]'" role="status">
           {{ notice }}
           <button type="button" class="focus-ring grid size-7 place-items-center" aria-label="关闭提示" @click="notice = ''"><X :size="14" /></button>
         </div>
@@ -207,9 +237,21 @@ onBeforeUnmount(() => {
             <article v-for="note in notes" :key="note.id" class="relative border border-[#E5E2DC] bg-[#FCFBF9] p-5" :style="{ borderLeftColor: highlightSwatch(note.color), borderLeftWidth: '2px' }">
               <div class="flex items-start justify-between gap-4">
                 <span class="text-[10px] tracking-[0.12em] text-[#8C8881]">{{ note.chapterTitle || '未知章节' }}</span>
-                <button type="button" class="focus-ring grid size-7 place-items-center text-[#9A968F] hover:text-[#8B4940]" :aria-label="`删除笔记 ${note.id}`" @click="deleteTarget = note">
-                  <Trash2 :size="14" aria-hidden="true" />
-                </button>
+                <div class="flex items-center gap-1">
+                  <button
+                    type="button"
+                    class="focus-ring grid size-7 place-items-center text-[#9A968F] hover:text-[#1A1918]"
+                    :aria-label="`导出《${note.bookTitle}》笔记`"
+                    :disabled="exportingBookId !== null"
+                    @click="runExport(note.bookId)"
+                  >
+                    <LoaderCircle v-if="exportingBookId === note.bookId" :size="13" class="animate-spin" aria-hidden="true" />
+                    <Download v-else :size="14" aria-hidden="true" />
+                  </button>
+                  <button type="button" class="focus-ring grid size-7 place-items-center text-[#9A968F] hover:text-[#8B4940]" :aria-label="`删除笔记 ${note.id}`" @click="deleteTarget = note">
+                    <Trash2 :size="14" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
               <blockquote class="mt-4 line-clamp-4 font-serif text-[18px] leading-7 text-[#2C2A28]">{{ note.quoteText }}</blockquote>
               <p v-if="note.noteContent" class="mt-3 line-clamp-3 text-xs leading-6 text-[#7A7770]">{{ note.noteContent }}</p>

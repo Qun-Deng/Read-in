@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { PencilLine, Trash2, X } from 'lucide-vue-next'
+import { Download, LoaderCircle, PencilLine, Trash2, X } from 'lucide-vue-next'
 
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 import { ApiError } from '@/shared/api/api-error'
 
 import type { BookNote } from '@/features/note/noteApi'
-import { deleteNote } from '@/features/note/noteApi'
+import { deleteNote, exportBookNotes } from '@/features/note/noteApi'
 import { highlightSwatch } from '@/features/note/highlightOptions'
 import type { TocItem } from '../engine/EpubEngine'
 import TocBranch from './TocBranch.vue'
@@ -15,6 +15,7 @@ const props = defineProps<{
   open: boolean
   items: TocItem[]
   notes: BookNote[]
+  bookId: number
 }>()
 
 const emit = defineEmits<{
@@ -29,6 +30,8 @@ const activeTab = ref<'toc' | 'notes'>('toc')
 const deleteTarget = ref<BookNote | null>(null)
 const deleting = ref(false)
 const deleteError = ref('')
+const exporting = ref(false)
+const exportError = ref('')
 
 watch(() => props.open, (open) => {
   if (!open) {
@@ -50,6 +53,19 @@ async function confirmDelete(): Promise<void> {
     deleteError.value = error instanceof ApiError ? error.message : '删除失败，请稍后重试'
   } finally {
     deleting.value = false
+  }
+}
+
+async function exportNotes(): Promise<void> {
+  if (exporting.value) return
+  exporting.value = true
+  exportError.value = ''
+  try {
+    await exportBookNotes(props.bookId)
+  } catch (error) {
+    exportError.value = error instanceof ApiError ? error.message : '导出失败，请稍后重试'
+  } finally {
+    exporting.value = false
   }
 }
 </script>
@@ -103,6 +119,20 @@ async function confirmDelete(): Promise<void> {
         </nav>
 
         <div v-else id="reader-notes-panel" role="tabpanel" aria-labelledby="reader-notes-tab" class="flex-1 overflow-y-auto px-4 py-3">
+          <div class="mb-2 flex items-center justify-between gap-3">
+            <p v-if="exportError" role="alert" class="text-[10px] text-[#8B4940]">{{ exportError }}</p>
+            <span v-else class="text-[10px] tracking-[0.08em] text-[#8C8881]">{{ notes.length }} HIGHLIGHTS</span>
+            <button
+              type="button"
+              class="focus-ring flex h-8 items-center gap-1.5 rounded border border-[#E5E2DC] px-2.5 text-[10px] text-[#5F5C56] disabled:opacity-60"
+              :disabled="exporting"
+              @click="exportNotes"
+            >
+              <LoaderCircle v-if="exporting" :size="12" class="animate-spin" aria-hidden="true" />
+              <Download v-else :size="12" aria-hidden="true" />
+              导出 .md
+            </button>
+          </div>
           <ul v-if="notes.length" class="space-y-1" aria-label="本书划线笔记">
             <li v-for="note in notes" :key="note.id" class="group relative py-3 pl-4">
               <span class="absolute bottom-3 left-0 top-3 w-0.5" :style="{ backgroundColor: highlightSwatch(note.color) }" aria-hidden="true" />

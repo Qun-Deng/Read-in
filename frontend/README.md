@@ -23,6 +23,7 @@ npm run test:e2e -- --project=desktop
 - Selecting reader text opens a boundary-aware popover for four semantic highlight colors and optional annotations.
 - Saved highlights are restored from the backend, can be revisited from the reader drawer, and support synchronized editing and deletion.
 - `/notes` searches highlights across all owned books with keyword, semantic-color and book filters, then deep-links back to the exact CFI.
+- Note pages and the reader drawer export a selected book as a UTF-8 Markdown attachment with safe object-URL cleanup.
 
 Vite proxies `/api` to `http://localhost:8080` and local SeaweedFS URLs through `/storage`. Run the Spring Boot backend and its PostgreSQL/SeaweedFS dependencies
 for real authentication. A stored token does not extend the backend JWT expiration; there is no refresh-token endpoint.

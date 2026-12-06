@@ -1,4 +1,4 @@
-import { apiRequest } from '@/shared/api/http'
+import { apiRequest, http } from '@/shared/api/http'
 import type { PageResult } from '@/shared/types/api'
 import type { HighlightColor } from '@/features/reader/engine/EpubEngine'
 
@@ -84,4 +84,48 @@ export function deleteNote(noteId: number): Promise<void> {
     method: 'DELETE',
     url: `/notes/${noteId}`,
   })
+}
+
+export async function exportBookNotes(bookId: number): Promise<void> {
+  const response = await http.request<Blob>({
+    method: 'GET',
+    url: `/books/${bookId}/notes/export`,
+    responseType: 'blob',
+  })
+  const fallback = `book-${bookId}-notes.md`
+  const filename = parseFilename(
+    response.headers['content-disposition'],
+    fallback,
+  )
+  triggerBlobDownload(response.data, filename)
+}
+
+export function parseFilename(header: unknown, fallback: string): string {
+  const value = Array.isArray(header) ? header[0] : header
+  if (typeof value !== 'string') return fallback
+  const encoded = value.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded)
+    } catch {
+      return fallback
+    }
+  }
+  const quoted = value.match(/filename="?([^";]+)"?/i)?.[1]
+  return quoted?.trim() || fallback
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  link.hidden = true
+  document.body.appendChild(link)
+  try {
+    link.click()
+  } finally {
+    link.remove()
+    URL.revokeObjectURL(objectUrl)
+  }
 }
