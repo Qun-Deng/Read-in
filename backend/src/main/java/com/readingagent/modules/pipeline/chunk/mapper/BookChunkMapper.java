@@ -40,6 +40,17 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
             @Param("limit") int limit);
 
     @Select("""
+            SELECT c.id AS chunkId, c.book_id AS bookId, b.title AS bookTitle,
+                   c.content, c.anchor_json AS anchorJson
+            FROM book_chunks c
+            JOIN books b ON b.id = c.book_id AND b.user_id = c.user_id
+            WHERE c.user_id = #{userId} AND c.id = #{chunkId}
+            """)
+    CrossBookChunkRow findWithBook(
+            @Param("userId") Long userId,
+            @Param("chunkId") Long chunkId);
+
+    @Select("""
             <script>
             WITH candidates AS (
                 SELECT c.id, c.chunk_index, c.anchor_json ->> 'spineIndex' AS spine_index,
