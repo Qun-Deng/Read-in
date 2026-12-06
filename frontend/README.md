@@ -16,7 +16,8 @@ npm run test:e2e -- --project=desktop
 - Real `/api/auth/register`, `/api/auth/login` and `/api/auth/me` integration.
 - Remembered sessions use localStorage; other sessions use sessionStorage.
 - Refresh restores identity through `/me`. A 401 clears the session; network/server failures allow retry.
-- Protected routes and a minimal account page with logout. Bookshelf and mobile UI are not implemented yet.
+- Protected routes and a bookshelf home page with list, status filter, title search and pagination.
+- Upload, book management, reader and mobile UI are not implemented yet.
 
 Vite proxies `/api` to `http://localhost:8080`. Run the Spring Boot backend and its PostgreSQL/SeaweedFS dependencies
 for real authentication. A stored token does not extend the backend JWT expiration; there is no refresh-token endpoint.

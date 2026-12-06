@@ -6,7 +6,7 @@ export const router = createRouter({
     {
       path: '/',
       name: 'home',
-      component: () => import('@/features/auth/AccountPage.vue'),
+      component: () => import('@/features/book/BookshelfPage.vue'),
       meta: { requiresAuth: true },
     },
     {
