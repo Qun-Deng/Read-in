@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { BookOpen, ChartColumn, LogOut, NotebookPen, UserRound } from 'lucide-vue-next'
+import { BookOpen, ChartColumn, LogOut, NotebookPen, UserRound, Waves } from 'lucide-vue-next'
 
 import { useAuthSession } from '@/features/auth/useAuthSession'
 
-type NavKey = 'bookshelf' | 'notes' | 'stats' | 'profile'
+type NavKey = 'bookshelf' | 'notes' | 'echoes' | 'stats' | 'profile'
 
 const props = withDefaults(defineProps<{
   active: NavKey
@@ -19,6 +19,7 @@ const displayName = computed(() => session.user?.nickname || session.user?.usern
 const navItems = computed(() => [
   { key: 'bookshelf' as const, label: '我的书架', icon: BookOpen, to: '/', enabled: true },
   { key: 'notes' as const, label: '全部笔记', icon: NotebookPen, to: '/notes', enabled: true },
+  { key: 'echoes' as const, label: '跨书回声', icon: Waves, to: '/echoes', enabled: true },
   { key: 'stats' as const, label: '阅读统计', icon: ChartColumn, to: '/stats', enabled: props.statsAvailable },
   { key: 'profile' as const, label: '画像与计划', icon: UserRound, to: null, enabled: false },
 ])

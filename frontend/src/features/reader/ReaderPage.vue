@@ -21,6 +21,10 @@ const route = useRoute()
 const router = useRouter()
 const bookId = Number(route.params.bookId)
 const requestedCfi = typeof route.query.cfi === 'string' ? route.query.cfi : null
+const requestedSpineValue = typeof route.query.spine === 'string' ? Number(route.query.spine) : NaN
+const requestedSpine = Number.isInteger(requestedSpineValue) && requestedSpineValue > 0
+  ? requestedSpineValue
+  : null
 const viewer = ref<HTMLElement | null>(null)
 const loading = ref(true)
 const errorMessage = ref('')
@@ -83,6 +87,9 @@ onMounted(async () => {
       selectionEvent.value = null
     })
     await nextEngine.open(url, viewer.value, requestedCfi || progress?.cfi)
+    if (!requestedCfi && requestedSpine !== null) {
+      await nextEngine.goToSpine(requestedSpine)
+    }
     nextEngine.setTheme(theme.value)
     nextEngine.setFontSize(fontPx.value)
     tocItems.value = nextEngine.getToc()

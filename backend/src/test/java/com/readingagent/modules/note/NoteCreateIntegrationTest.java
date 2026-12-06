@@ -56,7 +56,7 @@ class NoteCreateIntegrationTest {
         AuthenticatedUser userB = registerAndLogin("note_b_" + shortId());
         Long bookId = seedBook(userA.id(), "Note book");
 
-        mvc.perform(post("/api/books/{bookId}/notes", bookId)
+        var created = mvc.perform(post("/api/books/{bookId}/notes", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(noteBody("epubcfi(/6/14)", "Quoted text", "My thought", "YELLOW", "Chapter One")))
@@ -67,7 +67,10 @@ class NoteCreateIntegrationTest {
                 .andExpect(jsonPath("$.data.chapterTitle").value("Chapter One"))
                 .andExpect(jsonPath("$.data.noteContent").value("My thought"))
                 .andExpect(jsonPath("$.data.color").value("YELLOW"))
-                .andExpect(jsonPath("$.data.userId").doesNotExist());
+                .andExpect(jsonPath("$.data.userId").doesNotExist())
+                .andReturn();
+        Long noteId = json.readTree(created.getResponse().getContentAsByteArray())
+                .path("data").path("id").asLong();
 
         var stored = jdbc.queryForMap(
                 "SELECT user_id, cfi, quote, chapter_title, content, color "
@@ -78,6 +81,17 @@ class NoteCreateIntegrationTest {
         assertThat(stored.get("chapter_title")).isEqualTo("Chapter One");
         assertThat(stored.get("content")).isEqualTo("My thought");
         assertThat(stored.get("color")).isEqualTo("YELLOW");
+
+        var outbox = jdbc.queryForMap("""
+                SELECT event_key, event_type, status, payload
+                FROM domain_outbox
+                WHERE event_key = ?
+                """, "note-created:" + noteId);
+        assertThat(outbox.get("event_type")).isEqualTo("NOTE_CREATED");
+        assertThat(outbox.get("status")).isEqualTo("PENDING");
+        var payload = json.readTree(outbox.get("payload").toString());
+        assertThat(payload.path("noteId").asLong()).isEqualTo(noteId);
+        assertThat(payload.path("userId").asLong()).isEqualTo(userA.id());
 
         mvc.perform(post("/api/books/{bookId}/notes", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token())

@@ -1,6 +1,7 @@
 package com.readingagent.modules.pipeline.chunk.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.readingagent.modules.agent.tool.CrossBookChunkRow;
 import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -9,6 +10,45 @@ import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface BookChunkMapper extends BaseMapper<BookChunk> {
+
+    @Select("""
+            <script>
+            SELECT c.id AS chunkId, c.book_id AS bookId, b.title AS bookTitle,
+                   c.content, c.anchor_json AS anchorJson
+            FROM book_chunks c
+            JOIN books b ON b.id = c.book_id AND b.user_id = c.user_id
+            JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
+            WHERE c.user_id = #{userId}
+              AND c.book_id != #{sourceBookId}
+              AND c.embedding_model = #{model}
+              AND j.status = 'READY'
+              AND j.embedding_model = #{model}
+            ORDER BY
+              CASE WHEN strpos(lower(c.content), lower(#{query})) > 0 THEN 0 ELSE 1 END,
+              c.embedding &lt;=> CAST(#{embedding} AS vector),
+              c.book_id,
+              c.chunk_index
+            LIMIT #{limit}
+            </script>
+            """)
+    List<CrossBookChunkRow> retrieveCrossBook(
+            @Param("userId") Long userId,
+            @Param("sourceBookId") Long sourceBookId,
+            @Param("query") String query,
+            @Param("embedding") String embedding,
+            @Param("model") String model,
+            @Param("limit") int limit);
+
+    @Select("""
+            SELECT c.id AS chunkId, c.book_id AS bookId, b.title AS bookTitle,
+                   c.content, c.anchor_json AS anchorJson
+            FROM book_chunks c
+            JOIN books b ON b.id = c.book_id AND b.user_id = c.user_id
+            WHERE c.user_id = #{userId} AND c.id = #{chunkId}
+            """)
+    CrossBookChunkRow findWithBook(
+            @Param("userId") Long userId,
+            @Param("chunkId") Long chunkId);
 
     @Select("""
             <script>

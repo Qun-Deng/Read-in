@@ -15,11 +15,13 @@ import com.readingagent.modules.note.model.entity.ReadingNote;
 import com.readingagent.modules.note.model.vo.NoteExport;
 import com.readingagent.modules.note.model.vo.NoteVO;
 import com.readingagent.modules.note.model.vo.NoteWithBookVO;
+import com.readingagent.modules.note.event.NoteEventOutbox;
 import com.readingagent.modules.note.service.NoteService;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class NoteServiceImpl implements NoteService {
@@ -28,13 +30,19 @@ public class NoteServiceImpl implements NoteService {
 
     private final NoteMapper noteMapper;
     private final BookMapper bookMapper;
+    private final NoteEventOutbox noteEventOutbox;
 
-    public NoteServiceImpl(NoteMapper noteMapper, BookMapper bookMapper) {
+    public NoteServiceImpl(
+            NoteMapper noteMapper,
+            BookMapper bookMapper,
+            NoteEventOutbox noteEventOutbox) {
         this.noteMapper = noteMapper;
         this.bookMapper = bookMapper;
+        this.noteEventOutbox = noteEventOutbox;
     }
 
     @Override
+    @Transactional
     public NoteVO createNote(Long bookId, CreateNoteRequest request) {
         Long userId = currentUserId();
         requireOwnedBook(userId, bookId);
@@ -54,6 +62,7 @@ public class NoteServiceImpl implements NoteService {
         if (note.getId() == null) {
             throw new IllegalStateException("Note insert did not return an ID");
         }
+        noteEventOutbox.noteCreated(note.getId(), userId);
         return NoteVO.from(note);
     }
 

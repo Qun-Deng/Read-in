@@ -26,6 +26,12 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/echoes',
+      name: 'echoes',
+      component: () => import('@/features/echo/EchoPage.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/stats',
       name: 'stats',
       component: () => import('@/features/stats/StatsPage.vue'),

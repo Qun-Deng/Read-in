@@ -55,6 +55,43 @@ public class RabbitMqConfig {
     }
 
     @Bean
+    public DirectExchange echoExchange() {
+        return new DirectExchange(RabbitMqNames.ECHO_EXCHANGE, true, false);
+    }
+
+    @Bean
+    public Queue echoQueue() {
+        return QueueBuilder.durable(RabbitMqNames.ECHO_QUEUE)
+                .deadLetterExchange(RabbitMqNames.ECHO_DEAD_LETTER_EXCHANGE)
+                .deadLetterRoutingKey(RabbitMqNames.ECHO_DEAD_LETTER_ROUTING_KEY)
+                .build();
+    }
+
+    @Bean
+    public Binding echoBinding(Queue echoQueue, DirectExchange echoExchange) {
+        return BindingBuilder.bind(echoQueue).to(echoExchange).with(RabbitMqNames.ECHO_ROUTING_KEY);
+    }
+
+    @Bean
+    public DirectExchange echoDeadLetterExchange() {
+        return new DirectExchange(RabbitMqNames.ECHO_DEAD_LETTER_EXCHANGE, true, false);
+    }
+
+    @Bean
+    public Queue echoDeadLetterQueue() {
+        return QueueBuilder.durable(RabbitMqNames.ECHO_DEAD_LETTER_QUEUE).build();
+    }
+
+    @Bean
+    public Binding echoDeadLetterBinding(
+            Queue echoDeadLetterQueue,
+            DirectExchange echoDeadLetterExchange) {
+        return BindingBuilder.bind(echoDeadLetterQueue)
+                .to(echoDeadLetterExchange)
+                .with(RabbitMqNames.ECHO_DEAD_LETTER_ROUTING_KEY);
+    }
+
+    @Bean
     public MessageConverter rabbitMessageConverter() {
         return new Jackson2JsonMessageConverter();
     }
