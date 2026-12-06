@@ -1,6 +1,8 @@
 package com.readingagent.modules.chat.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.book.mapper.BookMapper;
@@ -18,6 +20,7 @@ import com.readingagent.modules.chat.model.vo.ChatTurnVO;
 import com.readingagent.modules.chat.service.ChatSessionService;
 import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
+import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import com.readingagent.modules.rag.context.ContextCitation;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -25,6 +28,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,18 +44,21 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     private final ChatSessionMapper sessionMapper;
     private final ChatMessageMapper messageMapper;
     private final ChatMessageCitationMapper citationMapper;
+    private final ObjectMapper objectMapper;
 
     public ChatSessionServiceImpl(
             BookMapper bookMapper,
             BookChunkMapper chunkMapper,
             ChatSessionMapper sessionMapper,
             ChatMessageMapper messageMapper,
-            ChatMessageCitationMapper citationMapper) {
+            ChatMessageCitationMapper citationMapper,
+            ObjectMapper objectMapper) {
         this.bookMapper = bookMapper;
         this.chunkMapper = chunkMapper;
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.citationMapper = citationMapper;
+        this.objectMapper = objectMapper;
     }
 
     @Override
@@ -155,6 +163,38 @@ public class ChatSessionServiceImpl implements ChatSessionService {
         }
         touchSession(userId, sessionId, now);
         return ChatMessageVO.from(message);
+    }
+
+    @Override
+    public List<ContextCitation> listAnswerCitations(Long messageId) {
+        Long userId = currentUserId();
+        ChatMessage message = messageMapper.selectOne(Wrappers.<ChatMessage>lambdaQuery()
+                .eq(ChatMessage::getId, messageId)
+                .eq(ChatMessage::getUserId, userId)
+                .eq(ChatMessage::getRole, ChatRole.ASSISTANT.name()));
+        if (message == null) {
+            throw new BusinessException(404, "Chat message not found");
+        }
+        List<ChatMessageCitation> rows = citationMapper.selectList(
+                Wrappers.<ChatMessageCitation>lambdaQuery()
+                        .eq(ChatMessageCitation::getUserId, userId)
+                        .eq(ChatMessageCitation::getMessageId, messageId)
+                        .orderByAsc(ChatMessageCitation::getCitationLabel));
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, BookChunk> chunks = chunkMapper.selectList(Wrappers.<BookChunk>lambdaQuery()
+                        .eq(BookChunk::getUserId, userId)
+                        .in(BookChunk::getId, rows.stream().map(ChatMessageCitation::getChunkId).toList()))
+                .stream().collect(Collectors.toMap(BookChunk::getId, Function.identity()));
+        return rows.stream().map(row -> {
+            BookChunk chunk = chunks.get(row.getChunkId());
+            if (chunk == null) {
+                throw new BusinessException(409, "Chat citation source is unavailable");
+            }
+            return new ContextCitation(row.getCitationLabel(), chunk.getId(), chunk.getBookId(),
+                    chunk.getContent(), anchor(chunk));
+        }).toList();
     }
 
     @Override
@@ -296,6 +336,14 @@ public class ChatSessionServiceImpl implements ChatSessionService {
             throw new BusinessException("Answer is too long");
         }
         return normalized;
+    }
+
+    private SourceAnchor anchor(BookChunk chunk) {
+        try {
+            return objectMapper.readValue(chunk.getAnchorJson(), SourceAnchor.class);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Unable to read chat citation anchor", exception);
+        }
     }
 
     private Long currentUserId() {

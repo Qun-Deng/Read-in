@@ -16,5 +16,7 @@ public interface ChatSessionService {
             String answer,
             List<ContextCitation> citations);
 
+    List<ContextCitation> listAnswerCitations(Long messageId);
+
     List<ChatMessageVO> listMessages(Long sessionId);
 }
