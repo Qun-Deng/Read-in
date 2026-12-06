@@ -35,4 +35,5 @@ public class SpringAiAnswerGenerator implements AnswerGenerator {
             throw new BusinessException(502, "Language model request failed");
         }
     }
+
 }

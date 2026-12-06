@@ -55,6 +55,10 @@ pipeline:
     model: ${EMBEDDING_MODEL:text-embedding-3-small}
     pipeline-version: ${PIPELINE_VERSION:v1}
 
+chat:
+  stream:
+    timeout-ms: 5000
+
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.
   secret: ${JWT_SECRET}

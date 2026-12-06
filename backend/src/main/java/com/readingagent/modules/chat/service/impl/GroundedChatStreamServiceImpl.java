@@ -1,0 +1,272 @@
+package com.readingagent.modules.chat.service.impl;
+
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.chat.generation.StreamingAnswerGenerator;
+import com.readingagent.modules.chat.model.dto.ChatQuestionRequest;
+import com.readingagent.modules.chat.model.vo.ChatStreamError;
+import com.readingagent.modules.chat.model.vo.ChatStreamMeta;
+import com.readingagent.modules.chat.model.vo.GroundedAnswerVO;
+import com.readingagent.modules.chat.service.ChatSessionService;
+import com.readingagent.modules.chat.service.GroundedChatStreamService;
+import com.readingagent.modules.rag.citation.CitationValidator;
+import com.readingagent.modules.rag.citation.ValidatedAnswer;
+import com.readingagent.modules.rag.context.ContextPacket;
+import com.readingagent.modules.rag.context.RagContextBuilder;
+import com.readingagent.modules.chat.model.vo.ChatCitationVO;
+import java.io.IOException;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Service;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+
+@Service
+public class GroundedChatStreamServiceImpl implements GroundedChatStreamService {
+    private static final Logger log = LoggerFactory.getLogger(GroundedChatStreamServiceImpl.class);
+    private static final String EMPTY_CONTEXT_ANSWER = "\u5f53\u524d\u4e66\u7c4d\u4e2d\u6ca1\u6709\u627e\u5230\u53ef\u5f15\u7528\u7684\u5185\u5bb9\u3002";
+
+    private final ChatSessionService chatSessions;
+    private final RagContextBuilder contextBuilder;
+    private final StreamingAnswerGenerator answerGenerator;
+    private final CitationValidator citationValidator;
+    private final Executor executor;
+    private final long timeoutMs;
+
+    public GroundedChatStreamServiceImpl(
+            ChatSessionService chatSessions,
+            RagContextBuilder contextBuilder,
+            StreamingAnswerGenerator answerGenerator,
+            CitationValidator citationValidator,
+            @Qualifier("chatStreamExecutor") Executor executor,
+            @Value("${chat.stream.timeout-ms:90000}") long timeoutMs) {
+        this.chatSessions = chatSessions;
+        this.contextBuilder = contextBuilder;
+        this.answerGenerator = answerGenerator;
+        this.citationValidator = citationValidator;
+        this.executor = executor;
+        this.timeoutMs = timeoutMs;
+    }
+
+    @Override
+    public SseEmitter start(Long userId, Long bookId, ChatQuestionRequest request) {
+        SseEmitter emitter = createEmitter();
+        StreamSession session = new StreamSession(emitter);
+        emitter.onCompletion(session::cancel);
+        emitter.onTimeout(session::timeout);
+        emitter.onError(exception -> session.cancel());
+        executor.execute(() -> runAsUser(userId, () -> prepare(userId, bookId, request, session)));
+        return emitter;
+    }
+
+    protected SseEmitter createEmitter() {
+        return new SseEmitter(timeoutMs);
+    }
+
+    private void prepare(
+            Long userId, Long bookId, ChatQuestionRequest request, StreamSession session) {
+        try {
+            var turn = chatSessions.startTurn(
+                    bookId, request.sessionId(), request.requestId(), request.question());
+            session.meta(turn.sessionId(), turn.requestId());
+            if (session.cancelled()) {
+                return;
+            }
+            if (turn.answer() != null) {
+                if (!"COMPLETED".equals(turn.answer().status())) {
+                    session.fail(new BusinessException(409, "Chat turn is already in progress"));
+                    return;
+                }
+                session.done(new GroundedAnswerVO(
+                        turn.sessionId(),
+                        turn.requestId(),
+                        turn.answer().content(),
+                        chatSessions.listAnswerCitations(turn.answer().id()).stream()
+                                .map(com.readingagent.modules.chat.model.vo.ChatCitationVO::from)
+                                .toList()));
+                return;
+            }
+
+            ContextPacket context = contextBuilder.build(
+                    bookId, request.question(), request.maxChunkIndex());
+            if (session.cancelled()) {
+                return;
+            }
+            if (context.citations().isEmpty()) {
+                var answer = chatSessions.completeTurn(
+                        turn.sessionId(), request.requestId(), EMPTY_CONTEXT_ANSWER, java.util.List.of());
+                session.token(EMPTY_CONTEXT_ANSWER);
+                session.done(new GroundedAnswerVO(turn.sessionId(), turn.requestId(),
+                        answer.content(), java.util.List.of()));
+                return;
+            }
+            streamModel(userId, turn, context, session);
+        } catch (Throwable exception) {
+            session.fail(exception);
+        }
+    }
+
+    private void streamModel(
+            Long userId, com.readingagent.modules.chat.model.vo.ChatTurnVO turn,
+            ContextPacket context, StreamSession session) {
+        StringBuilder answer = new StringBuilder();
+        Flux<String> stream = answerGenerator.stream(context)
+                .timeout(Duration.ofMillis(timeoutMs))
+                .filter(token -> token != null && !token.isEmpty());
+        Disposable subscription = stream.subscribe(
+                token -> {
+                    answer.append(token);
+                    session.token(token);
+                },
+                session::fail,
+                () -> runAsUser(userId, () -> finish(turn, context, answer.toString(), session)));
+        session.subscription(subscription);
+    }
+
+    private void finish(
+            com.readingagent.modules.chat.model.vo.ChatTurnVO turn,
+            ContextPacket context,
+            String rawAnswer,
+            StreamSession session) {
+        if (session.cancelled()) {
+            return;
+        }
+        try {
+            ValidatedAnswer validated = citationValidator.validate(context, rawAnswer);
+            if (validated.citations().isEmpty()) {
+                session.fail(new BusinessException(502, "Answer did not include valid citations"));
+                return;
+            }
+            var answer = chatSessions.completeTurn(
+                    turn.sessionId(), turn.requestId(), validated.text(), validated.citations());
+            session.done(new GroundedAnswerVO(
+                    turn.sessionId(),
+                    turn.requestId(),
+                    answer.content(),
+                    validated.citations().stream()
+                            .map(ChatCitationVO::from)
+                            .toList()));
+        } catch (Throwable exception) {
+            session.fail(exception);
+        }
+    }
+
+    private void runAsUser(Long userId, Runnable action) {
+        UserContext.setUserId(userId);
+        try {
+            action.run();
+        } finally {
+            UserContext.clear();
+        }
+    }
+
+    private final class StreamSession {
+        private final SseEmitter emitter;
+        private final AtomicBoolean terminal = new AtomicBoolean();
+        private final AtomicReference<Disposable> subscription = new AtomicReference<>();
+
+        private StreamSession(SseEmitter emitter) {
+            this.emitter = emitter;
+        }
+
+        void meta(Long sessionId, java.util.UUID requestId) {
+            send("meta", new ChatStreamMeta(sessionId, requestId));
+        }
+
+        void token(String text) {
+            send("token", Map.of("text", text));
+        }
+
+        void done(GroundedAnswerVO answer) {
+            if (terminal.compareAndSet(false, true)) {
+                sendRaw("done", answer);
+                dispose();
+                emitter.complete();
+            }
+        }
+
+        void fail(Throwable exception) {
+            if (!terminal.compareAndSet(false, true)) {
+                return;
+            }
+            dispose();
+            BusinessException business = mapException(exception);
+            try {
+                emitter.send(SseEmitter.event()
+                        .name("error")
+                        .data(new ChatStreamError(business.getCode(), business.getMessage()),
+                                MediaType.APPLICATION_JSON));
+                emitter.complete();
+            } catch (IOException sendFailure) {
+                emitter.completeWithError(sendFailure);
+            }
+        }
+
+        void cancel() {
+            if (terminal.compareAndSet(false, true)) {
+                dispose();
+            }
+        }
+
+        void timeout() {
+            cancel();
+            emitter.completeWithError(new TimeoutException("Chat stream timed out"));
+        }
+
+        void subscription(Disposable disposable) {
+            subscription.set(disposable);
+            if (terminal.get()) {
+                disposable.dispose();
+            }
+        }
+
+        boolean cancelled() {
+            return terminal.get();
+        }
+
+        private void send(String name, Object data) {
+            if (terminal.get()) {
+                return;
+            }
+            sendRaw(name, data);
+        }
+
+        private void sendRaw(String name, Object data) {
+            try {
+                emitter.send(SseEmitter.event()
+                        .name(name)
+                        .data(data, MediaType.APPLICATION_JSON));
+            } catch (IOException exception) {
+                cancel();
+            }
+        }
+
+        private void dispose() {
+            Disposable disposable = subscription.getAndSet(null);
+            if (disposable != null && !disposable.isDisposed()) {
+                disposable.dispose();
+            }
+        }
+
+        private BusinessException mapException(Throwable exception) {
+            if (exception instanceof BusinessException business) {
+                return business;
+            }
+            if (exception instanceof TimeoutException) {
+                return new BusinessException(504, "Language model request timed out");
+            }
+            log.error("Chat stream failed", exception);
+            return new BusinessException(500, "Chat stream failed");
+        }
+    }
+}
