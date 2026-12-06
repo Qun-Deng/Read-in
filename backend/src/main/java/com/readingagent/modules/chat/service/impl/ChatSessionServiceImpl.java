@@ -1,0 +1,308 @@
+package com.readingagent.modules.chat.service.impl;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.book.mapper.BookMapper;
+import com.readingagent.modules.book.model.entity.Book;
+import com.readingagent.modules.chat.mapper.ChatMessageCitationMapper;
+import com.readingagent.modules.chat.mapper.ChatMessageMapper;
+import com.readingagent.modules.chat.mapper.ChatSessionMapper;
+import com.readingagent.modules.chat.model.ChatMessageStatus;
+import com.readingagent.modules.chat.model.ChatRole;
+import com.readingagent.modules.chat.model.entity.ChatMessage;
+import com.readingagent.modules.chat.model.entity.ChatMessageCitation;
+import com.readingagent.modules.chat.model.entity.ChatSession;
+import com.readingagent.modules.chat.model.vo.ChatMessageVO;
+import com.readingagent.modules.chat.model.vo.ChatTurnVO;
+import com.readingagent.modules.chat.service.ChatSessionService;
+import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
+import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
+import com.readingagent.modules.rag.context.ContextCitation;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class ChatSessionServiceImpl implements ChatSessionService {
+    private static final int MAX_QUESTION_LENGTH = 4000;
+    private static final int MAX_ANSWER_LENGTH = 100000;
+    private static final String BOOK_NOT_FOUND_MESSAGE = "\u4e66\u7c4d\u4e0d\u5b58\u5728";
+
+    private final BookMapper bookMapper;
+    private final BookChunkMapper chunkMapper;
+    private final ChatSessionMapper sessionMapper;
+    private final ChatMessageMapper messageMapper;
+    private final ChatMessageCitationMapper citationMapper;
+
+    public ChatSessionServiceImpl(
+            BookMapper bookMapper,
+            BookChunkMapper chunkMapper,
+            ChatSessionMapper sessionMapper,
+            ChatMessageMapper messageMapper,
+            ChatMessageCitationMapper citationMapper) {
+        this.bookMapper = bookMapper;
+        this.chunkMapper = chunkMapper;
+        this.sessionMapper = sessionMapper;
+        this.messageMapper = messageMapper;
+        this.citationMapper = citationMapper;
+    }
+
+    @Override
+    @Transactional
+    public ChatTurnVO startTurn(Long bookId, Long sessionId, UUID requestId, String question) {
+        Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+        String normalizedQuestion = normalizeQuestion(question);
+        if (requestId == null) {
+            throw new BusinessException("requestId is required");
+        }
+
+        ChatMessage existingQuestion = findMessage(userId, requestId, ChatRole.USER);
+        if (existingQuestion != null) {
+            ChatSession existingSession = requireOwnedSession(userId, existingQuestion.getSessionId());
+            if (!existingSession.getBookId().equals(bookId)
+                    || (sessionId != null && !existingSession.getId().equals(sessionId))
+                    || !normalizedQuestion.equals(existingQuestion.getContent())) {
+                throw new BusinessException(409, "requestId was already used for another turn");
+            }
+            return turn(existingSession, userId, requestId, existingQuestion);
+        }
+
+        ChatSession session = sessionId == null
+                ? createSession(userId, bookId)
+                : requireOwnedSession(userId, bookId, sessionId);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        ChatMessage message = new ChatMessage();
+        message.setSessionId(session.getId());
+        message.setUserId(userId);
+        message.setRequestId(requestId);
+        message.setRole(ChatRole.USER.name());
+        message.setContent(normalizedQuestion);
+        message.setStatus(ChatMessageStatus.COMPLETED.name());
+        message.setCreatedAt(now);
+        message.setUpdatedAt(now);
+        messageMapper.insert(message);
+        touchSession(userId, session.getId(), now);
+        session.setUpdatedAt(now);
+        return turn(session, userId, requestId, message);
+    }
+
+    @Override
+    @Transactional
+    public ChatMessageVO completeTurn(
+            Long sessionId,
+            UUID requestId,
+            String answer,
+            List<ContextCitation> citations) {
+        Long userId = currentUserId();
+        ChatSession session = requireOwnedSession(userId, sessionId);
+        ChatMessage question = findMessage(userId, requestId, ChatRole.USER);
+        if (question == null || !question.getSessionId().equals(sessionId)) {
+            throw new BusinessException(404, "Chat turn not found");
+        }
+        String normalizedAnswer = normalizeAnswer(answer);
+        Map<String, Long> requestedCitations = normalizeCitations(userId, session.getBookId(), citations);
+
+        ChatMessage existing = findMessage(userId, requestId, ChatRole.ASSISTANT);
+        if (existing != null) {
+            if (ChatMessageStatus.COMPLETED.name().equals(existing.getStatus())) {
+                if (!normalizedAnswer.equals(existing.getContent())
+                        || !requestedCitations.equals(savedCitations(userId, existing.getId()))) {
+                    throw new BusinessException(409, "Chat turn was already completed");
+                }
+                return ChatMessageVO.from(existing);
+            }
+            if (!ChatMessageStatus.PENDING.name().equals(existing.getStatus())) {
+                throw new BusinessException(409, "Chat turn cannot be completed");
+            }
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        ChatMessage message = existing == null ? new ChatMessage() : existing;
+        if (existing == null) {
+            message.setSessionId(sessionId);
+            message.setUserId(userId);
+            message.setRequestId(requestId);
+            message.setRole(ChatRole.ASSISTANT.name());
+            message.setCreatedAt(now);
+        }
+        message.setContent(normalizedAnswer);
+        message.setStatus(ChatMessageStatus.COMPLETED.name());
+        message.setErrorMessage(null);
+        message.setUpdatedAt(now);
+        if (existing == null) {
+            messageMapper.insert(message);
+        } else {
+            updateMessage(userId, message);
+            citationMapper.delete(Wrappers.<ChatMessageCitation>lambdaQuery()
+                    .eq(ChatMessageCitation::getUserId, userId)
+                    .eq(ChatMessageCitation::getMessageId, message.getId()));
+        }
+        for (Map.Entry<String, Long> citation : requestedCitations.entrySet()) {
+            ChatMessageCitation row = new ChatMessageCitation();
+            row.setMessageId(message.getId());
+            row.setUserId(userId);
+            row.setChunkId(citation.getValue());
+            row.setCitationLabel(citation.getKey());
+            row.setCreatedAt(now);
+            citationMapper.insert(row);
+        }
+        touchSession(userId, sessionId, now);
+        return ChatMessageVO.from(message);
+    }
+
+    @Override
+    public List<ChatMessageVO> listMessages(Long sessionId) {
+        Long userId = currentUserId();
+        requireOwnedSession(userId, sessionId);
+        return messageMapper.selectList(Wrappers.<ChatMessage>lambdaQuery()
+                        .eq(ChatMessage::getUserId, userId)
+                        .eq(ChatMessage::getSessionId, sessionId)
+                        .orderByAsc(ChatMessage::getCreatedAt)
+                        .orderByAsc(ChatMessage::getId))
+                .stream().map(ChatMessageVO::from).toList();
+    }
+
+    private ChatSession createSession(Long userId, Long bookId) {
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        ChatSession session = new ChatSession();
+        session.setUserId(userId);
+        session.setBookId(bookId);
+        session.setCreatedAt(now);
+        session.setUpdatedAt(now);
+        sessionMapper.insert(session);
+        return session;
+    }
+
+    private ChatSession requireOwnedSession(Long userId, Long sessionId) {
+        if (sessionId == null || sessionId <= 0) {
+            throw new BusinessException(404, "Chat session not found");
+        }
+        ChatSession session = sessionMapper.selectOne(Wrappers.<ChatSession>lambdaQuery()
+                .eq(ChatSession::getId, sessionId)
+                .eq(ChatSession::getUserId, userId));
+        if (session == null) {
+            throw new BusinessException(404, "Chat session not found");
+        }
+        return session;
+    }
+
+    private ChatSession requireOwnedSession(Long userId, Long bookId, Long sessionId) {
+        ChatSession session = requireOwnedSession(userId, sessionId);
+        if (!session.getBookId().equals(bookId)) {
+            throw new BusinessException(404, "Chat session not found");
+        }
+        return session;
+    }
+
+    private void requireOwnedBook(Long userId, Long bookId) {
+        long count = bookMapper.selectCount(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (count == 0) {
+            throw new BusinessException(404, BOOK_NOT_FOUND_MESSAGE);
+        }
+    }
+
+    private ChatMessage findMessage(Long userId, UUID requestId, ChatRole role) {
+        return messageMapper.selectOne(Wrappers.<ChatMessage>lambdaQuery()
+                .eq(ChatMessage::getUserId, userId)
+                .eq(ChatMessage::getRequestId, requestId)
+                .eq(ChatMessage::getRole, role.name()));
+    }
+
+    private ChatTurnVO turn(ChatSession session, Long userId, UUID requestId, ChatMessage question) {
+        ChatMessage answer = findMessage(userId, requestId, ChatRole.ASSISTANT);
+        return new ChatTurnVO(session.getId(), requestId, ChatMessageVO.from(question),
+                answer == null ? null : ChatMessageVO.from(answer));
+    }
+
+    private Map<String, Long> normalizeCitations(
+            Long userId, Long bookId, List<ContextCitation> citations) {
+        Map<String, Long> normalized = new LinkedHashMap<>();
+        if (citations == null) {
+            return normalized;
+        }
+        for (ContextCitation citation : citations) {
+            if (citation == null || citation.citationId() == null || citation.chunkId() == null
+                    || normalized.putIfAbsent(citation.citationId(), citation.chunkId()) != null) {
+                throw new BusinessException("Invalid citation");
+            }
+        }
+        if (normalized.isEmpty()) {
+            return normalized;
+        }
+        List<BookChunk> ownedChunks = chunkMapper.selectList(Wrappers.<BookChunk>lambdaQuery()
+                .eq(BookChunk::getUserId, userId)
+                .eq(BookChunk::getBookId, bookId)
+                .in(BookChunk::getId, normalized.values()));
+        if (ownedChunks.size() != normalized.size()) {
+            throw new BusinessException(409, "Citation chunk does not belong to this book");
+        }
+        return normalized;
+    }
+
+    private Map<String, Long> savedCitations(Long userId, Long messageId) {
+        List<ChatMessageCitation> rows = citationMapper.selectList(
+                Wrappers.<ChatMessageCitation>lambdaQuery()
+                        .eq(ChatMessageCitation::getUserId, userId)
+                        .eq(ChatMessageCitation::getMessageId, messageId)
+                        .orderByAsc(ChatMessageCitation::getCitationLabel));
+        Map<String, Long> saved = new LinkedHashMap<>();
+        rows.forEach(row -> saved.put(row.getCitationLabel(), row.getChunkId()));
+        return saved;
+    }
+
+    private void touchSession(Long userId, Long sessionId, OffsetDateTime now) {
+        sessionMapper.update(null, Wrappers.<ChatSession>lambdaUpdate()
+                .eq(ChatSession::getId, sessionId)
+                .eq(ChatSession::getUserId, userId)
+                .set(ChatSession::getUpdatedAt, now));
+    }
+
+    private void updateMessage(Long userId, ChatMessage message) {
+        messageMapper.update(null, Wrappers.<ChatMessage>lambdaUpdate()
+                .eq(ChatMessage::getId, message.getId())
+                .eq(ChatMessage::getUserId, userId)
+                .set(ChatMessage::getContent, message.getContent())
+                .set(ChatMessage::getStatus, message.getStatus())
+                .set(ChatMessage::getErrorMessage, message.getErrorMessage())
+                .set(ChatMessage::getUpdatedAt, message.getUpdatedAt()));
+    }
+
+    private String normalizeQuestion(String question) {
+        if (question == null || question.isBlank()) {
+            throw new BusinessException("Question must not be blank");
+        }
+        String normalized = question.trim();
+        if (normalized.length() > MAX_QUESTION_LENGTH) {
+            throw new BusinessException("Question must not exceed 4000 characters");
+        }
+        return normalized;
+    }
+
+    private String normalizeAnswer(String answer) {
+        if (answer == null || answer.isBlank()) {
+            throw new BusinessException("Answer must not be blank");
+        }
+        String normalized = answer.trim();
+        if (normalized.length() > MAX_ANSWER_LENGTH) {
+            throw new BusinessException("Answer is too long");
+        }
+        return normalized;
+    }
+
+    private Long currentUserId() {
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw new BusinessException(401, "Unauthorized");
+        }
+        return userId;
+    }
+}

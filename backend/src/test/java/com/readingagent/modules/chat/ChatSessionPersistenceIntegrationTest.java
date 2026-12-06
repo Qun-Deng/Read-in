@@ -1,0 +1,175 @@
+package com.readingagent.modules.chat;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.chat.model.vo.ChatMessageVO;
+import com.readingagent.modules.chat.model.vo.ChatTurnVO;
+import com.readingagent.modules.chat.service.ChatSessionService;
+import com.readingagent.modules.pipeline.parser.SourceAnchor;
+import com.readingagent.modules.rag.context.ContextCitation;
+import io.jsonwebtoken.Jwts;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+import javax.crypto.SecretKey;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.annotation.Transactional;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@SpringBootTest
+@Testcontainers
+@Transactional
+class ChatSessionPersistenceIntegrationTest {
+    private static final SecretKey JWT_KEY = Jwts.SIG.HS256.key().build();
+
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("pgvector/pgvector:pg17");
+
+    @DynamicPropertySource
+    static void jwtProperties(DynamicPropertyRegistry registry) {
+        registry.add("jwt.secret", () -> Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()));
+    }
+
+    @Autowired ChatSessionService chatSessions;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper json;
+
+    @AfterEach
+    void clearUser() {
+        UserContext.clear();
+    }
+
+    @Test
+    void persistsIdempotentScopedTurnsAndValidatedCitations() throws Exception {
+        Long userA = seedUser();
+        Long userB = seedUser();
+        Long book = seedBook(userA);
+        Long otherBook = seedBook(userB);
+        Long chunk = seedChunk(userA, book, 0, "Supported passage");
+        Long foreignChunk = seedChunk(userB, otherBook, 0, "Foreign passage");
+        UserContext.setUserId(userA);
+        UUID requestId = UUID.randomUUID();
+
+        ChatTurnVO first = chatSessions.startTurn(book, null, requestId, "  question  ");
+
+        assertThat(first.sessionId()).isPositive();
+        assertThat(first.question().content()).isEqualTo("question");
+        assertThat(first.answer()).isNull();
+        ChatTurnVO repeated = chatSessions.startTurn(book, null, requestId, "question");
+        assertThat(repeated.sessionId()).isEqualTo(first.sessionId());
+        assertThat(messageCount(userA, requestId)).isEqualTo(1);
+
+        assertBusinessCode(() ->
+                chatSessions.startTurn(book, null, requestId, "different question"), 409);
+
+        ChatMessageVO answer = chatSessions.completeTurn(first.sessionId(), requestId,
+                "Grounded answer [C1]",
+                List.of(new ContextCitation("C1", chunk, book, "Supported passage",
+                        new SourceAnchor("Chapter", 1, 0, "Supported passage"))));
+
+        assertThat(answer.status()).isEqualTo("COMPLETED");
+        assertThat(citationCount(answer.id())).isEqualTo(1);
+        chatSessions.completeTurn(first.sessionId(), requestId, "Grounded answer [C1]",
+                List.of(new ContextCitation("C1", chunk, book, "Supported passage",
+                        new SourceAnchor("Chapter", 1, 0, "Supported passage"))));
+        assertThat(messageCount(userA, requestId)).isEqualTo(2);
+        assertThat(citationCount(answer.id())).isEqualTo(1);
+
+        assertBusinessCode(() -> chatSessions.completeTurn(first.sessionId(), requestId,
+                "Changed answer [C1]", List.of()), 409);
+        assertBusinessCode(() -> chatSessions.completeTurn(first.sessionId(), requestId,
+                "Foreign citation [C1]",
+                List.of(new ContextCitation("C1", foreignChunk, otherBook, "Foreign passage",
+                        new SourceAnchor("Chapter", 1, 0, "Foreign passage")))), 409);
+
+        List<ChatMessageVO> messages = chatSessions.listMessages(first.sessionId());
+        assertThat(messages).extracting(ChatMessageVO::role)
+                .containsExactly("USER", "ASSISTANT");
+
+        UserContext.setUserId(userB);
+        assertBusinessCode(() -> chatSessions.startTurn(book, null, UUID.randomUUID(), "question"), 404);
+        assertBusinessCode(() -> chatSessions.listMessages(first.sessionId()), 404);
+    }
+
+    @Test
+    void rejectsReusingARequestAcrossBooksAndCascadesBookDeletion() {
+        Long user = seedUser();
+        Long firstBook = seedBook(user);
+        Long secondBook = seedBook(user);
+        UserContext.setUserId(user);
+        UUID requestId = UUID.randomUUID();
+        ChatTurnVO turn = chatSessions.startTurn(firstBook, null, requestId, "question");
+
+        assertBusinessCode(() ->
+                chatSessions.startTurn(secondBook, null, requestId, "question"), 409);
+
+        jdbc.update("DELETE FROM books WHERE id = ? AND user_id = ?", firstBook, user);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM chat_sessions WHERE id = ?",
+                Long.class, turn.sessionId())).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM chat_messages WHERE request_id = ?",
+                Long.class, requestId)).isZero();
+    }
+
+    private void assertBusinessCode(Runnable action, int code) {
+        assertThatThrownBy(action::run).isInstanceOfSatisfying(BusinessException.class,
+                exception -> assertThat(exception.getCode()).isEqualTo(code));
+    }
+
+    private Long seedUser() {
+        return jdbc.queryForObject(
+                "INSERT INTO users (username, password_hash) VALUES (?, 'test-hash') RETURNING id",
+                Long.class, "chat_" + UUID.randomUUID().toString().substring(0, 8));
+    }
+
+    private Long seedBook(Long userId) {
+        String key = UUID.randomUUID().toString().replace("-", "");
+        return jdbc.queryForObject("""
+                INSERT INTO books (user_id, title, original_filename, object_key, file_hash, file_size)
+                VALUES (?, 'Chat book', 'book.epub', ?, ?, 1024) RETURNING id
+                """, Long.class, userId, "books/" + userId + "/" + key, key + key);
+    }
+
+    private Long seedChunk(Long userId, Long bookId, int index, String content) throws Exception {
+        String key = UUID.randomUUID().toString().replace("-", "");
+        SourceAnchor anchor = new SourceAnchor("Chapter", 1, index, content);
+        String vector = "[" + String.join(",", Collections.nCopies(1536, "0")) + "]";
+        return jdbc.queryForObject("""
+                INSERT INTO book_chunks (
+                    user_id, book_id, chunk_index, chapter_title, anchor_json,
+                    content, embedding, embedding_model
+                ) VALUES (?, ?, ?, 'Chapter', CAST(? AS jsonb), ?, CAST(? AS vector), 'test-model')
+                RETURNING id
+                """, Long.class, userId, bookId, index, json.writeValueAsString(anchor),
+                content, vector);
+    }
+
+    private long messageCount(Long userId, UUID requestId) {
+        return jdbc.queryForObject("""
+                SELECT COUNT(*) FROM chat_messages
+                WHERE user_id = ? AND request_id = ?
+                """, Long.class, userId, requestId);
+    }
+
+    private long citationCount(Long messageId) {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM chat_message_citations WHERE message_id = ?",
+                Long.class, messageId);
+    }
+}
