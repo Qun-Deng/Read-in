@@ -66,12 +66,83 @@ button:disabled {
   outline-offset: 3px;
 }
 
-.auth-image {
-  object-position: 48% center;
+.quote-mask {
+  mask-image: linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%);
 }
 
-@media (max-width: 1023px) {
-  .auth-image {
-    object-position: center 58%;
+.quote-track {
+  display: flex;
+  flex-direction: column;
+  animation: quote-up var(--quote-duration) linear infinite;
+  will-change: transform;
+}
+
+.quote-track--down {
+  animation-name: quote-down;
+}
+
+.quote-column:hover .quote-track {
+  animation-play-state: paused;
+}
+
+.quote-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding-bottom: 0.9rem;
+}
+
+.quote-card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 9%);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 2.4%);
+  padding: 1.25rem 1.2rem 1.15rem;
+  backdrop-filter: blur(2px);
+  transition:
+    border-color 220ms ease,
+    background-color 220ms ease;
+}
+
+.quote-card:hover {
+  border-color: rgb(255 255 255 / 24%);
+  background: rgb(255 255 255 / 4.5%);
+}
+
+.quote-card--featured {
+  border-color: rgb(255 255 255 / 13%);
+  background: rgb(255 255 255 / 3.6%);
+  padding-top: 1.55rem;
+  padding-bottom: 1.45rem;
+}
+
+@keyframes quote-up {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-50%);
+  }
+}
+
+@keyframes quote-down {
+  from {
+    transform: translateY(-50%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quote-track {
+    animation: none;
+    transform: none;
+  }
+
+  .quote-stack[aria-hidden="true"] {
+    display: none;
   }
 }

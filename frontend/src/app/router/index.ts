@@ -10,7 +10,7 @@ export const router = createRouter({
     {
       path: '/login',
       name: 'login',
-      component: () => import('@/features/auth/AuthPage.vue'),
+      component: () => import('@/features/auth/LoginPage.vue'),
     },
     {
       path: '/:pathMatch(.*)*',

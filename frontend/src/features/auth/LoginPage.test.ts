@@ -1,11 +1,11 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
-import AuthPage from './AuthPage.vue'
+import LoginPage from './LoginPage.vue'
 
-describe('AuthPage', () => {
+describe('LoginPage', () => {
   it('switches between the visual login and registration samples', async () => {
-    const wrapper = mount(AuthPage)
+    const wrapper = mount(LoginPage)
 
     expect(wrapper.get('h1').text()).toBe('重新回到书页之间')
     expect(wrapper.find('input[name="nickname"]').exists()).toBe(false)
@@ -17,7 +17,7 @@ describe('AuthPage', () => {
   })
 
   it('toggles password visibility', async () => {
-    const wrapper = mount(AuthPage)
+    const wrapper = mount(LoginPage)
     const password = wrapper.get('input[name="password"]')
 
     expect(password.attributes('type')).toBe('password')
