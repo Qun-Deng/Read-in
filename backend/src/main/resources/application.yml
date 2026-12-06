@@ -58,6 +58,12 @@ chat:
   stream:
     timeout-ms: ${CHAT_STREAM_TIMEOUT_MS:90000}
 
+echo:
+  agent:
+    max-steps: ${ECHO_AGENT_MAX_STEPS:4}
+    max-tool-calls: ${ECHO_AGENT_MAX_TOOL_CALLS:3}
+    timeout-ms: ${ECHO_AGENT_TIMEOUT_MS:20000}
+
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.
   secret: ${JWT_SECRET}

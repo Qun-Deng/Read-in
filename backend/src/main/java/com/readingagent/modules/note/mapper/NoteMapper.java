@@ -12,6 +12,38 @@ import org.apache.ibatis.annotations.Select;
 public interface NoteMapper extends BaseMapper<ReadingNote> {
 
     @Select("""
+            SELECT rn.id, rn.book_id AS bookId, b.title AS bookTitle,
+                   rn.cfi AS cfiRange, rn.chapter_title AS chapterTitle,
+                   rn.quote AS quoteText, rn.content AS noteContent,
+                   rn.color, rn.created_at AS createdAt
+            FROM reading_notes rn
+            JOIN books b ON b.id = rn.book_id AND b.user_id = rn.user_id
+            WHERE rn.user_id = #{userId} AND rn.id = #{noteId}
+            """)
+    NoteWithBookVO findWithBook(
+            @Param("userId") Long userId,
+            @Param("noteId") Long noteId);
+
+    @Select("""
+            SELECT rn.id, rn.book_id AS bookId, b.title AS bookTitle,
+                   rn.cfi AS cfiRange, rn.chapter_title AS chapterTitle,
+                   rn.quote AS quoteText, rn.content AS noteContent,
+                   rn.color, rn.created_at AS createdAt
+            FROM reading_notes rn
+            JOIN books b ON b.id = rn.book_id AND b.user_id = rn.user_id
+            WHERE rn.user_id = #{userId}
+              AND rn.book_id <> #{sourceBookId}
+              AND rn.id <> #{sourceNoteId}
+            ORDER BY rn.created_at DESC, rn.id DESC
+            LIMIT #{limit}
+            """)
+    List<NoteWithBookVO> findRecentOtherBookNotes(
+            @Param("userId") Long userId,
+            @Param("sourceNoteId") Long sourceNoteId,
+            @Param("sourceBookId") Long sourceBookId,
+            @Param("limit") int limit);
+
+    @Select("""
             <script>
             SELECT
                 rn.id AS id,
