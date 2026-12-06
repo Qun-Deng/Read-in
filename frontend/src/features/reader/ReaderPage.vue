@@ -1,0 +1,175 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ChevronLeft, ChevronRight, LoaderCircle } from 'lucide-vue-next'
+import { useRoute, useRouter } from 'vue-router'
+
+import { ApiError } from '@/shared/api/api-error'
+import { useParsePolling } from '@/features/book/useParsePolling'
+
+import { EpubEngine, type ReaderTheme, type TocItem } from './engine/EpubEngine'
+import { getBookInfo, getDownloadUrl, getProgress } from './readerApi'
+import ReaderTopBar from './components/ReaderTopBar.vue'
+import TocDrawer from './components/TocDrawer.vue'
+import { useProgressSync } from './hooks/useProgressSync'
+import { useReadingTimer } from './hooks/useReadingTimer'
+import { useReaderPreferences } from './useReaderPreferences'
+
+const route = useRoute()
+const router = useRouter()
+const bookId = Number(route.params.bookId)
+const viewer = ref<HTMLElement | null>(null)
+const loading = ref(true)
+const errorMessage = ref('')
+const bookTitle = ref('阅读器')
+const percentage = ref(0)
+const tocItems = ref<TocItem[]>([])
+const tocOpen = ref(false)
+const readingActive = ref(false)
+let engine: EpubEngine | null = null
+let unsubscribeRelocate: (() => void) | null = null
+
+const { theme, fontPx, setTheme, setFontPx } = useReaderPreferences()
+const parsePolling = useParsePolling(bookId)
+const progressSync = useProgressSync(bookId)
+const readingTimer = useReadingTimer(bookId, readingActive)
+const parseStatus = computed(() => parsePolling.status.value)
+const backgroundColor = computed(() => ({
+  paper: '#FCFBF9',
+  antique: '#F3F1EC',
+  night: '#18181B',
+}[theme.value]))
+
+watch([theme, fontPx], ([nextTheme, nextFont]) => {
+  engine?.setTheme(nextTheme)
+  engine?.setFontSize(nextFont)
+})
+
+onMounted(async () => {
+  await nextTick()
+  if (!viewer.value || !Number.isFinite(bookId) || bookId <= 0) {
+    loading.value = false
+    errorMessage.value = '书籍地址无效'
+    return
+  }
+
+  try {
+    const [url, book, progress] = await Promise.all([
+      getDownloadUrl(bookId),
+      getBookInfo(bookId),
+      getProgress(bookId).catch(() => null),
+    ])
+    bookTitle.value = book.title
+    const nextEngine = new EpubEngine()
+    await nextEngine.open(url, viewer.value, progress?.cfi)
+    nextEngine.setTheme(theme.value)
+    nextEngine.setFontSize(fontPx.value)
+    unsubscribeRelocate = nextEngine.onRelocate((location) => {
+      percentage.value = location.percentage
+      readingTimer.markActivity()
+      progressSync.schedule(location.cfi, location.percentage)
+    })
+    tocItems.value = nextEngine.getToc()
+    percentage.value = Number(progress?.progressPercent ?? 0)
+    engine?.destroy()
+    engine = nextEngine
+    loading.value = false
+    readingActive.value = true
+  } catch (error) {
+    loading.value = false
+    errorMessage.value = error instanceof ApiError ? error.message : '无法打开这本书'
+  }
+})
+
+onBeforeUnmount(() => {
+  readingActive.value = false
+  unsubscribeRelocate?.()
+  engine?.destroy()
+  engine = null
+})
+
+async function nextPage(): Promise<void> {
+  await engine?.next()
+}
+
+async function previousPage(): Promise<void> {
+  await engine?.prev()
+}
+
+async function goTo(item: TocItem): Promise<void> {
+  tocOpen.value = false
+  await engine?.goTo(item.href)
+}
+
+async function exitReader(): Promise<void> {
+  readingActive.value = false
+  await Promise.all([
+    progressSync.flush(),
+    readingTimer.flush(true),
+  ])
+  await router.push('/')
+}
+
+function changeTheme(value: ReaderTheme): void {
+  setTheme(value)
+}
+
+function retry(): void {
+  window.location.reload()
+}
+</script>
+
+<template>
+  <main class="flex h-[100dvh] flex-col overflow-hidden text-[#1A1918] transition-colors" :style="{ backgroundColor }">
+    <ReaderTopBar
+      :book-title="bookTitle"
+      :percentage="percentage"
+      :font-px="fontPx"
+      :theme="theme"
+      :parse-status="parseStatus"
+      @back="exitReader"
+      @open-toc="tocOpen = true"
+      @font-size-change="setFontPx"
+      @theme-change="changeTheme"
+    />
+
+    <section class="relative min-h-0 flex-1">
+      <div ref="viewer" class="absolute inset-y-0 left-1/2 w-[70%] max-w-[860px] -translate-x-1/2" aria-label="EPUB 阅读区域" />
+
+      <div v-if="loading" class="absolute inset-0 z-20 grid place-items-center" :style="{ backgroundColor }" role="status">
+        <div class="text-center">
+          <LoaderCircle class="mx-auto animate-spin" :size="25" aria-hidden="true" />
+          <p class="mt-3 text-xs tracking-[0.12em] text-[#7A7770]">正在打开书页</p>
+        </div>
+      </div>
+
+      <div v-else-if="errorMessage" class="absolute inset-0 z-20 grid place-items-center px-6" :style="{ backgroundColor }" role="alert">
+        <div class="max-w-sm text-center">
+          <p class="font-serif text-2xl">这本书暂时无法打开</p>
+          <p class="mt-3 text-sm text-[#7A7770]">{{ errorMessage }}</p>
+          <button type="button" class="focus-ring mt-6 rounded bg-[#1A1918] px-5 py-2.5 text-sm text-white" @click="retry">重试</button>
+        </div>
+      </div>
+
+      <button
+        v-if="!loading && !errorMessage"
+        type="button"
+        class="focus-ring absolute inset-y-0 left-0 z-10 grid w-[15%] place-items-center text-[#8C8881] opacity-0 transition hover:opacity-100 focus:opacity-100"
+        aria-label="上一页"
+        @click="previousPage"
+      >
+        <ChevronLeft :size="24" aria-hidden="true" />
+      </button>
+      <button
+        v-if="!loading && !errorMessage"
+        type="button"
+        class="focus-ring absolute inset-y-0 right-0 z-10 grid w-[15%] place-items-center text-[#8C8881] opacity-0 transition hover:opacity-100 focus:opacity-100"
+        aria-label="下一页"
+        @click="nextPage"
+      >
+        <ChevronRight :size="24" aria-hidden="true" />
+      </button>
+    </section>
+
+    <TocDrawer :open="tocOpen" :items="tocItems" @close="tocOpen = false" @select="goTo" />
+  </main>
+</template>
