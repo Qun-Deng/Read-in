@@ -1,0 +1,128 @@
+package com.readingagent.modules.rag.service;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.book.mapper.BookMapper;
+import com.readingagent.modules.book.model.entity.Book;
+import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
+import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
+import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.pipeline.job.entity.ParseJob;
+import com.readingagent.modules.pipeline.job.mapper.ParseJobMapper;
+import com.readingagent.modules.pipeline.job.model.ParseJobStatus;
+import com.readingagent.modules.pipeline.parser.SourceAnchor;
+import com.readingagent.modules.rag.model.RetrievedChunk;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.stereotype.Service;
+
+@Service
+public class RagRetrievalService {
+    private static final int MAX_MATCHES = 20;
+    // V5 stores embeddings in a fixed vector(1536) column.
+    private static final int VECTOR_DIMENSIONS = 1536;
+
+    private final BookMapper bookMapper;
+    private final ParseJobMapper jobMapper;
+    private final BookChunkMapper chunkMapper;
+    private final Optional<EmbeddingClient> embeddingClient;
+    private final ObjectMapper objectMapper;
+
+    public RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
+                               BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
+                               ObjectMapper objectMapper) {
+        this.bookMapper = bookMapper;
+        this.jobMapper = jobMapper;
+        this.chunkMapper = chunkMapper;
+        this.embeddingClient = embeddingClient;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * Expands up to limit matches by one adjacent chunk in the same spine item.
+     * maxChunkIndex is an inclusive reading boundary; null permits the whole book.
+     */
+    public List<RetrievedChunk> retrieve(Long bookId, String query, int limit, Integer maxChunkIndex) {
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw new BusinessException(401, "Unauthorized");
+        }
+        if (query == null || query.isBlank()) {
+            throw new BusinessException("Query must not be blank");
+        }
+        if (limit < 1 || limit > MAX_MATCHES) {
+            throw new BusinessException("Retrieval limit must be between 1 and 20");
+        }
+        requireOwnedBook(userId, bookId);
+        EmbeddingClient modelClient = embeddingClient
+                .orElseThrow(() -> new BusinessException(503, "Embedding model is not configured"));
+        String model = modelClient.modelName();
+        requireReadyIndex(userId, bookId, model);
+        if (modelClient.dimensions() != VECTOR_DIMENSIONS) {
+            throw new IllegalStateException("Embedding dimensions must match vector(1536)");
+        }
+
+        String normalizedQuery = query.trim();
+        List<float[]> vectors = modelClient.embed(List.of(normalizedQuery));
+        if (vectors.size() != 1 || vectors.getFirst().length != VECTOR_DIMENSIONS) {
+            throw new IllegalStateException("Expected one 1536-dimensional query embedding");
+        }
+        float[] vector = vectors.getFirst();
+        boolean nonzero = false;
+        for (float value : vector) {
+            if (!Float.isFinite(value)) {
+                throw new IllegalStateException("Query embedding must contain only finite values");
+            }
+            nonzero |= value != 0;
+        }
+        if (!nonzero) {
+            throw new IllegalStateException("Query embedding must be nonzero for cosine retrieval");
+        }
+
+        return chunkMapper.retrieve(userId, bookId, normalizedQuery, toJson(vector), model,
+                        limit, maxChunkIndex).stream()
+                .map(this::toRetrievedChunk)
+                .toList();
+    }
+
+    private void requireOwnedBook(Long userId, Long bookId) {
+        long count = bookMapper.selectCount(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (count == 0) {
+            throw new BusinessException(404, "\u4e66\u7c4d\u4e0d\u5b58\u5728");
+        }
+    }
+
+    private void requireReadyIndex(Long userId, Long bookId, String model) {
+        ParseJob job = jobMapper.selectOne(Wrappers.<ParseJob>lambdaQuery()
+                .eq(ParseJob::getUserId, userId)
+                .eq(ParseJob::getBookId, bookId));
+        if (job == null || !ParseJobStatus.READY.name().equals(job.getStatus())) {
+            throw new BusinessException(409, "Book index is not ready");
+        }
+        if (!model.equals(job.getEmbeddingModel())) {
+            throw new BusinessException(409, "Book index uses a different embedding model");
+        }
+    }
+
+    private String toJson(float[] vector) {
+        try {
+            return objectMapper.writeValueAsString(vector);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Unable to serialize query embedding", exception);
+        }
+    }
+
+    private RetrievedChunk toRetrievedChunk(BookChunk chunk) {
+        try {
+            SourceAnchor anchor = objectMapper.readValue(chunk.getAnchorJson(), SourceAnchor.class);
+            return new RetrievedChunk(chunk.getId(), chunk.getBookId(), chunk.getContent(), anchor);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Unable to read source anchor", exception);
+        }
+    }
+}

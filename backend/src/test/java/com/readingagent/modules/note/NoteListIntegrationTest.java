@@ -70,8 +70,8 @@ class NoteListIntegrationTest {
                 .andExpect(jsonPath("$.data.total").value(3))
                 .andExpect(jsonPath("$.data.pages").value(2))
                 .andExpect(jsonPath("$.data.records.length()").value(2))
-                .andExpect(jsonPath("$.data.records[0].content").value("Third"))
-                .andExpect(jsonPath("$.data.records[1].content").value("Second"));
+                .andExpect(jsonPath("$.data.records[0].noteContent").value("Third"))
+                .andExpect(jsonPath("$.data.records[1].noteContent").value("Second"));
 
         mvc.perform(get("/api/books/{bookId}/notes", bookId)
                         .param("page", "2")
@@ -79,7 +79,7 @@ class NoteListIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.records.length()").value(1))
-                .andExpect(jsonPath("$.data.records[0].content").value("First"));
+                .andExpect(jsonPath("$.data.records[0].noteContent").value("First"));
 
         mvc.perform(get("/api/books/{bookId}/notes", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token()))
@@ -100,7 +100,11 @@ class NoteListIntegrationTest {
         mvc.perform(post("/api/books/{bookId}/notes", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("content", content))))
+                        .content(json.writeValueAsString(Map.of(
+                                "cfiRange", "epubcfi(/6/2!/4/2)",
+                                "quoteText", content,
+                                "noteContent", content,
+                                "color", "YELLOW"))))
                 .andExpect(status().isOk());
     }
 

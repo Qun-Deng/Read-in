@@ -16,6 +16,10 @@ From the repository root:
 ```powershell
 docker compose up -d --wait
 $env:JWT_SECRET = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:OPENAI_API_KEY = "<your-api-key>"
+$env:OPENAI_BASE_URL = "https://api.openai.com"
+$env:EMBEDDING_MODEL = "text-embedding-3-small"
+$env:CHAT_STREAM_TIMEOUT_MS = "90000"
 cd backend
 .\mvnw.cmd spring-boot:run
 ```
@@ -68,6 +72,8 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | DELETE | `/api/notes/{noteId}` | Delete an owned note |
 | GET | `/api/books/{bookId}/parse-status` | Return the authenticated book AI-indexing status |
 | POST | `/api/books/{bookId}/parse-retry` | Retry a failed AI-indexing job for an owned book |
+| POST | `/api/books/{bookId}/chat` | Generate a grounded answer over the owned book index |
+| POST | `/api/books/{bookId}/chat/stream` | Stream a grounded answer as authenticated SSE events |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -117,6 +123,15 @@ failure leaves the uploaded book intact and marks the parse job FAILED for a lat
 The pipeline integration suite covers PENDING, PARSING, INDEXING and READY transitions, duplicate-message
 idempotency, ownership isolation and deletion during indexing against real pgvector and SeaweedFS services.
 
+Book chat accepts a client-generated `requestId`, optional `sessionId`, `question` and optional `maxChunkIndex`.
+Requests are idempotent per user and request ID. Answers are grounded in the user's own indexed chunks and persist
+only citations that still belong to that user and book. Missing supporting text returns a deterministic answer
+without a model call.
+
+The streaming endpoint emits `meta`, `token`, `done` and `error` SSE events. The stream timeout is configured by
+`CHAT_STREAM_TIMEOUT_MS` (default 90 seconds). Client disconnect, completion, timeout or error disposes the active
+model subscription.
+
 The reading integration suite exercises EPUB upload, progress conflict resolution, automatic book status changes,
 idempotent session reporting, summary and heatmap aggregation, cross-user denial and cascading cleanup.
 
@@ -133,5 +148,8 @@ The test JWT key is generated in memory. No `JWT_SECRET` or running Compose data
 Transactional tests roll back automatically; the concurrent-registration test explicitly cleans its user.
 Coverage includes registration, BCrypt, duplicate/concurrent usernames, login, JWT validation, current-user isolation,
 EPUB structure validation, SHA-256 deduplication and upload rollback cleanup.
+AI tests mock the embedding and chat model boundaries; no real model API is called.
+Chat tests cover scoped retrieval, prompt-injection data fencing, invalid citation removal, empty retrieval,
+request idempotency, cross-user denial, model exceptions, stream timeouts and client-disconnect cancellation.
 The book integration suite also exercises the complete upload, listing, status, download URL and deletion lifecycle
 for two users, including duplicate-content rules and cross-user authorization failures.
