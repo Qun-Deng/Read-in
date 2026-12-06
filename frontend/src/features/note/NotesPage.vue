@@ -149,7 +149,7 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="flex h-screen w-screen overflow-hidden bg-[#FCFBF9] text-[#1A1918]">
-    <AppSidebar active="notes" />
+    <AppSidebar active="notes" stats-available />
 
     <section class="min-w-0 flex-1 overflow-y-auto">
       <div class="mx-auto max-w-[1120px] px-12 py-11">

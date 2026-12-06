@@ -265,7 +265,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <AppSidebar active="bookshelf" />
+    <AppSidebar active="bookshelf" stats-available />
 
     <section class="min-w-0 flex-1 overflow-y-auto">
       <div class="mx-auto max-w-[1120px] px-12 py-11">
