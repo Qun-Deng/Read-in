@@ -34,12 +34,14 @@ export interface SelectionEvent {
 
 type RelocateCallback = (event: RelocateEvent) => void
 type SelectCallback = (event: SelectionEvent) => void
+type ContentPointerCallback = () => void
 
 export class EpubEngine {
   private book: Book | null = null
   private rendition: Rendition | null = null
   private relocateCallbacks = new Set<RelocateCallback>()
   private selectCallbacks = new Set<SelectCallback>()
+  private contentPointerCallbacks = new Set<ContentPointerCallback>()
   private contentDocuments = new Set<Document>()
   private highlightedRanges = new Set<string>()
   private theme: ReaderTheme = 'paper'
@@ -116,6 +118,11 @@ export class EpubEngine {
     return () => this.selectCallbacks.delete(callback)
   }
 
+  onContentPointerDown(callback: ContentPointerCallback): () => void {
+    this.contentPointerCallbacks.add(callback)
+    return () => this.contentPointerCallbacks.delete(callback)
+  }
+
   clearSelection(): void {
     for (const document of this.contentDocuments) {
       document.defaultView?.getSelection()?.removeAllRanges()
@@ -152,9 +159,11 @@ export class EpubEngine {
   destroy(): void {
     this.relocateCallbacks.clear()
     this.selectCallbacks.clear()
+    this.contentPointerCallbacks.clear()
     this.highlightedRanges.clear()
     for (const document of this.contentDocuments) {
       document.removeEventListener('keydown', this.handleContentKeydown, true)
+      document.removeEventListener('pointerdown', this.handleContentPointerDown, true)
     }
     this.contentDocuments.clear()
     window.removeEventListener('keydown', this.handleWindowKeydown, true)
@@ -219,6 +228,10 @@ export class EpubEngine {
     }
   }
 
+  private readonly handleContentPointerDown = (): void => {
+    for (const callback of this.contentPointerCallbacks) callback()
+  }
+
   private readonly handleWindowKeydown = (event: KeyboardEvent): void => {
     const target = event.target as HTMLElement | null
     if (target?.matches('input, textarea, select')) return
@@ -235,6 +248,7 @@ export class EpubEngine {
     if (this.contentDocuments.has(document)) return
     this.contentDocuments.add(document)
     document.addEventListener('keydown', this.handleContentKeydown, true)
+    document.addEventListener('pointerdown', this.handleContentPointerDown, true)
   }
 
   private chapterTitleFor(contents: Contents): string {
