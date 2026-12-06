@@ -64,6 +64,7 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | POST | `/api/books/{bookId}/sessions` | Append an idempotent authenticated reading session |
 | GET | `/api/reading/stats/summary` | Return authenticated total, today and session statistics |
 | GET | `/api/reading/stats/heatmap?days=30` | Return authenticated daily reading totals |
+| GET | `/api/reading/stats/patterns?period=WEEK&date=2026-11-30` | Reading totals by day, book and local start hour |
 | POST | `/api/books/{bookId}/notes` | Create a private note on an owned book |
 | GET | `/api/books/{bookId}/notes` | Page through private notes for an owned book |
 | GET | `/api/books/{bookId}/notes/export` | Download one book's notes as UTF-8 Markdown |
@@ -108,6 +109,11 @@ Legacy reports without an offset remain valid but store no inferred local time.
 
 Reading statistics are scoped to the authenticated user. Heatmap ranges accept 1-365 days and return active local
 calendar dates in ascending order with summed reading seconds.
+
+Patterns require a local calendar `date` and `period=DAY|WEEK` (Monday through Sunday containing that date).
+Active dates and local start hours are ascending; books are ordered by seconds descending, then ID.
+Sessions count incremental reports, not visits. Each report contributes its duration to its start date and
+hour. Legacy reports without a local start count toward all totals except `hours`.
 
 Reading notes are private, user-owned EPUB highlights attached to a book. Each note stores a CFI range, quoted text,
 optional chapter title and annotation, plus one semantic color (`YELLOW`, `BLUE`, `GREEN`, `RED`).

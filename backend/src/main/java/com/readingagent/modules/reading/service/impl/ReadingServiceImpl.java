@@ -10,6 +10,10 @@ import com.readingagent.modules.reading.mapper.ReadingProgressMapper;
 import com.readingagent.modules.reading.mapper.ReadingSessionMapper;
 import com.readingagent.modules.reading.model.dto.UpdateProgressRequest;
 import com.readingagent.modules.reading.model.dto.RecordSessionRequest;
+import com.readingagent.modules.reading.model.dto.ReviewPeriod;
+import com.readingagent.modules.reading.model.vo.ReadingPatternsVO;
+import com.readingagent.modules.reading.model.vo.ReadingPatternsVO.BookTotal;
+import com.readingagent.modules.reading.model.vo.ReadingPatternsVO.HourTotal;
 import com.readingagent.modules.reading.model.entity.ReadingProgress;
 import com.readingagent.modules.reading.model.entity.ReadingSession;
 import com.readingagent.modules.reading.model.vo.ReadingProgressVO;
@@ -24,8 +28,11 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.TreeMap;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -138,6 +145,32 @@ public class ReadingServiceImpl implements ReadingService {
         LocalDate endDate = LocalDate.now();
         LocalDate startDate = endDate.minusDays(days - 1L);
         return sessionMapper.selectDailyTotals(userId, startDate, endDate);
+    }
+
+    @Override
+    public ReadingPatternsVO getPatterns(ReviewPeriod period) {
+        var start = period.startDate();
+        var end = period.endDate();
+        var days = new TreeMap<LocalDate, Long>();
+        var hours = new TreeMap<Integer, Long>();
+        var books = new HashMap<Long, BookTotal>();
+        long seconds = 0;
+        long sessions = 0;
+        for (var row : sessionMapper.selectPatterns(currentUserId(), start, end)) {
+            seconds += row.seconds();
+            sessions += row.sessions();
+            days.merge(row.date(), row.seconds(), Long::sum);
+            if (row.hour() != null) {
+                hours.merge(row.hour(), row.seconds(), Long::sum);
+            }
+            books.merge(row.bookId(), new BookTotal(row.bookId(), row.title(), row.seconds()),
+                    (a, b) -> new BookTotal(a.bookId(), a.title(), a.totalSeconds() + b.totalSeconds()));
+        }
+        return new ReadingPatternsVO(start, end, seconds, sessions, days.size(),
+                days.entrySet().stream().map(e -> new DailyReadingVO(e.getKey(), e.getValue())).toList(),
+                books.values().stream().sorted(Comparator.comparingLong(BookTotal::totalSeconds).reversed()
+                        .thenComparingLong(BookTotal::bookId)).toList(),
+                hours.entrySet().stream().map(e -> new HourTotal(e.getKey(), e.getValue())).toList());
     }
 
     private void requireOwnedBook(Long userId, Long bookId) {

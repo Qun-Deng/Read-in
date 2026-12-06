@@ -7,6 +7,7 @@ import com.readingagent.modules.reading.model.vo.ReadingStatsVO;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -67,7 +68,22 @@ public interface ReadingSessionMapper extends BaseMapper<ReadingSession> {
             GROUP BY read_date
             ORDER BY read_date ASC
             """)
-    java.util.List<DailyReadingVO> selectDailyTotals(
+    List<DailyReadingVO> selectDailyTotals(
+            @Param("userId") Long userId,
+            @Param("startDate") LocalDate startDate,
+            @Param("endDate") LocalDate endDate);
+
+    record PatternRow(LocalDate date, Long bookId, String title, Integer hour, Long seconds, Long sessions) {}
+
+    @Select("""
+            SELECT s.read_date, s.book_id, b.title, EXTRACT(HOUR FROM s.local_started_at)::int AS local_hour,
+                   SUM(s.duration_seconds) AS seconds, COUNT(*) AS sessions
+            FROM reading_sessions s
+            JOIN books b ON b.id = s.book_id AND b.user_id = s.user_id
+            WHERE s.user_id = #{userId} AND s.read_date BETWEEN #{startDate} AND #{endDate}
+            GROUP BY s.read_date, s.book_id, b.title, local_hour
+            """)
+    List<PatternRow> selectPatterns(
             @Param("userId") Long userId,
             @Param("startDate") LocalDate startDate,
             @Param("endDate") LocalDate endDate);

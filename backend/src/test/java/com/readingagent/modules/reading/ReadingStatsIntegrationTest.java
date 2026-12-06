@@ -102,6 +102,81 @@ class ReadingStatsIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void patternsScopeCalendarWeekAndExcludeUnknownHoursOnlyFromHourTotals() throws Exception {
+        var reader = registerAndLogin("patterns_" + shortId());
+        var other = registerAndLogin("other_" + shortId());
+        Long first = seedBook(reader.id(), "First");
+        Long second = seedBook(reader.id(), "Second");
+        Long foreign = seedBook(other.id(), "Foreign");
+        var monday = OffsetDateTime.parse("2024-12-30T00:15:00+08:00");
+        reportSession(reader.token(), first, monday.minusDays(1), 500);
+        reportLocal(reader.token(), first, monday, 100);
+        reportLocal(reader.token(), first, monday.plusMinutes(10), 50);
+        reportSession(reader.token(), second, monday.plusHours(3), 200);
+        reportLocal(reader.token(), first, monday.plusDays(6).plusHours(21), 120);
+        reportSession(reader.token(), second, monday.plusDays(7), 500);
+        reportLocal(other.token(), foreign, monday, 400);
+
+        mvc.perform(get("/api/reading/stats/patterns").param("period", "WEEK").param("date", "2025-01-01")
+                        .param("userId", other.id().toString())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + reader.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.startDate").value("2024-12-30"))
+                .andExpect(jsonPath("$.data.endDate").value("2025-01-05"))
+                .andExpect(jsonPath("$.data.totalSeconds").value(470))
+                .andExpect(jsonPath("$.data.totalSessions").value(4))
+                .andExpect(jsonPath("$.data.activeDays").value(2))
+                .andExpect(jsonPath("$.data.daily[0].totalSeconds").value(350))
+                .andExpect(jsonPath("$.data.daily[1].date").value("2025-01-05"))
+                .andExpect(jsonPath("$.data.books.length()").value(2))
+                .andExpect(jsonPath("$.data.books[0].title").value("First"))
+                .andExpect(jsonPath("$.data.books[0].totalSeconds").value(270))
+                .andExpect(jsonPath("$.data.hours.length()").value(2))
+                .andExpect(jsonPath("$.data.hours[0].hour").value(0))
+                .andExpect(jsonPath("$.data.hours[0].totalSeconds").value(150))
+                .andExpect(jsonPath("$.data.hours[1].hour").value(21));
+
+        mvc.perform(get("/api/reading/stats/patterns").param("period", "DAY").param("date", "2024-12-29")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + reader.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalSeconds").value(500))
+                .andExpect(jsonPath("$.data.hours").isEmpty());
+    }
+
+    @Test
+    void patternsHandleEmptyAndInvalidRequests() throws Exception {
+        var reader = registerAndLogin("empty_" + shortId());
+        String token = "Bearer " + reader.token();
+        String url = "/api/reading/stats/patterns";
+        mvc.perform(get(url).param("period", "DAY").param("date", "2025-01-01")
+                        .header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalSeconds").value(0))
+                .andExpect(jsonPath("$.data.activeDays").value(0))
+                .andExpect(jsonPath("$.data.books").isEmpty());
+        mvc.perform(get(url).param("period", "MONTH").param("date", "2025-01-01")
+                        .header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(url).param("period", "DAY").header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+    }
+
+    private void reportLocal(String token, Long bookId, OffsetDateTime startedAt, int duration)
+            throws Exception {
+        mvc.perform(post("/api/books/{bookId}/sessions", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "clientSessionId", UUID.randomUUID(),
+                                "startedAt", startedAt.toInstant().toString(),
+                                "readDate", startedAt.toLocalDate().toString(),
+                                "timezoneOffsetMinutes", startedAt.getOffset().getTotalSeconds() / 60,
+                                "durationSeconds", duration))))
+                .andExpect(status().isOk());
+    }
+
     private void reportSession(String token, Long bookId, OffsetDateTime startedAt, int duration)
             throws Exception {
         String body = json.writeValueAsString(Map.of(
