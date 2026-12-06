@@ -12,6 +12,7 @@ const props = defineProps<{
   fontPx: number
   theme: ReaderTheme
   parseStatus: ParseJobStatus | null
+  canReview: boolean
 }>()
 
 const emit = defineEmits<{
@@ -72,7 +73,7 @@ function changeFont(delta: number): void {
     class="relative z-30 flex h-14 shrink-0 items-center justify-between border-b px-4"
     :class="theme === 'night' ? 'border-[#2C2A28] bg-[#18181B] text-[#E8E4DB]' : 'border-[#E5E2DC] bg-[#FCFBF9] text-[#1A1918]'"
   >
-    <div class="flex min-w-0 items-center gap-2">
+    <div class="flex min-w-0 items-center gap-2 [&>button]:shrink-0">
       <button type="button" class="focus-ring grid size-9 place-items-center rounded hover:bg-black/5" aria-label="返回书架" @click="emit('back')">
         <ArrowLeft :size="18" aria-hidden="true" />
       </button>
@@ -82,7 +83,7 @@ function changeFont(delta: number): void {
       <h1 class="ml-1 truncate font-serif text-[19px] leading-tight">{{ bookTitle }}</h1>
     </div>
 
-    <div class="flex shrink-0 items-center gap-3">
+    <div class="flex shrink-0 items-center gap-1 pl-2 sm:gap-3">
       <span v-if="parseStatus" class="hidden items-center gap-1.5 text-[10px] tracking-[0.08em] md:flex">
         <span
           class="size-1.5 rounded-full"
@@ -94,7 +95,7 @@ function changeFont(delta: number): void {
 
       <span class="text-[11px] tabular-nums opacity-65">{{ Math.round(percentage) }}%</span>
 
-      <button type="button" class="focus-ring inline-flex h-8 items-center gap-1.5 rounded border border-current/15 px-2.5 text-[11px]" @click="emit('ai-companion')">
+      <button type="button" :disabled="!canReview" aria-haspopup="dialog" class="focus-ring inline-flex h-8 items-center gap-1.5 rounded border border-current/15 px-2.5 text-[11px] disabled:opacity-50" @click="emit('ai-companion')">
         <Sparkles :size="14" aria-hidden="true" />
         AI 伴读
       </button>

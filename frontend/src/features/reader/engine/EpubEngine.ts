@@ -13,6 +13,8 @@ export const HIGHLIGHT_COLORS: Record<HighlightColor, string> = {
 export interface RelocateEvent {
   cfi: string
   percentage: number
+  spineIndex: number
+  chapterTitle: string
 }
 
 export interface TocItem {
@@ -48,7 +50,7 @@ export class EpubEngine {
   private fontPx = 18
 
   async open(url: string, container: HTMLElement, initialCfi?: string | null): Promise<void> {
-    this.destroy()
+    if (this.book) this.destroy()
     const book = ePub(url)
     this.book = book
     await book.ready
@@ -194,6 +196,8 @@ export class EpubEngine {
       : (location.start.percentage || 0) * 100
     const event = {
       cfi,
+      spineIndex: location.start.index + 1,
+      chapterTitle: findTocByHref(this.getToc(), location.start.href)?.label ?? '',
       percentage: Math.min(100, Math.max(0, Math.round(percentage * 100) / 100)),
     }
     for (const callback of this.relocateCallbacks) callback(event)
@@ -241,6 +245,7 @@ export class EpubEngine {
   }
 
   private readonly handleWindowKeydown = (event: KeyboardEvent): void => {
+    if (document.querySelector('dialog[open]')) return
     const target = event.target as HTMLElement | null
     if (target?.matches('input, textarea, select')) return
     if (event.key === 'ArrowLeft') {

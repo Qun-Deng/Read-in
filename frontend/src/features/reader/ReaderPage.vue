@@ -6,7 +6,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/shared/api/api-error'
 import { useParsePolling } from '@/features/book/useParsePolling'
 
-import { EpubEngine, type ReaderTheme, type SelectionEvent, type TocItem } from './engine/EpubEngine'
+import { EpubEngine, type ReaderTheme, type RelocateEvent, type SelectionEvent, type TocItem } from './engine/EpubEngine'
+import ChapterReview from './components/ChapterReview.vue'
 import { getBookInfo, getDownloadUrl, getProgress } from './readerApi'
 import { listNotes, type BookNote } from '@/features/note/noteApi'
 import HighlightPopover from './components/HighlightPopover.vue'
@@ -32,6 +33,8 @@ const bookTitle = ref('阅读器')
 const percentage = ref(0)
 const tocItems = ref<TocItem[]>([])
 const tocOpen = ref(false)
+const reviewOpen = ref(false)
+const location = ref<RelocateEvent | null>(null)
 const readingActive = ref(false)
 const selectionEvent = ref<SelectionEvent | null>(null)
 const bookNotes = ref<BookNote[]>([])
@@ -73,11 +76,14 @@ onMounted(async () => {
       listNotes(bookId).catch(() => null),
     ])
     bookTitle.value = book.title
+    percentage.value = Number(progress?.progressPercent ?? 0)
     const nextEngine = new EpubEngine()
-    unsubscribeRelocate = nextEngine.onRelocate((location) => {
-      percentage.value = location.percentage
+    unsubscribeRelocate = nextEngine.onRelocate((current) => {
+      location.value = current
+      if (loading.value) return
+      percentage.value = current.percentage
       readingTimer.markActivity()
-      progressSync.schedule(location.cfi, location.percentage)
+      progressSync.schedule(current.cfi, current.percentage)
       selectionEvent.value = null
     })
     unsubscribeSelect = nextEngine.onSelect((selection) => {
@@ -93,7 +99,6 @@ onMounted(async () => {
     nextEngine.setTheme(theme.value)
     nextEngine.setFontSize(fontPx.value)
     tocItems.value = nextEngine.getToc()
-    percentage.value = Number(progress?.progressPercent ?? 0)
     engine?.destroy()
     engine = nextEngine
     bookNotes.value = notesPage?.records ?? []
@@ -114,6 +119,16 @@ onBeforeUnmount(() => {
   engine?.destroy()
   engine = null
 })
+
+function openReview() {
+  closeHighlightPopover()
+  reviewOpen.value = true
+}
+
+async function returnToChapter() {
+  reviewOpen.value = false
+  if (location.value) await engine?.goToSpine(location.value.spineIndex)
+}
 
 async function nextPage(): Promise<void> {
   await engine?.next()
@@ -195,6 +210,8 @@ function retry(): void {
       :font-px="fontPx"
       :theme="theme"
       :parse-status="parseStatus"
+      :can-review="!loading && !errorMessage && !!location"
+      @ai-companion="openReview"
       @back="exitReader"
       @open-toc="tocOpen = true"
       @font-size-change="setFontPx"
@@ -239,6 +256,16 @@ function retry(): void {
       </button>
     </section>
 
+    <ChapterReview
+      v-if="reviewOpen && location"
+      :key="location.spineIndex"
+      :book-id="bookId"
+      :spine-index="location.spineIndex"
+      :chapter-title="location.chapterTitle"
+      :parse-status="parseStatus"
+      @close="reviewOpen = false"
+      @jump="returnToChapter"
+    />
     <TocDrawer
       :open="tocOpen"
       :items="tocItems"
