@@ -155,14 +155,14 @@ function startOfDay(value: Date): Date {
   return new Date(value.getFullYear(), value.getMonth(), value.getDate())
 }
 
-function localIsoDate(value: Date): string {
+export function localIsoDate(value: Date): string {
   const year = value.getFullYear()
   const month = String(value.getMonth() + 1).padStart(2, '0')
   const day = String(value.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
 }
 
-function parseLocalDate(value: string): Date {
+export function parseLocalDate(value: string): Date {
   return new Date(`${value}T00:00:00`)
 }
 

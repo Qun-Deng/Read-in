@@ -126,8 +126,8 @@ async function runAction(echo: CrossBookEcho, action: EchoAction): Promise<void>
 
 <template>
   <main class="flex h-[100dvh] w-screen overflow-hidden bg-[#FCFBF9] text-[#1A1918]">
-    <div class="hidden md:block">
-      <AppSidebar active="echoes" stats-available />
+    <div class="hidden h-full shrink-0 md:block">
+      <AppSidebar class="h-full" active="echoes" stats-available />
     </div>
 
     <section class="min-w-0 flex-1 overflow-y-auto">

@@ -103,6 +103,12 @@ test('reviews cross-book evidence and exposes stable reader deep links', async (
   await expect(page.getByRole('link', { name: '打开关联位置' }))
     .toHaveAttribute('href', '/read/9?spine=4')
 
+  if (!isMobile) {
+    const sidebar = page.locator('aside').first()
+    const box = await sidebar.boundingBox()
+    const viewportHeight = page.viewportSize()?.height ?? 0
+    expect(box?.height).toBeGreaterThanOrEqual(viewportHeight - 1)
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth))
   await page.screenshot({

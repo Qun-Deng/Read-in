@@ -35,6 +35,32 @@ test('renders the editorial bookshelf and sends search, status and paging querie
   await page.route('**/api/books**', async (route) => {
     expect(route.request().headers().authorization).toBe('Bearer test-jwt')
     const url = new URL(route.request().url())
+    if (url.pathname === '/api/books/1') {
+      await route.fulfill({
+        json: {
+          code: 200,
+          data: { id: 1, title: books[0]!.title, fileName: books[0]!.fileName },
+        },
+      })
+      return
+    }
+    if (url.pathname === '/api/books/1/url') {
+      await route.fulfill({ json: { code: 200, data: { url: '/fixture/unavailable.epub' } } })
+      return
+    }
+    if (url.pathname === '/api/books/1/parse-status') {
+      await route.fulfill({
+        json: {
+          code: 200,
+          data: { id: 1, bookId: 1, status: 'FAILED', totalChunks: 0, attemptCount: 1 },
+        },
+      })
+      return
+    }
+    if (url.pathname === '/api/books/1/notes') {
+      await route.fulfill({ json: { code: 200, data: { records: [] } } })
+      return
+    }
     queries.push(url.searchParams)
     const pageNumber = Number(url.searchParams.get('page') || '1')
     const keyword = url.searchParams.get('keyword')
@@ -78,7 +104,7 @@ test('renders the editorial bookshelf and sends search, status and paging querie
   await expect(firstBook).toHaveAttribute('href', '/read/1')
   await firstBook.click()
   await expect(page).toHaveURL(/\/read\/1$/)
-  await expect(page.getByRole('heading', { name: '阅读器' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '夜航西飞' })).toBeVisible()
   await page.goBack()
   await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
 
