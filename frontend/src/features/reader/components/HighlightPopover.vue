@@ -6,6 +6,7 @@ import { ApiError } from '@/shared/api/api-error'
 
 import type { HighlightColor, SelectionEvent } from '../engine/EpubEngine'
 import { createNote, type BookNote } from '@/features/note/noteApi'
+import { HIGHLIGHT_OPTIONS } from '@/features/note/highlightOptions'
 
 const props = defineProps<{
   bookId: number
@@ -16,13 +17,6 @@ const emit = defineEmits<{
   created: [note: BookNote]
   close: []
 }>()
-
-const colors: { value: HighlightColor; label: string; swatch: string }[] = [
-  { value: 'YELLOW', label: '核心观点', swatch: '#EAC54F' },
-  { value: 'BLUE', label: '概念定义', swatch: '#689BD0' },
-  { value: 'GREEN', label: '实践方法', swatch: '#6CB280' },
-  { value: 'RED', label: '存疑 / 反驳', swatch: '#D86C6C' },
-]
 
 const root = ref<HTMLElement | null>(null)
 const expanded = ref(false)
@@ -119,7 +113,7 @@ onBeforeUnmount(() => {
     <div class="rounded border border-[#D8D4CC] bg-[#FCFBF9] p-2 text-[#1A1918]">
       <div class="flex items-center gap-1.5">
         <button
-          v-for="color in colors"
+          v-for="color in HIGHLIGHT_OPTIONS"
           :key="color.value"
           type="button"
           class="focus-ring grid size-8 place-items-center rounded-full hover:bg-[#F3F1EC]"
@@ -148,7 +142,7 @@ onBeforeUnmount(() => {
         />
         <div class="mt-2 flex items-center justify-between gap-3">
           <p v-if="errorMessage" role="alert" class="text-[10px] text-[#8B4940]">{{ errorMessage }}</p>
-          <span v-else class="text-[10px] text-[#8C8881]">{{ colors.find((item) => item.value === selectedColor)?.label }}</span>
+          <span v-else class="text-[10px] text-[#8C8881]">{{ HIGHLIGHT_OPTIONS.find((item) => item.value === selectedColor)?.label }}</span>
           <button type="button" class="focus-ring inline-flex h-8 items-center gap-1.5 rounded bg-[#1A1918] px-3 text-xs text-white disabled:opacity-60" :disabled="saving" @click="saveSelected">
             <StickyNote :size="13" aria-hidden="true" />
             {{ saving ? '保存中' : '保存' }}

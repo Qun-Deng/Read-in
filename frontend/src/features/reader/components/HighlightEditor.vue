@@ -1,0 +1,145 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Trash2, X } from 'lucide-vue-next'
+
+import ConfirmModal from '@/shared/components/ConfirmModal.vue'
+import { ApiError } from '@/shared/api/api-error'
+
+import type { BookNote } from '@/features/note/noteApi'
+import { deleteNote, updateNote } from '@/features/note/noteApi'
+import { HIGHLIGHT_OPTIONS } from '@/features/note/highlightOptions'
+import type { HighlightColor } from '../engine/EpubEngine'
+
+const props = defineProps<{
+  note: BookNote
+}>()
+
+const emit = defineEmits<{
+  close: []
+  updated: [note: BookNote]
+  deleted: [noteId: number]
+}>()
+
+const noteContent = ref(props.note.noteContent ?? '')
+const selectedColor = ref<HighlightColor>(props.note.color)
+const saving = ref(false)
+const errorMessage = ref('')
+const deleteOpen = ref(false)
+const deleting = ref(false)
+const deleteError = ref('')
+
+watch(() => props.note, (note) => {
+  noteContent.value = note.noteContent ?? ''
+  selectedColor.value = note.color
+  errorMessage.value = ''
+})
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && !deleteOpen.value) emit('close')
+}
+
+async function save(): Promise<void> {
+  if (saving.value) return
+  saving.value = true
+  errorMessage.value = ''
+  try {
+    const updated = await updateNote(props.note.id, {
+      noteContent: noteContent.value.trim() || null,
+      color: selectedColor.value,
+    })
+    emit('updated', updated)
+    emit('close')
+  } catch (error) {
+    errorMessage.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function confirmDelete(): Promise<void> {
+  if (deleting.value) return
+  deleting.value = true
+  deleteError.value = ''
+  try {
+    await deleteNote(props.note.id)
+    emit('deleted', props.note.id)
+    deleteOpen.value = false
+    emit('close')
+  } catch (error) {
+    deleteError.value = error instanceof ApiError ? error.message : '删除失败，请稍后重试'
+  } finally {
+    deleting.value = false
+  }
+}
+
+onMounted(() => document.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+</script>
+
+<template>
+  <div class="fixed inset-0 z-50 grid place-items-center bg-[#1A1918]/20 px-6" @mousedown.self="emit('close')">
+    <section role="dialog" aria-modal="true" aria-label="编辑划线笔记" class="w-full max-w-[430px] rounded border border-[#D8D4CC] bg-[#FCFBF9] p-6 text-[#1A1918]">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <p class="text-[10px] tracking-[0.16em] text-[#8C8881]">HIGHLIGHT</p>
+          <h2 class="mt-2 font-serif text-xl">编辑划线</h2>
+        </div>
+        <button type="button" class="focus-ring grid size-8 place-items-center rounded text-[#7A7770] hover:text-[#1A1918]" aria-label="关闭编辑" @click="emit('close')">
+          <X :size="17" aria-hidden="true" />
+        </button>
+      </div>
+
+      <blockquote class="mt-5 border-l-2 border-[#D8D4CC] pl-3 font-serif text-sm leading-6 text-[#5F5C56]">
+        {{ note.quoteText }}
+      </blockquote>
+
+      <div class="mt-5 flex items-center gap-2">
+        <button
+          v-for="color in HIGHLIGHT_OPTIONS"
+          :key="color.value"
+          type="button"
+          class="focus-ring grid size-8 place-items-center rounded-full hover:bg-[#F3F1EC]"
+          :aria-label="color.label"
+          :aria-pressed="selectedColor === color.value"
+          @click="selectedColor = color.value"
+        >
+          <span class="size-4 rounded-full border border-black/10" :style="{ backgroundColor: color.swatch }" />
+        </button>
+        <span class="ml-auto text-[10px] text-[#8C8881]">{{ note.chapterTitle }}</span>
+      </div>
+
+      <textarea
+        v-model="noteContent"
+        rows="4"
+        maxlength="10000"
+        class="focus-ring mt-4 block w-full resize-none rounded border border-[#E5E2DC] bg-transparent p-3 text-xs leading-5 outline-none placeholder:text-[#9A968F]"
+        placeholder="写下你的想法"
+      />
+      <p v-if="errorMessage" role="alert" class="mt-2 text-xs text-[#8B4940]">{{ errorMessage }}</p>
+
+      <div class="mt-5 flex items-center justify-between">
+        <button type="button" class="focus-ring flex items-center gap-1.5 text-xs text-[#8B4940]" @click="deleteOpen = true">
+          <Trash2 :size="14" aria-hidden="true" />
+          删除
+        </button>
+        <div class="flex gap-3">
+          <button type="button" class="focus-ring h-9 rounded border border-[#E5E2DC] px-4 text-xs text-[#7A7770]" @click="emit('close')">取消</button>
+          <button type="button" class="focus-ring h-9 rounded bg-[#1A1918] px-5 text-xs text-white disabled:opacity-60" :disabled="saving" @click="save">
+            {{ saving ? '保存中' : '保存' }}
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <ConfirmModal
+      :open="deleteOpen"
+      title="删除这条划线？"
+      description="删除后，书页高亮和笔记列表中的内容会同时移除。"
+      confirm-label="删除"
+      :busy="deleting"
+      :error="deleteError"
+      @cancel="deleteOpen = false"
+      @confirm="confirmDelete"
+    />
+  </div>
+</template>
