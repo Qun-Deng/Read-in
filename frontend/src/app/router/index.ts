@@ -22,7 +22,7 @@ export const router = createRouter({
     {
       path: '/read/:bookId',
       name: 'reader',
-      component: () => import('@/features/reader/ReaderPlaceholderPage.vue'),
+      component: () => import('@/features/reader/ReaderPage.vue'),
       meta: { requiresAuth: true },
     },
     {
