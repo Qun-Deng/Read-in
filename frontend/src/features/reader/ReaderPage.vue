@@ -11,6 +11,7 @@ import { getBookInfo, getDownloadUrl, getProgress } from './readerApi'
 import ReaderTopBar from './components/ReaderTopBar.vue'
 import TocDrawer from './components/TocDrawer.vue'
 import { useProgressSync } from './hooks/useProgressSync'
+import { useReadingTimer } from './hooks/useReadingTimer'
 import { useReaderPreferences } from './useReaderPreferences'
 
 const route = useRoute()
@@ -23,12 +24,14 @@ const bookTitle = ref('阅读器')
 const percentage = ref(0)
 const tocItems = ref<TocItem[]>([])
 const tocOpen = ref(false)
+const readingActive = ref(false)
 let engine: EpubEngine | null = null
 let unsubscribeRelocate: (() => void) | null = null
 
 const { theme, fontPx, setTheme, setFontPx } = useReaderPreferences()
 const parsePolling = useParsePolling(bookId)
 const progressSync = useProgressSync(bookId)
+const readingTimer = useReadingTimer(bookId, readingActive)
 const parseStatus = computed(() => parsePolling.status.value)
 const backgroundColor = computed(() => ({
   paper: '#FCFBF9',
@@ -62,6 +65,7 @@ onMounted(async () => {
     nextEngine.setFontSize(fontPx.value)
     unsubscribeRelocate = nextEngine.onRelocate((location) => {
       percentage.value = location.percentage
+      readingTimer.markActivity()
       progressSync.schedule(location.cfi, location.percentage)
     })
     tocItems.value = nextEngine.getToc()
@@ -69,6 +73,7 @@ onMounted(async () => {
     engine?.destroy()
     engine = nextEngine
     loading.value = false
+    readingActive.value = true
   } catch (error) {
     loading.value = false
     errorMessage.value = error instanceof ApiError ? error.message : '无法打开这本书'
@@ -76,6 +81,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  readingActive.value = false
+  unsubscribeRelocate?.()
   engine?.destroy()
   engine = null
 })
@@ -94,7 +101,11 @@ async function goTo(item: TocItem): Promise<void> {
 }
 
 async function exitReader(): Promise<void> {
-  await progressSync.flush()
+  readingActive.value = false
+  await Promise.all([
+    progressSync.flush(),
+    readingTimer.flush(true),
+  ])
   await router.push('/')
 }
 

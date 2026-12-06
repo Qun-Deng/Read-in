@@ -19,7 +19,7 @@ npm run test:e2e -- --project=desktop
 - Protected routes and an editorial bookshelf grid with title search, status filters, pagination and a reserved `/read/:bookId` entry.
 - The backend does not yet return an author field, so cards render an explicit fallback until EPUB metadata is added.
 - EPUB upload supports picker and drag/drop with 20 MB client validation and upload progress.
-- Cards support status updates and confirmed deletion. The reader loads EPUB content through a dev-safe storage proxy, restores and debounces reading progress, and includes a table-of-contents drawer, persisted font/theme controls and parse-status guidance.
+- Cards support status updates and confirmed deletion. The reader loads EPUB content through a dev-safe storage proxy, restores and debounces reading progress, tracks active reading time with keepalive delivery, and includes a table-of-contents drawer, persisted font/theme controls and parse-status guidance.
 
 Vite proxies `/api` to `http://localhost:8080` and local SeaweedFS URLs through `/storage`. Run the Spring Boot backend and its PostgreSQL/SeaweedFS dependencies
 for real authentication. A stored token does not extend the backend JWT expiration; there is no refresh-token endpoint.

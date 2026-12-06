@@ -1,4 +1,5 @@
 import { apiRequest } from '@/shared/api/http'
+import { getStoredToken } from '@/shared/api/token'
 
 interface DownloadUrlResponse {
   url: string
@@ -20,6 +21,13 @@ export interface UpdateProgressPayload {
   cfi: string
   progressPercent: number
   clientUpdatedAt: string
+}
+
+export interface RecordSessionPayload {
+  clientSessionId: string
+  startedAt: string
+  readDate: string
+  durationSeconds: number
 }
 
 export async function getDownloadUrl(bookId: number): Promise<string> {
@@ -52,6 +60,32 @@ export function updateProgress(
     method: 'PUT',
     url: `/books/${bookId}/progress`,
     data: payload,
+  })
+}
+
+export function recordSession(bookId: number, payload: RecordSessionPayload): Promise<unknown> {
+  return apiRequest({
+    method: 'POST',
+    url: `/books/${bookId}/sessions`,
+    data: payload,
+  })
+}
+
+export function recordSessionKeepalive(bookId: number, payload: RecordSessionPayload): void {
+  const token = getStoredToken()
+  if (!token) return
+  const baseURL = import.meta.env.VITE_API_BASE_URL || '/api'
+  void fetch(`${baseURL}/books/${bookId}/sessions`, {
+    method: 'POST',
+    keepalive: true,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(payload),
+  }).catch(() => {
+    // Unload may cancel keepalive; clientSessionId prevents double-counted retries.
   })
 }
 
