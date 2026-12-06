@@ -1,6 +1,14 @@
 import ePub, { type Book, type Contents, type Location, type NavItem, type Rendition } from 'epubjs'
 
 export type ReaderTheme = 'paper' | 'antique' | 'night'
+export type HighlightColor = 'YELLOW' | 'BLUE' | 'GREEN' | 'RED'
+
+export const HIGHLIGHT_COLORS: Record<HighlightColor, string> = {
+  YELLOW: 'rgba(234, 197, 79, 0.35)',
+  BLUE: 'rgba(104, 155, 208, 0.30)',
+  GREEN: 'rgba(108, 178, 128, 0.30)',
+  RED: 'rgba(216, 108, 108, 0.30)',
+}
 
 export interface RelocateEvent {
   cfi: string
@@ -14,13 +22,26 @@ export interface TocItem {
   children: TocItem[]
 }
 
+export interface SelectionEvent {
+  cfiRange: string
+  quoteText: string
+  chapterTitle: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 type RelocateCallback = (event: RelocateEvent) => void
+type SelectCallback = (event: SelectionEvent) => void
 
 export class EpubEngine {
   private book: Book | null = null
   private rendition: Rendition | null = null
   private relocateCallbacks = new Set<RelocateCallback>()
+  private selectCallbacks = new Set<SelectCallback>()
   private contentDocuments = new Set<Document>()
+  private highlightedRanges = new Set<string>()
   private theme: ReaderTheme = 'paper'
   private fontPx = 18
 
@@ -44,6 +65,7 @@ export class EpubEngine {
       this.registerContentDocument(document)
     })
     rendition.on('relocated', this.handleRelocated)
+    rendition.on('selected', this.handleSelected)
 
     try {
       await rendition.display(initialCfi || undefined)
@@ -89,8 +111,48 @@ export class EpubEngine {
     return () => this.relocateCallbacks.delete(callback)
   }
 
+  onSelect(callback: SelectCallback): () => void {
+    this.selectCallbacks.add(callback)
+    return () => this.selectCallbacks.delete(callback)
+  }
+
+  clearSelection(): void {
+    for (const document of this.contentDocuments) {
+      document.defaultView?.getSelection()?.removeAllRanges()
+    }
+  }
+
+  addHighlight(
+    cfiRange: string,
+    color: HighlightColor,
+    onClick?: (event: MouseEvent) => void,
+  ): void {
+    if (!this.rendition) return
+    this.removeHighlight(cfiRange)
+    this.rendition.annotations.highlight(
+      cfiRange,
+      { color },
+      (event: MouseEvent) => onClick?.(event),
+      `readin-highlight-${color.toLowerCase()}`,
+      {
+        fill: HIGHLIGHT_COLORS[color],
+        'fill-opacity': '1',
+        'mix-blend-mode': 'multiply',
+      },
+    )
+    this.highlightedRanges.add(cfiRange)
+  }
+
+  removeHighlight(cfiRange: string): void {
+    if (!this.rendition || !this.highlightedRanges.has(cfiRange)) return
+    this.rendition.annotations.remove(cfiRange, 'highlight')
+    this.highlightedRanges.delete(cfiRange)
+  }
+
   destroy(): void {
     this.relocateCallbacks.clear()
+    this.selectCallbacks.clear()
+    this.highlightedRanges.clear()
     for (const document of this.contentDocuments) {
       document.removeEventListener('keydown', this.handleContentKeydown, true)
     }
@@ -98,6 +160,7 @@ export class EpubEngine {
     window.removeEventListener('keydown', this.handleWindowKeydown, true)
     if (this.rendition) {
       this.rendition.off('relocated', this.handleRelocated)
+      this.rendition.off('selected', this.handleSelected)
       this.rendition.destroy()
     }
     this.book?.destroy()
@@ -117,6 +180,31 @@ export class EpubEngine {
       percentage: Math.min(100, Math.max(0, Math.round(percentage * 100) / 100)),
     }
     for (const callback of this.relocateCallbacks) callback(event)
+  }
+
+  private readonly handleSelected = (cfiRange: string, contents: Contents): void => {
+    const selection = contents.window.getSelection()
+    const selectedRange = selection && selection.rangeCount > 0 && !selection.isCollapsed
+      ? selection.getRangeAt(0)
+      : null
+    const range = selectedRange ?? contents.range(cfiRange)
+    const quoteText = range.toString().trim()
+    if (!quoteText) return
+    const resolvedCfiRange = selectedRange ? contents.cfiFromRange(range) : cfiRange
+
+    const selectionRect = range.getBoundingClientRect()
+    const frameElement = contents.document.defaultView?.frameElement
+    const frameRect = frameElement instanceof Element ? frameElement.getBoundingClientRect() : null
+    const event: SelectionEvent = {
+      cfiRange: resolvedCfiRange,
+      quoteText,
+      chapterTitle: this.chapterTitleFor(contents),
+      x: (frameRect?.left ?? 0) + selectionRect.left,
+      y: (frameRect?.top ?? 0) + selectionRect.top,
+      width: selectionRect.width,
+      height: selectionRect.height,
+    }
+    for (const callback of this.selectCallbacks) callback(event)
   }
 
   private readonly handleContentKeydown = (event: KeyboardEvent): void => {
@@ -147,6 +235,12 @@ export class EpubEngine {
     if (this.contentDocuments.has(document)) return
     this.contentDocuments.add(document)
     document.addEventListener('keydown', this.handleContentKeydown, true)
+  }
+
+  private chapterTitleFor(contents: Contents): string {
+    const spineHref = this.book?.spine.get(contents.sectionIndex)?.href ?? ''
+    const matching = findTocByHref(this.getToc(), spineHref)
+    return matching?.label || contents.document.title.trim() || '未知章节'
   }
 
   private registerThemes(rendition: Rendition): void {
@@ -184,4 +278,21 @@ function mapToc(items: NavItem[]): TocItem[] {
     label: item.label.trim() || '未命名章节',
     children: mapToc(item.subitems ?? []),
   }))
+}
+
+function findTocByHref(items: TocItem[], href: string): TocItem | null {
+  const normalized = normalizeHref(href)
+  for (const item of items) {
+    const itemHref = normalizeHref(item.href)
+    if (itemHref === normalized || normalized.endsWith(`/${itemHref}`) || itemHref.endsWith(`/${normalized}`)) {
+      return item
+    }
+    const nested = findTocByHref(item.children, href)
+    if (nested) return nested
+  }
+  return null
+}
+
+function normalizeHref(href: string): string {
+  return href.split('#')[0]?.replace(/^\.?\//, '') ?? ''
 }
