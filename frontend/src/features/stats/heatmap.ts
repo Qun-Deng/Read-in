@@ -21,6 +21,14 @@ export interface HeatmapModel {
   monthLabels: HeatmapMonthLabel[]
 }
 
+export interface ReadingMetrics {
+  activeDays: number
+  yearTotalSeconds: number
+  averageSeconds: number
+  currentStreak: number
+  longestStreak: number
+}
+
 export const HEATMAP_COLORS = ['#EBE8E1', '#D2CEC5', '#9B968B', '#59554E', '#1A1918']
 export const WEEKDAY_LABELS = ['一', '', '三', '', '五', '', '']
 
@@ -97,6 +105,50 @@ export function heatLevel(totalSeconds: number): number {
   if (totalSeconds < 30 * 60) return 2
   if (totalSeconds < 60 * 60) return 3
   return 4
+}
+
+export function calculateReadingMetrics(
+  cells: HeatmapCell[],
+  today = cells.at(-1)?.date,
+): ReadingMetrics {
+  const activeDays = cells.filter((cell) => cell.totalSeconds > 0).length
+  const yearTotalSeconds = cells.reduce((total, cell) => total + cell.totalSeconds, 0)
+
+  let longestStreak = 0
+  let runningStreak = 0
+  for (const cell of cells) {
+    if (cell.totalSeconds > 0) {
+      runningStreak += 1
+      longestStreak = Math.max(longestStreak, runningStreak)
+    } else {
+      runningStreak = 0
+    }
+  }
+
+  const activeDates = new Set(cells.filter((cell) => cell.totalSeconds > 0).map((cell) => cell.date))
+  let currentStreak = 0
+  if (today) {
+    const cursor = parseLocalDate(today)
+    while (activeDates.has(localIsoDate(cursor))) {
+      currentStreak += 1
+      cursor.setDate(cursor.getDate() - 1)
+    }
+  }
+
+  return {
+    activeDays,
+    yearTotalSeconds,
+    averageSeconds: activeDays > 0 ? Math.round(yearTotalSeconds / activeDays) : 0,
+    currentStreak,
+    longestStreak,
+  }
+}
+
+export function formatHeatmapRange(cells: HeatmapCell[]): string {
+  const first = cells[0]?.date
+  const last = cells.at(-1)?.date
+  if (!first || !last) return ''
+  return `${first.slice(0, 7).replace('-', '.')} — ${last.slice(0, 7).replace('-', '.')}`
 }
 
 function startOfDay(value: Date): Date {

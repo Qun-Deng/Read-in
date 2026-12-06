@@ -1,21 +1,21 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { LoaderCircle } from 'lucide-vue-next'
-import { keepPreviousData, useQuery } from '@tanstack/vue-query'
+import { useQuery } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
 import AppSidebar from '@/shared/components/AppSidebar.vue'
 
 import {
   buildHeatmap,
+  calculateReadingMetrics,
+  formatHeatmapRange,
   formatReadingDuration,
   HEATMAP_COLORS,
   WEEKDAY_LABELS,
 } from './heatmap'
 import { getReadingHeatmap, getReadingSummary } from './statsApi'
 
-const ranges = [90, 180, 365] as const
-const selectedDays = ref<(typeof ranges)[number]>(365)
 const CELL_SIZE = 13
 const CELL_GAP = 3
 
@@ -25,9 +25,8 @@ const summaryQuery = useQuery({
 })
 
 const heatmapQuery = useQuery({
-  queryKey: computed(() => ['reading-heatmap', selectedDays.value]),
-  queryFn: () => getReadingHeatmap(selectedDays.value),
-  placeholderData: keepPreviousData,
+  queryKey: ['reading-heatmap'],
+  queryFn: () => getReadingHeatmap(365),
 })
 
 const summary = computed(() => summaryQuery.data.value ?? {
@@ -35,8 +34,10 @@ const summary = computed(() => summaryQuery.data.value ?? {
   todaySeconds: 0,
   totalSessions: 0,
 })
-const heatmap = computed(() => buildHeatmap(heatmapQuery.data.value ?? [], selectedDays.value))
+const heatmap = computed(() => buildHeatmap(heatmapQuery.data.value ?? [], 365))
 const hasReading = computed(() => heatmap.value.cells.some((day) => day.totalSeconds > 0))
+const metrics = computed(() => calculateReadingMetrics(heatmap.value.cells))
+const rangeLabel = computed(() => formatHeatmapRange(heatmap.value.cells))
 const gridWidth = computed(() => heatmap.value.weeks.length * CELL_SIZE
   + Math.max(0, heatmap.value.weeks.length - 1) * CELL_GAP)
 const errorMessage = computed(() => {
@@ -45,11 +46,9 @@ const errorMessage = computed(() => {
 })
 
 function tooltip(seconds: number, date: string): string {
-  const [year, month, day] = date.split('-').map(Number)
-  const dateLabel = `${year}年${month}月${day}日`
   return seconds > 0
-    ? `${dateLabel} · 阅读 ${formatReadingDuration(seconds)}`
-    : `${dateLabel} · 无阅读记录`
+    ? `${date} · 阅读 ${formatReadingDuration(seconds)}`
+    : `${date} · 无阅读记录`
 }
 </script>
 
@@ -77,18 +76,26 @@ function tooltip(seconds: number, date: string): string {
         </div>
 
         <template v-else>
-          <section class="mt-8 grid grid-cols-3 gap-4" aria-label="阅读统计概览">
+          <section class="mt-8 grid grid-cols-4 gap-4" aria-label="阅读统计概览">
             <article class="border border-[#E5E2DC] bg-[#FCFBF9] p-5">
-              <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">累计阅读时长</p>
-              <p class="mt-5 font-serif text-[28px] leading-tight">{{ formatReadingDuration(summary.totalSeconds) }}</p>
+              <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">累计阅读</p>
+              <p class="mt-5 font-serif text-[25px] leading-tight">{{ formatReadingDuration(summary.totalSeconds) }}</p>
+              <p class="mt-3 text-[10px] text-[#8C8881]">近一年共阅读 {{ metrics.activeDays }} 天</p>
             </article>
             <article class="border border-[#E5E2DC] bg-[#FCFBF9] p-5">
-              <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">今日阅读时长</p>
-              <p class="mt-5 font-serif text-[28px] leading-tight">{{ formatReadingDuration(summary.todaySeconds) }}</p>
+              <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">今日阅读</p>
+              <p class="mt-5 font-serif text-[25px] leading-tight">{{ formatReadingDuration(summary.todaySeconds) }}</p>
+              <p class="mt-3 text-[10px] text-[#8C8881]">累计阅读 {{ summary.totalSessions }} 次</p>
             </article>
             <article class="border border-[#E5E2DC] bg-[#FCFBF9] p-5">
-              <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">累计阅读次数</p>
-              <p class="mt-5 font-serif text-[28px] leading-tight">{{ summary.totalSessions }} <span class="font-sans text-sm text-[#7A7770]">次</span></p>
+              <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">日均阅读</p>
+              <p class="mt-5 font-serif text-[25px] leading-tight">{{ formatReadingDuration(metrics.averageSeconds) }}</p>
+              <p class="mt-3 text-[10px] text-[#8C8881]">仅统计活跃阅读日</p>
+            </article>
+            <article class="border border-[#E5E2DC] bg-[#FCFBF9] p-5">
+              <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">连续阅读</p>
+              <p class="mt-5 font-serif text-[25px] leading-tight">{{ metrics.currentStreak }} <span class="font-sans text-sm text-[#7A7770]">天</span></p>
+              <p class="mt-3 text-[10px] text-[#8C8881]">近一年最长连续 {{ metrics.longestStreak }} 天</p>
             </article>
           </section>
 
@@ -98,19 +105,7 @@ function tooltip(seconds: number, date: string): string {
                 <h2 id="heatmap-title" class="font-serif text-2xl">阅读热力图</h2>
                 <p class="mt-1 text-xs text-[#8C8881]">每一次翻开书页，都在这里留下一点墨色。</p>
               </div>
-              <div class="flex items-center gap-1 rounded border border-[#E5E2DC] p-1" role="group" aria-label="热力图时间跨度">
-                <button
-                  v-for="days in ranges"
-                  :key="days"
-                  type="button"
-                  class="focus-ring rounded px-2.5 py-1.5 text-[10px]"
-                  :class="selectedDays === days ? 'bg-[#1A1918] text-white' : 'text-[#7A7770] hover:text-[#1A1918]'"
-                  :aria-pressed="selectedDays === days"
-                  @click="selectedDays = days"
-                >
-                  近 {{ days }} 天
-                </button>
-              </div>
+              <span class="text-[11px] tracking-[0.05em] text-[#8C8881]">{{ rangeLabel }}</span>
             </div>
 
             <div class="mt-7 w-full min-w-0">
@@ -147,7 +142,7 @@ function tooltip(seconds: number, date: string): string {
                   class="flex shrink-0"
                   :style="{ gap: `${CELL_GAP}px`, width: `${gridWidth}px` }"
                   role="grid"
-                  :aria-label="`近 ${selectedDays} 天阅读热力图`"
+                  aria-label="近 365 天阅读热力图"
                 >
                   <div
                     v-for="(week, weekIndex) in heatmap.weeks"
