@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 
 import { apiRequest } from '@/shared/api/http'
-import { useReadingTimer } from './useReadingTimer'
+import { buildSessionPayload, useReadingTimer } from './useReadingTimer'
 
 vi.mock('@/shared/api/http', () => ({ apiRequest: vi.fn() }))
 
@@ -39,6 +39,7 @@ describe('useReadingTimer', () => {
   afterEach(() => {
     wrapper?.unmount()
     wrapper = null
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     if (originalVisibility) Object.defineProperty(document, 'visibilityState', originalVisibility)
     vi.useRealTimers()
@@ -53,7 +54,10 @@ describe('useReadingTimer', () => {
     expect(apiRequest).toHaveBeenCalledWith({
       method: 'POST',
       url: '/books/9/sessions',
-      data: expect.objectContaining({ durationSeconds: 60 }),
+      data: expect.objectContaining({
+        durationSeconds: 60,
+        timezoneOffsetMinutes: expect.any(Number),
+      }),
     })
   })
 
@@ -91,5 +95,18 @@ describe('useReadingTimer', () => {
       body: expect.stringContaining('"durationSeconds":10'),
     }))
     expect(apiRequest).not.toHaveBeenCalled()
+  })
+
+  it('reports the browser offset at the session time', () => {
+    vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(-480)
+
+    const payload = buildSessionPayload(
+      120,
+      new Date('2026-12-06T08:00:00.000Z'),
+      '00000000-0000-4000-8000-000000000001',
+    )
+
+    expect(payload.timezoneOffsetMinutes).toBe(480)
+    expect(payload.startedAt).toBe('2026-12-06T07:58:00.000Z')
   })
 })

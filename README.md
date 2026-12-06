@@ -101,8 +101,10 @@ for last-write-wins conflict resolution. A positive percentage moves `UNREAD` bo
 moves the book to `FINISHED`.
 
 Reading sessions accept a client-generated UUID, start instant, local `readDate` and 1-7200 second duration.
-Retries with the same UUID are idempotent, while reusing it with different book, duration, date or start instant
-returns HTTP 409.
+Retries with the same UUID are idempotent, while reusing it with different book, duration, date, start instant
+or timezone offset returns HTTP 409.
+New clients also report `timezoneOffsetMinutes` so the server can retain the session's local start time.
+Legacy reports without an offset remain valid but store no inferred local time.
 
 Reading statistics are scoped to the authenticated user. Heatmap ranges accept 1-365 days and return active local
 calendar dates in ascending order with summed reading seconds.

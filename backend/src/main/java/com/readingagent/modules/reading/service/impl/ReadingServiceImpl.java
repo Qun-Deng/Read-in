@@ -19,11 +19,13 @@ import com.readingagent.modules.reading.model.vo.ReadingStatsVO;
 import com.readingagent.modules.reading.service.ReadingService;
 import java.math.BigDecimal;
 import java.time.Duration;
-import java.time.OffsetDateTime;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -84,14 +86,23 @@ public class ReadingServiceImpl implements ReadingService {
         if (request.startedAt().isAfter(OffsetDateTime.now(ZoneOffset.UTC).plus(MAX_CLOCK_SKEW))) {
             throw new BusinessException("startedAt is too far in the future");
         }
-        if (Math.abs(ChronoUnit.DAYS.between(
+        LocalDateTime localStartedAt = request.timezoneOffsetMinutes() == null
+                ? null
+                : request.startedAt().toInstant()
+                        .atOffset(ZoneOffset.ofTotalSeconds(request.timezoneOffsetMinutes() * 60))
+                        .toLocalDateTime();
+        if (localStartedAt != null) {
+            if (!localStartedAt.toLocalDate().equals(request.readDate())) {
+                throw new BusinessException("readDate must match the timezone-adjusted startedAt");
+            }
+        } else if (Math.abs(ChronoUnit.DAYS.between(
                 request.startedAt().toLocalDate(), request.readDate())) > 1) {
             throw new BusinessException("readDate must be within one day of startedAt");
         }
 
         Long insertedId = sessionMapper.insertIdempotent(
                 userId, bookId, request.clientSessionId(), request.startedAt(),
-                request.readDate(), request.durationSeconds());
+                request.readDate(), localStartedAt, request.durationSeconds());
         ReadingSession stored = sessionMapper.selectByClientSession(
                 userId, request.clientSessionId());
         if (stored == null) {
@@ -100,7 +111,8 @@ public class ReadingServiceImpl implements ReadingService {
         boolean sameSession = stored.getBookId().equals(bookId)
                 && stored.getDurationSeconds().equals(request.durationSeconds())
                 && stored.getStartedAt().isEqual(request.startedAt())
-                && stored.getReadDate().equals(request.readDate());
+                && stored.getReadDate().equals(request.readDate())
+                && Objects.equals(stored.getLocalStartedAt(), localStartedAt);
         if (insertedId == null && !sameSession) {
             throw new BusinessException(409, "clientSessionId was already used for another session");
         }

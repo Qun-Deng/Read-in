@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import lombok.Getter;
@@ -20,6 +21,7 @@ public class ReadingSession {
     private UUID clientSessionId;
     private OffsetDateTime startedAt;
     private LocalDate readDate;
+    private LocalDateTime localStartedAt;
     private Integer durationSeconds;
     private OffsetDateTime createdAt;
 }
