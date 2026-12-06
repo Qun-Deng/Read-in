@@ -1,7 +1,7 @@
 import { apiRequest } from '@/shared/api/http'
 import type { PageResult } from '@/shared/types/api'
 
-import type { Book, BookListParams, ReadingStatus } from './types'
+import type { Book, BookListParams, ParseJob, ReadingStatus } from './types'
 
 export function listBooks(params: BookListParams): Promise<PageResult<Book>> {
   return apiRequest({
@@ -38,5 +38,12 @@ export function deleteBook(bookId: number): Promise<void> {
   return apiRequest({
     method: 'DELETE',
     url: `/books/${bookId}`,
+  })
+}
+
+export function getParseStatus(bookId: number): Promise<ParseJob> {
+  return apiRequest({
+    method: 'GET',
+    url: `/books/${bookId}/parse-status`,
   })
 }

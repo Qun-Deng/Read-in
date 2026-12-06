@@ -38,6 +38,17 @@ describe('LoginPage', () => {
     expect(password.attributes('type')).toBe('text')
   })
 
+  it('blocks an empty form submit before calling the API', async () => {
+    const wrapper = mount(LoginPage)
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('用户名')
+    expect(login).not.toHaveBeenCalled()
+    expect(register).not.toHaveBeenCalled()
+  })
+
   it('preserves form values and input constraints when switching modes', async () => {
     const wrapper = mount(LoginPage)
     await wrapper.get('input[name="username"]').setValue('reader')

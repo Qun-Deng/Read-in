@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { apiRequest } from '@/shared/api/http'
-import { deleteBook, listBooks, updateBookStatus, uploadBook } from './book-api'
+import { deleteBook, getParseStatus, listBooks, updateBookStatus, uploadBook } from './book-api'
 
 vi.mock('@/shared/api/http', () => ({ apiRequest: vi.fn() }))
 
@@ -39,6 +39,14 @@ describe('book API', () => {
     expect(apiRequest).toHaveBeenLastCalledWith({
       method: 'DELETE',
       url: '/books/9',
+    })
+  })
+
+  it('loads a parse job status for polling', async () => {
+    await getParseStatus(12)
+    expect(apiRequest).toHaveBeenLastCalledWith({
+      method: 'GET',
+      url: '/books/12/parse-status',
     })
   })
 })

@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AxiosError } from 'axios'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { apiRequest, http, setAuthTokenProvider, setUnauthorizedHandler } from './http'
 import { getStoredToken } from './token'
+import { useSessionStore } from '@/features/auth/session-store'
 
 const defaultAdapter = http.defaults.adapter
 afterEach(() => {
@@ -63,6 +65,30 @@ describe('apiRequest', () => {
     }
     await Promise.allSettled([apiRequest({ url: '/auth/me' }), apiRequest({ url: '/books' })])
     expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears persisted session state when an authenticated request returns 401', async () => {
+    setActivePinia(createPinia())
+    const session = useSessionStore()
+    session.start({ token: 'expired-token', userId: 1, username: 'reader', nickname: null }, true)
+    setAuthTokenProvider(() => session.token)
+    setUnauthorizedHandler(() => session.clear())
+    http.defaults.adapter = async (config) => {
+      throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, null, {
+        data: { code: 401, message: 'Unauthorized' },
+        status: 401,
+        statusText: 'Unauthorized',
+        headers: {},
+        config,
+      })
+    }
+
+    await expect(apiRequest({ url: '/auth/me' })).rejects.toMatchObject({ code: 401 })
+
+    expect(session.token).toBeNull()
+    expect(session.user).toBeNull()
+    expect(session.hasSession).toBe(false)
+    expect(localStorage.getItem('readin.auth.token')).toBeNull()
   })
 
   it('does not log out on a public login failure', async () => {

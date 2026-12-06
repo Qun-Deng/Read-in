@@ -79,6 +79,23 @@ describe('BookshelfPage', () => {
     expect(wrapper.find('[data-testid="book-link"]').exists()).toBe(true)
   })
 
+  it('renders the empty shelf guidance when no books exist', async () => {
+    vi.mocked(listBooks).mockResolvedValueOnce({
+      records: [],
+      page: 1,
+      size: 10,
+      total: 0,
+      pages: 0,
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('书架还是空的')
+    expect(wrapper.text()).toContain('共 0 本')
+    expect(wrapper.findAll('button').some((button) => button.text() === '上传第一本书')).toBe(true)
+    expect(wrapper.find('[data-testid="book-link"]').exists()).toBe(false)
+  })
+
   it('resets the page when the status filter changes', async () => {
     const wrapper = mountPage()
     await flushPromises()

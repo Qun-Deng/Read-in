@@ -28,7 +28,7 @@ but does not revoke the stateless token on the server.
 
 ## Verification
 
-Unit tests cover form validation, API contracts, persistence, concurrent session restoration, stale responses and guards.
+Unit tests cover form validation, API contracts, persistence, 401 cleanup, bookshelf rendering/filtering, upload validation and parse polling.
 Browser tests use mocked API responses by default and preserve the desktop visual/marquee checks.
 
 For an opt-in real-backend browser smoke test, use a disposable local database and set `AUTH_SMOKE_USER` to a fresh
