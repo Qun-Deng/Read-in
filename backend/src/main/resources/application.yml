@@ -67,6 +67,7 @@ echo:
     enabled: ${ECHO_OUTBOX_ENABLED:true}
     poll-interval-ms: ${ECHO_OUTBOX_POLL_INTERVAL_MS:2000}
     batch-size: ${ECHO_OUTBOX_BATCH_SIZE:20}
+    confirm-timeout-ms: ${ECHO_OUTBOX_CONFIRM_TIMEOUT_MS:5000}
   worker:
     enabled: ${ECHO_WORKER_ENABLED:true}
 

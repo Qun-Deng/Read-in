@@ -95,6 +95,24 @@ class CrossBookEchoSkillIntegrationTest {
                 .doesNotContain(sourceBook, foreignBook);
     }
 
+    @Test
+    void returnsEmptyEvidenceWhenNoOtherBookIsIndexedOrRelated() {
+        Long user = seedUser();
+        Long sourceBook = seedBook(user, "Only Book");
+        Long sourceNote = seedNote(
+                user, sourceBook, "A solitary observation", "Nothing else is indexed");
+        UserContext.setUserId(user);
+        when(embeddingClient.modelName()).thenReturn(MODEL);
+        when(embeddingClient.dimensions()).thenReturn(1536);
+        when(embeddingClient.embed(anyList())).thenReturn(List.of(vector(1, 0)));
+
+        EchoEvidenceBundle evidence = skill.collect(sourceNote);
+
+        assertThat(evidence.source().noteId()).isEqualTo(sourceNote);
+        assertThat(evidence.relatedNotes()).isEmpty();
+        assertThat(evidence.relatedChunks()).isEmpty();
+    }
+
     private Long seedUser() {
         return jdbc.queryForObject(
                 "INSERT INTO users (username, password_hash) VALUES (?, 'test-hash') RETURNING id",

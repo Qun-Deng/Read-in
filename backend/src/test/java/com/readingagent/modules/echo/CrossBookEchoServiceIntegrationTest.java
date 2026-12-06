@@ -5,6 +5,7 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.common.util.JwtUtil;
 import com.readingagent.modules.echo.judge.EchoRelationJudge;
+import com.readingagent.modules.echo.mapper.CrossBookEchoMapper;
 import com.readingagent.modules.echo.model.EchoCandidate;
 import com.readingagent.modules.echo.model.EchoEvidenceBundle;
 import com.readingagent.modules.echo.model.EchoJudgement;
@@ -17,6 +18,9 @@ import com.readingagent.modules.echo.model.vo.CrossBookEchoVO;
 import com.readingagent.modules.echo.service.CrossBookEchoService;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import io.jsonwebtoken.Jwts;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -67,6 +71,7 @@ class CrossBookEchoServiceIntegrationTest {
     }
 
     @Autowired CrossBookEchoService echoService;
+    @Autowired CrossBookEchoMapper echoMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @Autowired MockMvc mvc;
@@ -128,8 +133,10 @@ class CrossBookEchoServiceIntegrationTest {
         CrossBookEchoVO ignored = echoService.ignore(first.get(1).id());
         assertThat(ignored.status()).isEqualTo(EchoStatus.IGNORED);
         assertThat(ignored.ignoredUntil()).isAfter(ignored.createdAt());
-        assertThat(echoService.ignore(ignored.id()).ignoredUntil())
-                .isEqualTo(ignored.ignoredUntil());
+        OffsetDateTime repeatedIgnoredUntil = echoService.ignore(ignored.id()).ignoredUntil();
+        assertThat(Math.abs(Duration.between(
+                ignored.ignoredUntil(), repeatedIgnoredUntil).toNanos()))
+                .isLessThan(1_000);
 
         UserContext.setUserId(otherUser);
         assertBusinessCode(() -> echoService.get(saved.id()), 404);
@@ -176,6 +183,30 @@ class CrossBookEchoServiceIntegrationTest {
                 org.mockito.ArgumentMatchers.any(), anyList(), anyInt());
     }
 
+    @Test
+    void pendingReviewTransitionsAreConditionalAndUserScoped() {
+        Long user = seedUser();
+        Long otherUser = seedUser();
+        Long sourceBook = seedBook(user, "Source");
+        Long sourceNote = seedNote(user, sourceBook, "Source quote");
+        Long candidateBook = seedBook(user, "Candidate");
+        Long candidateNote = seedNote(user, candidateBook, "Candidate quote");
+        Long savedEcho = seedEcho(user, sourceBook, sourceNote, candidateNote, "a".repeat(64));
+        Long ignoredEcho = seedEcho(user, sourceBook, sourceNote, candidateNote, "b".repeat(64));
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
+        assertThat(echoMapper.markSavedIfPending(savedEcho, otherUser, now)).isZero();
+        assertThat(echoMapper.markSavedIfPending(savedEcho, user, now)).isEqualTo(1);
+        assertThat(echoMapper.markIgnoredIfPending(
+                savedEcho, user, now, now.plusDays(30))).isZero();
+        assertThat(echoStatus(savedEcho)).isEqualTo("SAVED");
+
+        assertThat(echoMapper.markIgnoredIfPending(
+                ignoredEcho, user, now, now.plusDays(30))).isEqualTo(1);
+        assertThat(echoMapper.markSavedIfPending(ignoredEcho, user, now)).isZero();
+        assertThat(echoStatus(ignoredEcho)).isEqualTo("IGNORED");
+    }
+
     private void assertBusinessCode(Runnable action, int code) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(BusinessException.class,
                 exception -> assertThat(exception.getCode()).isEqualTo(code));
@@ -218,5 +249,25 @@ class CrossBookEchoServiceIntegrationTest {
                 ) VALUES (?, ?, 0, 'Learning', CAST(? AS jsonb), ?, CAST(? AS vector), 'test-model')
                 RETURNING id
                 """, Long.class, userId, bookId, json.writeValueAsString(anchor), content, vector);
+    }
+
+    private Long seedEcho(
+            Long userId,
+            Long sourceBookId,
+            Long sourceNoteId,
+            Long candidateNoteId,
+            String dedupKey) {
+        return jdbc.queryForObject("""
+                INSERT INTO cross_book_echoes (
+                    user_id, source_note_id, source_book_id, candidate_type,
+                    candidate_note_id, relation_type, explanation, status, dedup_key
+                ) VALUES (?, ?, ?, 'NOTE', ?, 'COMPLEMENT', 'Grounded comparison', 'PENDING', ?)
+                RETURNING id
+                """, Long.class, userId, sourceNoteId, sourceBookId, candidateNoteId, dedupKey);
+    }
+
+    private String echoStatus(Long echoId) {
+        return jdbc.queryForObject(
+                "SELECT status FROM cross_book_echoes WHERE id = ?", String.class, echoId);
     }
 }

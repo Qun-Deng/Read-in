@@ -68,6 +68,7 @@ echo:
     enabled: false
     poll-interval-ms: 2000
     batch-size: 20
+    confirm-timeout-ms: 5000
   worker:
     enabled: false
 

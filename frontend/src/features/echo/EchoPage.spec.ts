@@ -3,6 +3,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { listBooks } from '@/features/book/book-api'
+import { ApiError } from '@/shared/api/api-error'
 import { ignoreEcho, listEchoes, saveEcho, type CrossBookEcho } from './echoApi'
 import EchoPage from './EchoPage.vue'
 
@@ -140,5 +141,38 @@ describe('EchoPage', () => {
     expect(vi.mocked(listEchoes).mock.calls.at(-1)?.[0]).toMatchObject({
       status: 'SAVED',
     })
+  })
+
+  it('submits only one review action while a request is in flight', async () => {
+    let resolveSave!: (value: CrossBookEcho) => void
+    vi.mocked(saveEcho).mockImplementation(() => new Promise((resolve) => {
+      resolveSave = resolve
+    }))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const saveButton = wrapper.findAll('button').find((button) => (
+      button.text().includes('保存关联')
+    ))!
+    await saveButton.trigger('click')
+    await saveButton.trigger('click')
+
+    expect(saveEcho).toHaveBeenCalledTimes(1)
+    resolveSave({ ...echo, status: 'SAVED' })
+    await flushPromises()
+  })
+
+  it('shows the server message when saving fails', async () => {
+    vi.mocked(saveEcho).mockRejectedValue(new ApiError('保存服务暂时不可用', 503, 503))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const saveButton = wrapper.findAll('button').find((button) => (
+      button.text().includes('保存关联')
+    ))!
+    await saveButton.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[role="status"]').text()).toContain('保存服务暂时不可用')
   })
 })

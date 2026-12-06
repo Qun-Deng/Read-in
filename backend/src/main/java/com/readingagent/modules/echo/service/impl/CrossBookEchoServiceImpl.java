@@ -113,12 +113,14 @@ public class CrossBookEchoServiceImpl implements CrossBookEchoService {
         }
         if (!EchoStatus.SAVED.name().equals(echo.getStatus())) {
             OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-            echoMapper.update(null, Wrappers.<CrossBookEcho>lambdaUpdate()
-                    .eq(CrossBookEcho::getId, echoId)
-                    .eq(CrossBookEcho::getUserId, userId)
-                    .set(CrossBookEcho::getStatus, EchoStatus.SAVED.name())
-                    .set(CrossBookEcho::getSavedAt, now)
-                    .set(CrossBookEcho::getUpdatedAt, now));
+            int updated = echoMapper.markSavedIfPending(echoId, userId, now);
+            if (updated == 0) {
+                CrossBookEcho current = requireOwned(userId, echoId);
+                if (EchoStatus.SAVED.name().equals(current.getStatus())) {
+                    return toVO(current);
+                }
+                throw new BusinessException(409, "Echo changed while it was being saved");
+            }
             echo.setStatus(EchoStatus.SAVED.name());
             echo.setSavedAt(now);
             echo.setUpdatedAt(now);
@@ -139,13 +141,14 @@ public class CrossBookEchoServiceImpl implements CrossBookEchoService {
         }
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         OffsetDateTime until = now.plusDays(IGNORE_COOLDOWN_DAYS);
-        echoMapper.update(null, Wrappers.<CrossBookEcho>lambdaUpdate()
-                .eq(CrossBookEcho::getId, echoId)
-                .eq(CrossBookEcho::getUserId, userId)
-                .set(CrossBookEcho::getStatus, EchoStatus.IGNORED.name())
-                .set(CrossBookEcho::getIgnoredAt, now)
-                .set(CrossBookEcho::getIgnoredUntil, until)
-                .set(CrossBookEcho::getUpdatedAt, now));
+        int updated = echoMapper.markIgnoredIfPending(echoId, userId, now, until);
+        if (updated == 0) {
+            CrossBookEcho current = requireOwned(userId, echoId);
+            if (EchoStatus.IGNORED.name().equals(current.getStatus())) {
+                return toVO(current);
+            }
+            throw new BusinessException(409, "Echo changed while it was being ignored");
+        }
         echo.setStatus(EchoStatus.IGNORED.name());
         echo.setIgnoredAt(now);
         echo.setIgnoredUntil(until);
