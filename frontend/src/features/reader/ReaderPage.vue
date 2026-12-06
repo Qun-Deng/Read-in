@@ -6,8 +6,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/shared/api/api-error'
 import { useParsePolling } from '@/features/book/useParsePolling'
 
-import { EpubEngine, type ReaderTheme, type TocItem } from './engine/EpubEngine'
+import { EpubEngine, type ReaderTheme, type SelectionEvent, type TocItem } from './engine/EpubEngine'
 import { getBookInfo, getDownloadUrl, getProgress } from './readerApi'
+import { listNotes, type BookNote } from '@/features/note/noteApi'
+import HighlightPopover from './components/HighlightPopover.vue'
+import HighlightEditor from './components/HighlightEditor.vue'
 import ReaderTopBar from './components/ReaderTopBar.vue'
 import TocDrawer from './components/TocDrawer.vue'
 import { useProgressSync } from './hooks/useProgressSync'
@@ -25,8 +28,13 @@ const percentage = ref(0)
 const tocItems = ref<TocItem[]>([])
 const tocOpen = ref(false)
 const readingActive = ref(false)
+const selectionEvent = ref<SelectionEvent | null>(null)
+const bookNotes = ref<BookNote[]>([])
+const editingNote = ref<BookNote | null>(null)
 let engine: EpubEngine | null = null
 let unsubscribeRelocate: (() => void) | null = null
+let unsubscribeSelect: (() => void) | null = null
+let unsubscribeContentPointer: (() => void) | null = null
 
 const { theme, fontPx, setTheme, setFontPx } = useReaderPreferences()
 const parsePolling = useParsePolling(bookId)
@@ -53,10 +61,11 @@ onMounted(async () => {
   }
 
   try {
-    const [url, book, progress] = await Promise.all([
+    const [url, book, progress, notesPage] = await Promise.all([
       getDownloadUrl(bookId),
       getBookInfo(bookId),
       getProgress(bookId).catch(() => null),
+      listNotes(bookId).catch(() => null),
     ])
     bookTitle.value = book.title
     const nextEngine = new EpubEngine()
@@ -67,11 +76,20 @@ onMounted(async () => {
       percentage.value = location.percentage
       readingTimer.markActivity()
       progressSync.schedule(location.cfi, location.percentage)
+      selectionEvent.value = null
+    })
+    unsubscribeSelect = nextEngine.onSelect((selection) => {
+      selectionEvent.value = selection
+    })
+    unsubscribeContentPointer = nextEngine.onContentPointerDown(() => {
+      selectionEvent.value = null
     })
     tocItems.value = nextEngine.getToc()
     percentage.value = Number(progress?.progressPercent ?? 0)
     engine?.destroy()
     engine = nextEngine
+    bookNotes.value = notesPage?.records ?? []
+    renderHighlights()
     loading.value = false
     readingActive.value = true
   } catch (error) {
@@ -83,6 +101,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   readingActive.value = false
   unsubscribeRelocate?.()
+  unsubscribeSelect?.()
+  unsubscribeContentPointer?.()
   engine?.destroy()
   engine = null
 })
@@ -98,6 +118,47 @@ async function previousPage(): Promise<void> {
 async function goTo(item: TocItem): Promise<void> {
   tocOpen.value = false
   await engine?.goTo(item.href)
+}
+
+function handleHighlightCreated(note: BookNote): void {
+  bookNotes.value = [note, ...bookNotes.value.filter((item) => item.id !== note.id)]
+  renderHighlights()
+  selectionEvent.value = null
+}
+
+function closeHighlightPopover(): void {
+  engine?.clearSelection()
+  selectionEvent.value = null
+}
+
+function renderHighlights(): void {
+  if (!engine) return
+  for (const note of bookNotes.value) {
+    engine.addHighlight(note.cfiRange, note.color, () => openEditor(note))
+  }
+}
+
+function openEditor(note: BookNote): void {
+  selectionEvent.value = null
+  editingNote.value = note
+}
+
+function handleNoteUpdated(note: BookNote): void {
+  bookNotes.value = bookNotes.value.map((item) => item.id === note.id ? note : item)
+  engine?.removeHighlight(note.cfiRange)
+  engine?.addHighlight(note.cfiRange, note.color, () => openEditor(note))
+}
+
+function handleNoteDeleted(noteId: number): void {
+  const removed = bookNotes.value.find((note) => note.id === noteId)
+  bookNotes.value = bookNotes.value.filter((note) => note.id !== noteId)
+  if (removed) engine?.removeHighlight(removed.cfiRange)
+  editingNote.value = null
+}
+
+async function goToNote(note: BookNote): Promise<void> {
+  tocOpen.value = false
+  await engine?.goTo(note.cfiRange)
 }
 
 async function exitReader(): Promise<void> {
@@ -170,6 +231,30 @@ function retry(): void {
       </button>
     </section>
 
-    <TocDrawer :open="tocOpen" :items="tocItems" @close="tocOpen = false" @select="goTo" />
+    <TocDrawer
+      :open="tocOpen"
+      :items="tocItems"
+      :notes="bookNotes"
+      @close="tocOpen = false"
+      @select="goTo"
+      @select-note="goToNote"
+      @edit-note="openEditor"
+      @deleted="handleNoteDeleted"
+    />
+    <HighlightPopover
+      v-if="selectionEvent"
+      :key="selectionEvent.cfiRange"
+      :book-id="bookId"
+      :selection="selectionEvent"
+      @created="handleHighlightCreated"
+      @close="closeHighlightPopover"
+    />
+    <HighlightEditor
+      v-if="editingNote"
+      :note="editingNote"
+      @close="editingNote = null"
+      @updated="handleNoteUpdated"
+      @deleted="handleNoteDeleted"
+    />
   </main>
 </template>
