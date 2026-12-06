@@ -66,6 +66,12 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | GET | `/api/reading/stats/heatmap?days=30` | Return authenticated daily reading totals |
 | GET | `/api/reading/stats/patterns?period=WEEK&date=2026-11-30` | Reading totals by day, book and local start hour |
 | POST | `/api/reading/reviews` | Reflect on a day or week of reading |
+| GET | `/api/profile` | Return the authenticated reader's profile and explicit preferences |
+| POST | `/api/profile/preferences` | Create an idempotent explicit profile preference |
+| PUT | `/api/profile/preferences/{facetId}` | Update an owned explicit profile preference |
+| DELETE | `/api/profile/preferences/{facetId}` | Delete an owned explicit profile preference |
+| POST | `/api/profile/refresh` | Refresh evidence-backed inferred profile facets |
+| GET | `/api/profile/advice` | Return the bounded reader-profile context used by agents |
 | POST | `/api/books/{bookId}/notes` | Create a private note on an owned book |
 | GET | `/api/books/{bookId}/notes` | Page through private notes for an owned book |
 | GET | `/api/books/{bookId}/notes/export` | Download one book's notes as UTF-8 Markdown |
