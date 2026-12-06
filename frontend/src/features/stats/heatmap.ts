@@ -6,7 +6,23 @@ export interface HeatmapCell {
   level: number
 }
 
-export const HEATMAP_COLORS = ['#EBE8E1', '#C8C3B8', '#8C877C', '#4D4A44', '#1A1918']
+export interface HeatmapMonthLabel {
+  weekIndex: number
+  label: string
+}
+
+export interface HeatmapWeek {
+  days: Array<HeatmapCell | null>
+}
+
+export interface HeatmapModel {
+  cells: HeatmapCell[]
+  weeks: HeatmapWeek[]
+  monthLabels: HeatmapMonthLabel[]
+}
+
+export const HEATMAP_COLORS = ['#EBE8E1', '#D2CEC5', '#9B968B', '#59554E', '#1A1918']
+export const WEEKDAY_LABELS = ['一', '', '三', '', '五', '', '']
 
 export function formatReadingDuration(seconds: number): string {
   const safeSeconds = Math.max(0, Math.floor(seconds || 0))
@@ -21,12 +37,12 @@ export function buildHeatmap(
   data: DailyReading[],
   days: number,
   endDate = new Date(),
-): HeatmapCell[] {
+): HeatmapModel {
   const totals = new Map(data.map((item) => [item.date, Number(item.totalSeconds) || 0]))
   const end = startOfDay(endDate)
   const start = new Date(end)
   start.setDate(end.getDate() - days + 1)
-  return Array.from({ length: days }, (_, index) => {
+  const cells = Array.from({ length: days }, (_, index) => {
     const date = new Date(start)
     date.setDate(start.getDate() + index)
     const key = localIsoDate(date)
@@ -37,12 +53,42 @@ export function buildHeatmap(
       level: heatLevel(totalSeconds),
     }
   })
-}
 
-export function heatmapLeadingBlanks(cells: HeatmapCell[]): number {
-  if (cells.length === 0) return 0
-  const first = new Date(`${cells[0]!.date}T00:00:00`)
-  return (first.getDay() + 6) % 7
+  const leading = (start.getDay() + 6) % 7
+  const weekCount = Math.ceil((leading + days) / 7)
+  const weeks = Array.from({ length: weekCount }, (_, weekIndex) => ({
+    days: Array.from({ length: 7 }, (_, weekday) => {
+      const offset = weekIndex * 7 + weekday - leading
+      return offset >= 0 && offset < cells.length ? cells[offset]! : null
+    }),
+  }))
+
+  const rawLabels: HeatmapMonthLabel[] = []
+  const firstMonth = monthKey(start)
+  rawLabels.push({ weekIndex: 0, label: monthLabel(start) })
+  for (let index = 1; index < cells.length; index += 1) {
+    const cell = cells[index]!
+    if (cell.date.endsWith('-01')) {
+      const date = parseLocalDate(cell.date)
+      if (monthKey(date) !== firstMonth || index > 0) {
+        rawLabels.push({
+          weekIndex: Math.floor((leading + index) / 7),
+          label: monthLabel(date),
+        })
+      }
+    }
+  }
+
+  const monthLabels: HeatmapMonthLabel[] = []
+  for (const label of rawLabels) {
+    const previous = monthLabels.at(-1)
+    if (previous && label.weekIndex - previous.weekIndex < 3) {
+      monthLabels.pop()
+    }
+    monthLabels.push(label)
+  }
+
+  return { cells, weeks, monthLabels }
 }
 
 export function heatLevel(totalSeconds: number): number {
@@ -62,4 +108,16 @@ function localIsoDate(value: Date): string {
   const month = String(value.getMonth() + 1).padStart(2, '0')
   const day = String(value.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+function parseLocalDate(value: string): Date {
+  return new Date(`${value}T00:00:00`)
+}
+
+function monthKey(date: Date): string {
+  return `${date.getFullYear()}-${date.getMonth()}`
+}
+
+function monthLabel(date: Date): string {
+  return `${date.getMonth() + 1}月`
 }

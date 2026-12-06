@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { buildHeatmap, formatReadingDuration } from './heatmap'
+import { buildHeatmap, formatReadingDuration, WEEKDAY_LABELS } from './heatmap'
 import { getReadingHeatmap, getReadingSummary } from './statsApi'
 import StatsPage from './StatsPage.vue'
 
@@ -44,20 +44,44 @@ describe('StatsPage', () => {
   })
 
   it('fills a sparse 90-day heatmap and maps reading intensity levels', () => {
-    const cells = buildHeatmap([
+    const model = buildHeatmap([
       { date: '2026-12-05', totalSeconds: 900 },
       { date: '2026-12-06', totalSeconds: 3_600 },
     ], 90, new Date(2026, 11, 6))
 
-    expect(cells).toHaveLength(90)
-    expect(cells.filter((cell) => cell.totalSeconds === 0)).toHaveLength(88)
-    expect(cells.find((cell) => cell.date === '2026-12-05')?.level).toBe(2)
-    expect(cells.find((cell) => cell.date === '2026-12-06')?.level).toBe(4)
+    expect(model.cells).toHaveLength(90)
+    expect(model.cells.filter((cell) => cell.totalSeconds === 0)).toHaveLength(88)
+    expect(model.cells.find((cell) => cell.date === '2026-12-05')?.level).toBe(2)
+    expect(model.cells.find((cell) => cell.date === '2026-12-06')?.level).toBe(4)
+    expect(model.weeks[0]?.days[0]).toBeNull()
+    expect(model.weeks.at(-1)?.days[6]?.date).toBe('2026-12-06')
+    expect(model.monthLabels.map((item) => item.label)).toEqual(['9月', '10月', '11月', '12月'])
+    expect(WEEKDAY_LABELS).toEqual(['一', '', '三', '', '五', '', ''])
   })
 
-  it('switches the rendered heatmap to a 90-day grid', async () => {
+  it('does not render future cells after the end date', () => {
+    const model = buildHeatmap([], 90, new Date(2026, 11, 9))
+    const lastWeek = model.weeks.at(-1)!
+    expect(lastWeek.days[3]).toBeNull()
+    expect(lastWeek.days[4]).toBeNull()
+    expect(lastWeek.days[5]).toBeNull()
+    expect(lastWeek.days[6]).toBeNull()
+  })
+
+  it('hides a too-narrow leading month label instead of overlapping the next month', () => {
+    const model = buildHeatmap([], 20, new Date(2026, 0, 10))
+    expect(model.monthLabels.map((item) => item.label)).toEqual(['1月'])
+  })
+
+  it('defaults to 365 days and switches to a complete 90-day grid', async () => {
     const wrapper = mountPage()
     await flushPromises()
+    expect(getReadingHeatmap).toHaveBeenCalledWith(365)
+    expect(wrapper.findAll('[role="gridcell"]')).toHaveLength(365)
+    expect(wrapper.text()).toContain('一')
+    expect(wrapper.text()).toContain('三')
+    expect(wrapper.text()).toContain('五')
+
     await wrapper.get('button[aria-pressed="false"]').trigger('click')
     await flushPromises()
 

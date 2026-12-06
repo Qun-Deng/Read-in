@@ -10,12 +10,14 @@ import {
   buildHeatmap,
   formatReadingDuration,
   HEATMAP_COLORS,
-  heatmapLeadingBlanks,
+  WEEKDAY_LABELS,
 } from './heatmap'
 import { getReadingHeatmap, getReadingSummary } from './statsApi'
 
 const ranges = [90, 180, 365] as const
-const selectedDays = ref<(typeof ranges)[number]>(180)
+const selectedDays = ref<(typeof ranges)[number]>(365)
+const CELL_SIZE = 13
+const CELL_GAP = 3
 
 const summaryQuery = useQuery({
   queryKey: ['reading-stats-summary'],
@@ -34,17 +36,20 @@ const summary = computed(() => summaryQuery.data.value ?? {
   totalSessions: 0,
 })
 const heatmap = computed(() => buildHeatmap(heatmapQuery.data.value ?? [], selectedDays.value))
-const leadingBlanks = computed(() => heatmapLeadingBlanks(heatmap.value))
-const hasReading = computed(() => heatmap.value.some((day) => day.totalSeconds > 0))
+const hasReading = computed(() => heatmap.value.cells.some((day) => day.totalSeconds > 0))
+const gridWidth = computed(() => heatmap.value.weeks.length * CELL_SIZE
+  + Math.max(0, heatmap.value.weeks.length - 1) * CELL_GAP)
 const errorMessage = computed(() => {
   const error = summaryQuery.error.value ?? heatmapQuery.error.value
   return error instanceof ApiError ? error.message : '阅读统计暂时无法加载'
 })
 
 function tooltip(seconds: number, date: string): string {
+  const [year, month, day] = date.split('-').map(Number)
+  const dateLabel = `${year}年${month}月${day}日`
   return seconds > 0
-    ? `${date} · 阅读 ${formatReadingDuration(seconds)}`
-    : `${date} · 未阅读`
+    ? `${dateLabel} · 阅读 ${formatReadingDuration(seconds)}`
+    : `${dateLabel} · 无阅读记录`
 }
 </script>
 
@@ -108,26 +113,69 @@ function tooltip(seconds: number, date: string): string {
               </div>
             </div>
 
-            <div class="mt-7 overflow-x-auto pb-2">
-              <div
-                class="grid w-max gap-[3px]"
-                :style="{ gridTemplateRows: 'repeat(7, 11px)', gridAutoFlow: 'column', gridAutoColumns: '11px' }"
-                role="grid"
-                :aria-label="`近 ${selectedDays} 天阅读热力图`"
-              >
-                <span v-for="index in leadingBlanks" :key="`blank-${index}`" class="size-[11px]" aria-hidden="true" />
-                <div
-                  v-for="day in heatmap"
-                  :key="day.date"
-                  class="heat-cell group relative size-[11px]"
-                  :style="{ backgroundColor: HEATMAP_COLORS[day.level] }"
-                  :aria-label="tooltip(day.totalSeconds, day.date)"
-                  role="gridcell"
-                  tabindex="0"
-                >
-                  <span class="pointer-events-none absolute bottom-4 left-1/2 z-20 hidden -translate-x-1/2 whitespace-nowrap rounded border border-[#D8D4CC] bg-[#FCFBF9] px-2 py-1 text-[10px] text-[#1A1918] group-hover:block group-focus:block">
-                    {{ tooltip(day.totalSeconds, day.date) }}
+            <div class="mt-7 w-full min-w-0">
+              <div class="flex">
+                <div class="w-7 shrink-0" aria-hidden="true" />
+                <div class="relative h-5 shrink-0" :style="{ width: `${gridWidth}px` }" aria-hidden="true">
+                  <span
+                    v-for="month in heatmap.monthLabels"
+                    :key="`${month.weekIndex}-${month.label}`"
+                    class="absolute top-0 whitespace-nowrap text-[11px] leading-none text-[#8C8881]"
+                    :style="{ left: `${month.weekIndex * (CELL_SIZE + CELL_GAP)}px` }"
+                  >
+                    {{ month.label }}
                   </span>
+                </div>
+              </div>
+
+              <div class="flex items-start">
+                <div
+                  class="mr-2 grid w-5 shrink-0"
+                  :style="{ gridTemplateRows: `repeat(7, ${CELL_SIZE}px)`, gap: `${CELL_GAP}px` }"
+                  aria-hidden="true"
+                >
+                  <span
+                    v-for="(weekday, index) in WEEKDAY_LABELS"
+                    :key="index"
+                    class="flex h-[13px] items-center justify-end text-[11px] leading-none text-[#8C8881]"
+                  >
+                    {{ weekday }}
+                  </span>
+                </div>
+
+                <div
+                  class="flex shrink-0"
+                  :style="{ gap: `${CELL_GAP}px`, width: `${gridWidth}px` }"
+                  role="grid"
+                  :aria-label="`近 ${selectedDays} 天阅读热力图`"
+                >
+                  <div
+                    v-for="(week, weekIndex) in heatmap.weeks"
+                    :key="weekIndex"
+                    class="grid shrink-0"
+                    :style="{ gridTemplateRows: `repeat(7, ${CELL_SIZE}px)`, gap: `${CELL_GAP}px` }"
+                    role="rowgroup"
+                  >
+                    <template v-for="(day, dayIndex) in week.days" :key="day?.date ?? `${weekIndex}-${dayIndex}`">
+                      <span
+                        v-if="!day"
+                        class="block size-[13px]"
+                        aria-hidden="true"
+                      />
+                      <div
+                        v-else
+                        class="heat-cell group relative size-[13px] cursor-default rounded-[2px] ring-1 ring-inset ring-black/[0.04] transition-shadow hover:ring-black/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A1918]"
+                        :style="{ backgroundColor: HEATMAP_COLORS[day.level] }"
+                        :aria-label="tooltip(day.totalSeconds, day.date)"
+                        role="gridcell"
+                        tabindex="0"
+                      >
+                        <span class="pointer-events-none absolute bottom-[18px] left-1/2 z-20 hidden -translate-x-1/2 whitespace-nowrap rounded-[2px] bg-[#1A1918] px-2 py-1 text-[10px] leading-none text-[#FCFBF9] group-hover:block group-focus-within:block">
+                          {{ tooltip(day.totalSeconds, day.date) }}
+                        </span>
+                      </div>
+                    </template>
+                  </div>
                 </div>
               </div>
             </div>
@@ -135,9 +183,9 @@ function tooltip(seconds: number, date: string): string {
             <div class="mt-5 flex items-center justify-between border-t border-[#E5E2DC] pt-4">
               <p v-if="!hasReading" class="text-xs text-[#7A7770]">这段时间还没有阅读记录，翻开一本书开始积累吧。</p>
               <span v-else />
-              <div class="flex items-center gap-1.5 text-[10px] text-[#8C8881]" aria-label="阅读热力图图例">
+              <div class="ml-auto flex items-center gap-1.5 text-[10px] text-[#8C8881]" aria-label="阅读热力图图例">
                 少
-                <span v-for="color in HEATMAP_COLORS" :key="color" class="size-[11px]" :style="{ backgroundColor: color }" />
+                <span v-for="color in HEATMAP_COLORS" :key="color" class="size-[12px] rounded-[2px] ring-1 ring-inset ring-black/[0.04]" :style="{ backgroundColor: color }" />
                 多
               </div>
             </div>
