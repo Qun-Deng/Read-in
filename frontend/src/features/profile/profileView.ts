@@ -1,8 +1,10 @@
 import type {
+  ProfileEvidence,
   ProfileEvidenceType,
   ProfileFacetType,
   ProfileStance,
 } from './profileApi'
+import type { RouteLocationRaw } from 'vue-router'
 
 export const FACET_TYPE_LABELS: Record<ProfileFacetType, string> = {
   TOPIC: '主题',
@@ -43,4 +45,16 @@ export function formatProfileDate(value: string | null): string {
     month: '2-digit',
     day: '2-digit',
   }).format(date)
+}
+
+export function evidenceTarget(evidence: ProfileEvidence): RouteLocationRaw | null {
+  if (evidence.type === 'BOOK') {
+    return evidence.bookId
+      ? { name: 'reader', params: { bookId: evidence.bookId } }
+      : null
+  }
+  if (evidence.type === 'READING_SESSION') return { name: 'stats' }
+  if (evidence.type === 'NOTE') return { name: 'notes' }
+  if (evidence.type === 'SAVED_ECHO') return { name: 'echoes' }
+  return null
 }

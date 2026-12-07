@@ -124,4 +124,31 @@ describe('ProfilePanel preferences', () => {
     expect(wrapper.text()).toContain('相同类型、内容和态度已经存在')
     expect(wrapper.find('form').exists()).toBe(true)
   })
+
+  it('reuses the same request id after an in-flight refresh conflict', async () => {
+    const requestIds: string[] = []
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.method === 'GET' && config.url === '/profile') return readerProfile()
+      if (config.method === 'POST' && config.url === '/profile/refresh') {
+        requestIds.push(config.data.requestId)
+        throw new ApiError('Profile refresh is already in progress', 409, 409)
+      }
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    const refresh = wrapper.findAll('button').find(button => button.text().includes('刷新推断'))!
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('画像正在刷新')
+    await wrapper.findAll('button').find(button => button.text().includes('刷新推断'))!.trigger('click')
+    await flushPromises()
+
+    expect(requestIds).toHaveLength(2)
+    expect(requestIds[1]).toBe(requestIds[0])
+    expect(apiRequest).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: { requestId: requestIds[0] },
+    }))
+  })
 })

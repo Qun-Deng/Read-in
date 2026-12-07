@@ -5,6 +5,7 @@ import {
   createPreference,
   deletePreference,
   getProfile,
+  refreshProfile,
   updatePreference,
 } from './profileApi'
 
@@ -48,5 +49,18 @@ it('uses preference endpoints without accepting a client user id', async () => {
   expect(apiRequest).toHaveBeenNthCalledWith(3, {
     method: 'DELETE',
     url: '/profile/preferences/8',
+  })
+})
+
+it('refreshes with a stable request id and no user identity', async () => {
+  vi.mocked(apiRequest).mockResolvedValue({})
+
+  await refreshProfile('refresh-id')
+
+  expect(apiRequest).toHaveBeenCalledWith({
+    method: 'POST',
+    url: '/profile/refresh',
+    data: { requestId: 'refresh-id' },
+    timeout: 45_000,
   })
 })

@@ -86,6 +86,15 @@ export function deletePreference(facetId: number): Promise<ReaderProfile> {
   })
 }
 
+export function refreshProfile(requestId: string): Promise<ReaderProfile> {
+  return apiRequest({
+    method: 'POST',
+    url: '/profile/refresh',
+    data: { requestId },
+    timeout: 45_000,
+  })
+}
+
 export function profileQuery() {
   return queryOptions({
     queryKey: ['reader-profile'],

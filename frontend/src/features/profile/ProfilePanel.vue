@@ -6,6 +6,7 @@ import {
   LoaderCircle,
   Pencil,
   Plus,
+  RefreshCw,
   Trash2,
   UserRound,
   Waves,
@@ -19,6 +20,7 @@ import {
   createPreference,
   deletePreference,
   profileQuery,
+  refreshProfile,
   updatePreference,
   type PreferencePayload,
   type ProfileFacet,
@@ -27,6 +29,7 @@ import {
 import {
   confidencePercent,
   EVIDENCE_TYPE_LABELS,
+  evidenceTarget,
   FACET_TYPE_LABELS,
   formatProfileDate,
   STANCE_LABELS,
@@ -48,6 +51,10 @@ const deleteTarget = ref<ProfileFacet | null>(null)
 const deleting = ref(false)
 const deleteError = ref('')
 const notice = ref('')
+const refreshing = ref(false)
+const refreshMessage = ref('')
+const refreshTone = ref<'success' | 'error'>('success')
+let refreshRequestId: string | null = null
 const errorMessage = computed(() => (
   error.value instanceof ApiError
     ? error.value.message
@@ -62,6 +69,15 @@ function apiMessage(cause: unknown, fallback: string): string {
     return '相同类型、内容和态度已经存在'
   }
   return cause.message || fallback
+}
+
+function refreshErrorMessage(cause: unknown): string {
+  if (!(cause instanceof ApiError)) return '画像刷新失败，请稍后重试'
+  if (cause.code === 0) return '网络连接中断，可重试本次刷新'
+  if (cause.code === 409) return '画像正在刷新，请稍后重试'
+  if (cause.code === 503) return '画像服务尚未配置'
+  if (cause.code === 504) return '画像推断超时，请重试'
+  return cause.message || '画像刷新失败，请稍后重试'
 }
 
 function openCreate(): void {
@@ -126,6 +142,25 @@ async function confirmDelete(): Promise<void> {
     deleteError.value = apiMessage(cause, '删除失败，请稍后重试')
   } finally {
     deleting.value = false
+  }
+}
+
+async function refreshInferred(): Promise<void> {
+  if (refreshing.value) return
+  refreshing.value = true
+  refreshMessage.value = ''
+  refreshRequestId ??= crypto.randomUUID()
+  try {
+    const updated = await refreshProfile(refreshRequestId)
+    queryClient.setQueryData<ReaderProfile>(['reader-profile'], updated)
+    refreshRequestId = null
+    refreshTone.value = 'success'
+    refreshMessage.value = '推断画像已刷新'
+  } catch (cause) {
+    refreshTone.value = 'error'
+    refreshMessage.value = refreshErrorMessage(cause)
+  } finally {
+    refreshing.value = false
   }
 }
 </script>
@@ -230,11 +265,31 @@ async function confirmDelete(): Promise<void> {
           <h2 id="inferred-profile-heading" class="font-serif text-2xl">推断画像</h2>
           <p class="mt-2 text-xs text-[#8C8881]">来自阅读、笔记、书目与已保存回声</p>
         </div>
-        <RouterLink to="/echoes" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
-          <Waves :size="14" aria-hidden="true" />
-          跨书回声
-        </RouterLink>
+        <div class="flex flex-wrap items-center gap-4">
+          <button
+            type="button"
+            class="focus-ring inline-flex h-9 items-center gap-2 rounded border border-[#D8D4CC] px-3 text-xs disabled:opacity-60"
+            :disabled="refreshing"
+            @click="refreshInferred"
+          >
+            <RefreshCw :size="14" :class="{ 'animate-spin': refreshing }" aria-hidden="true" />
+            {{ refreshing ? '正在刷新' : '刷新推断' }}
+          </button>
+          <RouterLink to="/echoes" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
+            <Waves :size="14" aria-hidden="true" />
+            跨书回声
+          </RouterLink>
+        </div>
       </div>
+
+      <p
+        v-if="refreshMessage"
+        class="mt-4 border-l-2 pl-3 text-xs"
+        :class="refreshTone === 'error' ? 'border-[#8B4940] text-[#8B4940]' : 'border-[#1A1918] text-[#7A7770]'"
+        role="status"
+      >
+        {{ refreshMessage }}
+      </p>
 
       <div v-if="profile.inferredFacets.length" class="mt-5 border-t border-[#E5E2DC]">
         <article
@@ -247,6 +302,9 @@ async function confirmDelete(): Promise<void> {
               <p class="text-[11px] tracking-[0.08em] text-[#8C8881]">{{ FACET_TYPE_LABELS[facet.type] }}</p>
               <p v-if="confidencePercent(facet.confidence) !== null" class="mt-2 text-[10px] tabular-nums text-[#9A968F]">
                 置信度 {{ confidencePercent(facet.confidence) }}%
+              </p>
+              <p v-if="facet.lastObservedAt" class="mt-1 text-[10px] text-[#9A968F]">
+                最近观察 {{ formatProfileDate(facet.lastObservedAt) }}
               </p>
             </div>
             <div class="min-w-0">
@@ -266,13 +324,25 @@ async function confirmDelete(): Promise<void> {
                 <div class="h-full bg-[#777168]" :style="{ width: `${confidencePercent(facet.confidence)}%` }" />
               </div>
               <div v-if="facet.evidence.length" class="mt-4 flex flex-wrap gap-2">
-                <span
+                <template
                   v-for="evidence in facet.evidence"
                   :key="`${evidence.type}-${evidence.sourceId}`"
-                  class="max-w-full border border-[#E5E2DC] px-2 py-1 text-[10px] leading-4 text-[#7A7770] [overflow-wrap:anywhere]"
                 >
-                  {{ EVIDENCE_TYPE_LABELS[evidence.type] }} · {{ evidence.label }}
-                </span>
+                  <RouterLink
+                    v-if="evidenceTarget(evidence)"
+                    :to="evidenceTarget(evidence)!"
+                    class="inline-flex max-w-full items-center gap-1 border border-[#E5E2DC] px-2 py-1 text-[10px] leading-4 text-[#7A7770] hover:border-[#B9B4AB] [overflow-wrap:anywhere]"
+                  >
+                    <span>{{ EVIDENCE_TYPE_LABELS[evidence.type] }} · {{ evidence.label }}</span>
+                    <ArrowUpRight class="shrink-0" :size="10" aria-hidden="true" />
+                  </RouterLink>
+                  <span
+                    v-else
+                    class="inline-flex max-w-full items-center border border-[#E5E2DC] px-2 py-1 text-[10px] leading-4 text-[#7A7770] [overflow-wrap:anywhere]"
+                  >
+                    {{ EVIDENCE_TYPE_LABELS[evidence.type] }} · {{ evidence.label }}
+                  </span>
+                </template>
               </div>
             </div>
           </div>
