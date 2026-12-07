@@ -200,8 +200,9 @@ test('manages preferences in settings and creates an active reading plan', async
   await page.screenshot({ path: info.outputPath('profile.png'), scale: 'css' })
 
   await page.goto('/profile?tab=plan')
-  await expect(page).toHaveURL(/\/plan$/)
-  await expect(page.getByRole('heading', { name: '阅读计划', level: 1 })).toBeVisible()
+  await expect(page).toHaveURL(/\/progress$/)
+  await expect(page.getByRole('heading', { name: '阅读进程', level: 1 })).toBeVisible()
+  await expect(page.getByRole('tab', { name: '阅读计划', selected: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '还没有进行中的阅读计划' })).toBeVisible()
   await page.getByRole('button', { name: '生成计划' }).click()
   await page.getByRole('checkbox').check()
