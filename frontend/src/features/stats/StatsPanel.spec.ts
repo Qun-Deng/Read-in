@@ -10,7 +10,7 @@ import {
   WEEKDAY_LABELS,
 } from './heatmap'
 import { getReadingHeatmap, getReadingSummary } from './statsApi'
-import StatsPage from './StatsPage.vue'
+import StatsPanel from './StatsPanel.vue'
 
 vi.mock('./statsApi', () => ({
   getReadingSummary: vi.fn(),
@@ -21,15 +21,15 @@ function mountPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return mount(StatsPage, {
+  return mount(StatsPanel, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }]],
-      stubs: { AppSidebar: true, MobileNav: true, RouterLink: true, ReadingPatterns: true },
+      stubs: { RouterLink: true, ReadingPatterns: true },
     },
   })
 }
 
-describe('StatsPage', () => {
+describe('StatsPanel', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(getReadingSummary).mockResolvedValue({

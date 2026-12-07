@@ -4,32 +4,33 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { apiRequest } from '@/shared/api/http'
-import PlanPage from './PlanPage.vue'
+import ProgressPage from './ProgressPage.vue'
 
 vi.mock('@/shared/api/http', () => ({ apiRequest: vi.fn() }))
 
-async function mountPage() {
+async function mountPage(path = '/progress') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/plan', name: 'plan', component: { template: '<div />' } }],
+    routes: [{ path: '/progress', name: 'progress', component: { template: '<div />' } }],
   })
-  await router.push('/plan')
+  await router.push(path)
   await router.isReady()
-  return mount(PlanPage, {
+  return mount(ProgressPage, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }], router],
       stubs: {
         AppSidebar: true, MobileNav: true,
         RouterLink: { props: ['to'], template: '<a><slot /></a>' },
+        StatsPanel: { template: '<p>stats-panel</p>' },
       },
     },
   })
 }
 
-describe('PlanPage', () => {
+describe('ProgressPage', () => {
   beforeEach(() => vi.resetAllMocks())
 
   it('shows the plan empty state without loading the reader profile', async () => {
@@ -44,5 +45,15 @@ describe('PlanPage', () => {
     expect(wrapper.text()).toContain('还没有进行中的阅读计划')
     expect(apiRequest).toHaveBeenCalledWith(expect.objectContaining({ url: '/plans/active' }))
     expect(apiRequest).not.toHaveBeenCalledWith(expect.objectContaining({ url: '/profile' }))
+  })
+
+  it('opens statistics from the tab query', async () => {
+    vi.mocked(apiRequest).mockResolvedValue(null)
+    const wrapper = await mountPage('/progress?tab=stats')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('stats-panel')
+    expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toContain('统计与回顾')
+    expect(apiRequest).not.toHaveBeenCalledWith(expect.objectContaining({ url: '/plans/active' }))
   })
 })
