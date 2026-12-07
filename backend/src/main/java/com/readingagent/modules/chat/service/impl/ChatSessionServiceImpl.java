@@ -27,6 +27,7 @@ import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import com.readingagent.modules.rag.context.ContextCitation;
+import com.readingagent.modules.rag.context.ConversationMessage;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
@@ -266,6 +267,27 @@ public class ChatSessionServiceImpl implements ChatSessionService {
                                 message.getCreatedAt(),
                                 citations.getOrDefault(message.getId(), List.of())))
                         .toList());
+    }
+
+    @Override
+    public List<ConversationMessage> recentCompletedMessages(
+            Long sessionId, Long beforeMessageId, int limit) {
+        Long userId = currentUserId();
+        requireOwnedSession(userId, sessionId);
+        int boundedLimit = Math.max(1, Math.min(limit, 10));
+        return messageMapper.selectList(Wrappers.<ChatMessage>lambdaQuery()
+                        .eq(ChatMessage::getUserId, userId)
+                        .eq(ChatMessage::getSessionId, sessionId)
+                        .in(ChatMessage::getRole, ChatRole.USER.name(), ChatRole.ASSISTANT.name())
+                        .eq(ChatMessage::getStatus, ChatMessageStatus.COMPLETED.name())
+                        .lt(beforeMessageId != null, ChatMessage::getId, beforeMessageId)
+                        .orderByDesc(ChatMessage::getCreatedAt)
+                        .orderByDesc(ChatMessage::getId)
+                        .last("LIMIT " + boundedLimit))
+                .reversed()
+                .stream()
+                .map(message -> new ConversationMessage(message.getRole(), message.getContent()))
+                .toList();
     }
 
     private ChatSession createSession(Long userId, Long bookId) {

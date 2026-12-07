@@ -12,6 +12,7 @@ import com.readingagent.modules.chat.service.GroundedChatService;
 import com.readingagent.modules.rag.citation.CitationValidator;
 import com.readingagent.modules.rag.citation.ValidatedAnswer;
 import com.readingagent.modules.rag.context.ContextPacket;
+import com.readingagent.modules.rag.context.ConversationMessage;
 import com.readingagent.modules.rag.context.RagContextBuilder;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -46,8 +47,14 @@ public class GroundedChatServiceImpl implements GroundedChatService {
             throw new BusinessException(409, "Chat turn is already in progress");
         }
 
-        ContextPacket context = contextBuilder.build(
-                bookId, request.question(), request.maxChunkIndex(), request.reviewSpineIndex());
+        List<ConversationMessage> history = chatSessions.recentCompletedMessages(
+                turn.sessionId(), turn.question().id(), 4);
+        ContextPacket context = history.isEmpty()
+                ? contextBuilder.build(
+                        bookId, request.question(), request.maxChunkIndex(), request.reviewSpineIndex())
+                : contextBuilder.build(
+                        bookId, request.question(), request.maxChunkIndex(),
+                        request.reviewSpineIndex(), history);
         ValidatedAnswer validated;
         if (context.citations().isEmpty()) {
             validated = new ValidatedAnswer(EMPTY_CONTEXT_ANSWER, List.of());

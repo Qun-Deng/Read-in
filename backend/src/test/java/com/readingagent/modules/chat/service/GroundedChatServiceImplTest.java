@@ -12,6 +12,7 @@ import com.readingagent.modules.rag.citation.CitationValidator;
 import com.readingagent.modules.rag.context.ContextCitation;
 import com.readingagent.modules.rag.context.ContextPacket;
 import com.readingagent.modules.rag.context.ContextSnapshot;
+import com.readingagent.modules.rag.context.ConversationMessage;
 import com.readingagent.modules.rag.context.RagContextBuilder;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -109,6 +110,26 @@ class GroundedChatServiceImplTest {
         assertThat(answer.answer()).isEqualTo("Existing [C1]");
         verify(contextBuilder, never()).build(any(), any(), any(), any());
         verify(answerGenerator, never()).generate(any());
+    }
+
+    @Test
+    void includesRecentConversationHistoryForFollowUpQuestions() {
+        List<ConversationMessage> history = List.of(
+                new ConversationMessage("USER", "Earlier question"),
+                new ConversationMessage("ASSISTANT", "Earlier answer [C1]"));
+        ContextPacket packet = packet(citation);
+        when(chatSessions.recentCompletedMessages(20L, 30L, 4)).thenReturn(history);
+        when(contextBuilder.build(10L, "question", 10, null, history)).thenReturn(packet);
+        when(answerGenerator.generate(packet)).thenReturn("Follow-up answer [C1]");
+        when(chatSessions.completeTurn(eq(20L), eq(request.requestId()),
+                eq("Follow-up answer [C1]"), anyList()))
+                .thenReturn(new ChatMessageVO(31L, "ASSISTANT", "Follow-up answer [C1]",
+                        "COMPLETED", OffsetDateTime.now()));
+
+        GroundedAnswerVO answer = service.ask(10L, request);
+
+        assertThat(answer.answer()).isEqualTo("Follow-up answer [C1]");
+        verify(contextBuilder).build(10L, "question", 10, null, history);
     }
 
     private ContextPacket packet(ContextCitation... citations) {

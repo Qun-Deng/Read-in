@@ -6,6 +6,7 @@ import com.readingagent.modules.chat.model.vo.ChatMessageVO;
 import com.readingagent.modules.chat.model.vo.ChatSessionSummaryVO;
 import com.readingagent.modules.chat.model.vo.ChatTurnVO;
 import com.readingagent.modules.rag.context.ContextCitation;
+import com.readingagent.modules.rag.context.ConversationMessage;
 import java.util.List;
 import java.util.UUID;
 
@@ -26,4 +27,7 @@ public interface ChatSessionService {
     List<ChatSessionSummaryVO> listSessions(Long bookId);
 
     ChatConversationVO getConversation(Long bookId, Long sessionId);
+
+    List<ConversationMessage> recentCompletedMessages(
+            Long sessionId, Long beforeMessageId, int limit);
 }

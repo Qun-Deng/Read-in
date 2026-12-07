@@ -11,6 +11,7 @@ import com.readingagent.modules.chat.model.vo.ChatTurnVO;
 import com.readingagent.modules.chat.service.ChatSessionService;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import com.readingagent.modules.rag.context.ContextCitation;
+import com.readingagent.modules.rag.context.ConversationMessage;
 import io.jsonwebtoken.Jwts;
 import java.util.Base64;
 import java.util.Collections;
@@ -115,11 +116,21 @@ class ChatSessionPersistenceIntegrationTest {
         assertThat(conversation.messages().getLast().citations())
                 .extracting(citation -> citation.label())
                 .containsExactly("C1");
+        ChatTurnVO followUp = chatSessions.startTurn(
+                book, new ChatQuestionRequest(first.sessionId(), UUID.randomUUID(),
+                        "What follows from that?", null, null));
+        List<ConversationMessage> history = chatSessions.recentCompletedMessages(
+                first.sessionId(), followUp.question().id(), 4);
+        assertThat(history).extracting(ConversationMessage::role)
+                .containsExactly("USER", "ASSISTANT");
+        assertThat(history).extracting(ConversationMessage::content)
+                .containsExactly("question", "Grounded answer [C1]");
 
         UserContext.setUserId(userB);
         assertBusinessCode(() -> chatSessions.startTurn(book, new ChatQuestionRequest(null, UUID.randomUUID(), "question", null, null)), 404);
         assertBusinessCode(() -> chatSessions.listSessions(book), 404);
         assertBusinessCode(() -> chatSessions.getConversation(book, first.sessionId()), 404);
+        assertBusinessCode(() -> chatSessions.recentCompletedMessages(first.sessionId(), null, 4), 404);
         assertBusinessCode(() -> chatSessions.listMessages(first.sessionId()), 404);
         assertBusinessCode(() -> chatSessions.listAnswerCitations(answer.id()), 404);
     }

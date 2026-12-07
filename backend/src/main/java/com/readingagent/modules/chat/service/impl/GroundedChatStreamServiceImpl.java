@@ -12,10 +12,12 @@ import com.readingagent.modules.chat.service.GroundedChatStreamService;
 import com.readingagent.modules.rag.citation.CitationValidator;
 import com.readingagent.modules.rag.citation.ValidatedAnswer;
 import com.readingagent.modules.rag.context.ContextPacket;
+import com.readingagent.modules.rag.context.ConversationMessage;
 import com.readingagent.modules.rag.context.RagContextBuilder;
 import com.readingagent.modules.chat.model.vo.ChatCitationVO;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeoutException;
@@ -96,8 +98,14 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
                 return;
             }
 
-            ContextPacket context = contextBuilder.build(
-                    bookId, request.question(), request.maxChunkIndex(), request.reviewSpineIndex());
+            List<ConversationMessage> history = chatSessions.recentCompletedMessages(
+                    turn.sessionId(), turn.question().id(), 4);
+            ContextPacket context = history.isEmpty()
+                    ? contextBuilder.build(
+                            bookId, request.question(), request.maxChunkIndex(), request.reviewSpineIndex())
+                    : contextBuilder.build(
+                            bookId, request.question(), request.maxChunkIndex(),
+                            request.reviewSpineIndex(), history);
             if (session.cancelled()) {
                 return;
             }
