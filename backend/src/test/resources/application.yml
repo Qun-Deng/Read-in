@@ -72,6 +72,11 @@ echo:
   worker:
     enabled: false
 
+plan:
+  replan:
+    schedule:
+      enabled: false
+
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.
   secret: ${JWT_SECRET}
