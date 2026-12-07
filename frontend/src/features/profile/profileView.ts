@@ -28,7 +28,7 @@ export const EVIDENCE_TYPE_LABELS: Record<ProfileEvidenceType, string> = {
   READING_SESSION: '阅读记录',
   BOOK: '书目',
   NOTE: '笔记',
-  SAVED_ECHO: '跨书回声',
+  SAVED_ECHO: '互文关联',
 }
 
 export function confidencePercent(confidence: number | null): number | null {
@@ -55,6 +55,6 @@ export function evidenceTarget(evidence: ProfileEvidence): RouteLocationRaw | nu
   }
   if (evidence.type === 'READING_SESSION') return { name: 'progress', query: { tab: 'stats' } }
   if (evidence.type === 'NOTE') return evidence.bookId ? { name: 'book', params: { bookId: evidence.bookId } } : null
-  if (evidence.type === 'SAVED_ECHO') return { name: 'echoes' }
+  if (evidence.type === 'SAVED_ECHO') return { name: 'graph' }
   return null
 }

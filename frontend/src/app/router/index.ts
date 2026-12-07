@@ -28,11 +28,12 @@ export const router = createRouter({
     // 全部笔记 was folded into each book's detail page.
     { path: '/notes', redirect: '/' },
     {
-      path: '/echoes',
-      name: 'echoes',
-      component: () => import('@/features/echo/EchoPage.vue'),
+      path: '/graph',
+      name: 'graph',
+      component: () => import('@/features/graph/GraphPage.vue'),
       meta: { requiresAuth: true },
     },
+    { path: '/echoes', redirect: { name: 'graph', query: {} } },
     {
       path: '/progress',
       name: 'progress',

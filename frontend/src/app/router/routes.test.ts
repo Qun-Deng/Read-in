@@ -26,4 +26,9 @@ describe('legacy routes', () => {
     await router.push('/notes')
     expect(router.currentRoute.value.fullPath).toBe('/')
   })
+
+  it('sends the retired echoes page to 互文图谱', async () => {
+    await router.push('/echoes?status=SAVED')
+    expect(router.currentRoute.value.fullPath).toBe('/graph')
+  })
 })
