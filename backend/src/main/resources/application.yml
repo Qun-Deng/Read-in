@@ -82,6 +82,35 @@ profile:
   advisor:
     max-tokens: ${PROFILE_ADVISOR_MAX_TOKENS:800}
 
+plan:
+  proposal:
+    ttl-minutes: ${PLAN_PROPOSAL_TTL_MINUTES:30}
+  agent:
+    max-steps: ${PLAN_AGENT_MAX_STEPS:5}
+    max-tool-calls: ${PLAN_AGENT_MAX_TOOL_CALLS:3}
+    timeout-ms: ${PLAN_AGENT_TIMEOUT_MS:30000}
+    book-limit: ${PLAN_AGENT_BOOK_LIMIT:10}
+    chapters-per-book: ${PLAN_AGENT_CHAPTERS_PER_BOOK:20}
+    chars-per-minute: ${PLAN_CHARS_PER_MINUTE:500}
+  ranking:
+    timeout-ms: ${PLAN_RANKING_TIMEOUT_MS:15000}
+  replan:
+    max-steps: ${PLAN_REPLAN_MAX_STEPS:5}
+    max-tool-calls: ${PLAN_REPLAN_MAX_TOOL_CALLS:3}
+    timeout-ms: ${PLAN_REPLAN_TIMEOUT_MS:30000}
+    explainer-timeout-ms: ${PLAN_REPLAN_EXPLAINER_TIMEOUT_MS:15000}
+    missed-day-threshold: ${PLAN_REPLAN_MISSED_DAY_THRESHOLD:2}
+    target-adherence-ratio: ${PLAN_REPLAN_TARGET_ADHERENCE_RATIO:0.75}
+    book-underperformance-ratio: ${PLAN_REPLAN_BOOK_UNDERPERFORMANCE_RATIO:0.60}
+    book-minimum-planned-minutes: ${PLAN_REPLAN_BOOK_MINIMUM_PLANNED_MINUTES:20}
+    reduced-target-ratio: ${PLAN_REPLAN_REDUCED_TARGET_RATIO:0.70}
+    minimum-reduced-daily-minutes: ${PLAN_REPLAN_MINIMUM_REDUCED_DAILY_MINUTES:5}
+    schedule:
+      enabled: ${PLAN_REPLAN_SCHEDULE_ENABLED:true}
+      interval-ms: ${PLAN_REPLAN_SCHEDULE_INTERVAL_MS:3600000}
+      initial-delay-ms: ${PLAN_REPLAN_SCHEDULE_INITIAL_DELAY_MS:60000}
+      batch-size: ${PLAN_REPLAN_SCHEDULE_BATCH_SIZE:20}
+
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.
   secret: ${JWT_SECRET}

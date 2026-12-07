@@ -11,10 +11,11 @@ export function useProgressSync(bookId: number) {
   let timer: number | undefined
   let latest: UpdateProgressPayload | null = null
 
-  function schedule(cfi: string, percentage: number): void {
+  function schedule(cfi: string, percentage: number, spineIndex: number): void {
     latest = {
       cfi,
       progressPercent: Math.min(100, Math.max(0, Number(percentage.toFixed(2)))),
+      spineIndex,
       clientUpdatedAt: new Date().toISOString(),
     }
     window.clearTimeout(timer)

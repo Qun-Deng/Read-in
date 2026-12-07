@@ -1,0 +1,112 @@
+package com.readingagent.modules.plan.service;
+
+import com.readingagent.modules.plan.model.InitialPlanInput;
+import com.readingagent.modules.plan.model.PlanDraft;
+import com.readingagent.modules.plan.model.PlanIntensity;
+import com.readingagent.modules.plan.model.PlanRankingResponse;
+import com.readingagent.modules.plan.persistence.PlanToolMapper;
+import com.readingagent.modules.plan.tool.PlanBookOutlineTool;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+class DeterministicPlanAllocatorTest {
+    private final PlanDraftValidator validator = new PlanDraftValidator(mock(PlanToolMapper.class));
+    private final DeterministicPlanAllocator allocator = new DeterministicPlanAllocator(500);
+
+    @Test
+    void deterministicEligibilityAndRankingKeepReadingBeforeSelectedUnread() {
+        InitialPlanInput input = new InitialPlanInput(
+                LocalDate.of(2026, 12, 7), 7, 20, List.of(2L));
+        PlanBookOutlineTool.Snapshot outline = new PlanBookOutlineTool.Snapshot(
+                List.of(
+                        book(1L, "Reading", "READING", 1, 1, 40_000),
+                        book(2L, "Selected unread", "UNREAD", null, 1, 40_000),
+                        book(3L, "Unselected unread", "UNREAD", null, 1, 40_000),
+                        book(4L, "Finished", "FINISHED", null, 1, 40_000)),
+                false,
+                false);
+
+        var eligible = validator.eligibleBooks(input, outline);
+        var normalized = validator.normalizeRanking(
+                new PlanRankingResponse(List.of(2L, 1L, 999L), PlanIntensity.LIGHT),
+                eligible);
+
+        assertThat(eligible).extracting(PlanBookOutlineTool.BookOutline::bookId)
+                .containsExactly(1L, 2L);
+        assertThat(normalized.bookIds()).containsExactly(1L, 2L);
+        assertThat(normalized.intensity()).isEqualTo(PlanIntensity.LIGHT);
+    }
+
+    @Test
+    void splitsChapterChunksWithinDailyLimitAndReportsOverCapacity() {
+        InitialPlanInput input = new InitialPlanInput(
+                LocalDate.of(2026, 12, 7), 7, 10, List.of());
+        PlanBookOutlineTool.BookOutline book = new PlanBookOutlineTool.BookOutline(
+                1L, "Long chapter", "READING", new BigDecimal("10"), 1, "READY",
+                List.of(new PlanBookOutlineTool.Chapter(
+                        1, "Chapter", 0, 199, 50_000)),
+                0);
+
+        PlanDraft draft = allocator.allocate(
+                input,
+                new PlanRankingResponse(List.of(1L), PlanIntensity.BALANCED),
+                List.of(book),
+                false);
+
+        assertThat(draft.estimated()).isTrue();
+        assertThat(draft.overCapacity()).isTrue();
+        assertThat(draft.items()).hasSize(7);
+        assertThat(draft.items()).allSatisfy(item -> {
+            assertThat(item.plannedMinutes()).isLessThanOrEqualTo(10);
+            assertThat(item.startSpineIndex()).isEqualTo(1);
+            assertThat(item.startChunkIndex()).isLessThanOrEqualTo(item.endChunkIndex());
+        });
+        assertThat(draft.items().getFirst().startChunkIndex()).isZero();
+        assertThat(draft.items().getFirst().endChunkIndex()).isEqualTo(19);
+        assertThat(draft.items().getLast().startChunkIndex()).isEqualTo(120);
+        assertThat(draft.items().getLast().endChunkIndex()).isEqualTo(139);
+    }
+
+    @Test
+    void usesCurrentSpineAndFillsFromAnotherBook() {
+        InitialPlanInput input = new InitialPlanInput(
+                LocalDate.of(2026, 12, 7), 7, 20, List.of(2L));
+        PlanBookOutlineTool.BookOutline reading = new PlanBookOutlineTool.BookOutline(
+                1L, "Reading", "READING", new BigDecimal("50"), 2, "READY",
+                List.of(
+                        new PlanBookOutlineTool.Chapter(1, "Already read", 0, 0, 5000),
+                        new PlanBookOutlineTool.Chapter(2, "Current", 1, 1, 2500)),
+                0);
+        PlanBookOutlineTool.BookOutline unread = new PlanBookOutlineTool.BookOutline(
+                2L, "Next", "UNREAD", BigDecimal.ZERO, null, "READY",
+                List.of(new PlanBookOutlineTool.Chapter(1, "Start", 2, 2, 2500)),
+                0);
+
+        PlanDraft draft = allocator.allocate(
+                input,
+                new PlanRankingResponse(List.of(1L, 2L), PlanIntensity.BALANCED),
+                List.of(reading, unread),
+                false);
+
+        assertThat(draft.items()).hasSize(2);
+        assertThat(draft.items().getFirst().startSpineIndex()).isEqualTo(2);
+        assertThat(draft.items().getFirst().plannedMinutes()).isEqualTo(5);
+        assertThat(draft.items().get(1).bookId()).isEqualTo(2);
+        assertThat(draft.items().get(1).plannedMinutes()).isEqualTo(5);
+        assertThat(draft.overCapacity()).isFalse();
+    }
+
+    private PlanBookOutlineTool.BookOutline book(
+            long id, String title, String status, Integer spine, int chapter, long characters) {
+        return new PlanBookOutlineTool.BookOutline(
+                id, title, status, BigDecimal.ZERO, spine, "READY",
+                List.of(new PlanBookOutlineTool.Chapter(
+                        1, "Chapter " + chapter, chapter - 1, chapter - 1, characters)),
+                0);
+    }
+}

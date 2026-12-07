@@ -64,7 +64,8 @@ public class ReadingServiceImpl implements ReadingService {
         }
 
         ReadingProgress winning = progressMapper.upsert(
-                userId, bookId, request.cfi().trim(), request.progressPercent(), request.clientUpdatedAt());
+                userId, bookId, request.cfi().trim(), request.progressPercent(),
+                request.spineIndex(), request.clientUpdatedAt());
         if (winning == null) {
             ReadingProgress current = progressMapper.selectOwned(userId, bookId);
             if (current == null) {
