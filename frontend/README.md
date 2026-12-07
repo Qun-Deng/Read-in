@@ -27,6 +27,7 @@ npm run test:e2e -- --project=desktop
 - `/stats` shows four KOReader-style metrics and a dependency-free, date-complete 365-day reading heatmap.
 - `/profile` manages explicit reader preferences and displays evidence-backed inferred facets with refresh and retry states.
 - The plan tab creates and confirms initial plans, updates active plan-item status, evaluates manual replans, and renders future-only diffs with read-only prior versions.
+- The reader AI companion combines whole-book chat with chapter review, restores owned conversation history, streams answers with stop/retry, and jumps back from verified citations.
 
 Vite proxies `/api` to `http://localhost:8080` and local SeaweedFS URLs through `/storage`. Run the Spring Boot backend and its PostgreSQL/SeaweedFS dependencies
 for real authentication. A stored token does not extend the backend JWT expiration; there is no refresh-token endpoint.

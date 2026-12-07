@@ -90,6 +90,8 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | POST | `/api/books/{bookId}/parse-retry` | Retry a failed AI-indexing job for an owned book |
 | POST | `/api/books/{bookId}/chat` | Generate a grounded answer over the owned book index |
 | POST | `/api/books/{bookId}/chat/stream` | Stream a grounded answer as authenticated SSE events |
+| GET | `/api/books/{bookId}/chat/sessions` | List the authenticated user's recent conversations for one owned book |
+| GET | `/api/books/{bookId}/chat/sessions/{sessionId}` | Return one owned conversation with messages and citations |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -167,6 +169,13 @@ without a model call.
 The streaming endpoint emits `meta`, `token`, `done` and `error` SSE events. The stream timeout is configured by
 `CHAT_STREAM_TIMEOUT_MS` (default 90 seconds). Client disconnect, completion, timeout or error disposes the active
 model subscription.
+
+Follow-up questions in the same chat session include at most four recent completed messages. Conversation history is
+treated as untrusted data and shares the existing input-token budget with retrieved passages. Conversation reads are
+limited to the latest 20 sessions per book and the latest 100 messages per session.
+
+The model API key is backend-only. Set `OPENAI_API_KEY` in the backend process environment; never expose it through
+`VITE_*` variables or collect it in the browser.
 
 The reading integration suite exercises EPUB upload, progress conflict resolution, automatic book status changes,
 idempotent session reporting, summary and heatmap aggregation, cross-user denial and cascading cleanup.

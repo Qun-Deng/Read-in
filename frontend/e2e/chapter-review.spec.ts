@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-async function openChapter(page: Page, status = 'READY') {
+async function openChapter(page: Page, status = 'READY', openDrawer = true) {
   await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
   await page.route('**/api/auth/me', route => route.fulfill({
     json: { code: 200, data: { userId: 7, username: 'reader' } },
@@ -43,9 +43,106 @@ async function openChapter(page: Page, status = 'READY') {
     })
   })
   await page.goto('/read/7?spine=2')
+  if (!openDrawer) return
   await page.getByRole('button', { name: 'AI 伴读' }).click({ timeout: 12000 })
   await expect(page.getByRole('dialog')).toContainText('第二章 雨声')
+  await page.getByRole('tab', { name: '本章回顾' }).click()
 }
+
+test('continues a book conversation and jumps from a citation', async ({ page }, info) => {
+  await openChapter(page, 'READY', false)
+  const requestBodies: unknown[] = []
+  await page.route('**/api/books/7/chat/sessions', route => route.fulfill({
+    json: {
+      code: 200,
+      data: [{
+        id: 33,
+        preview: '作者如何看待时间？',
+        questionCount: 1,
+        createdAt: '2026-12-07T08:00:00Z',
+        updatedAt: '2026-12-07T08:01:00Z',
+      }],
+    },
+  }))
+  await page.route('**/api/books/7/chat/sessions/33', route => route.fulfill({
+    json: {
+      code: 200,
+      data: {
+        id: 33,
+        bookId: 7,
+        createdAt: '2026-12-07T08:00:00Z',
+        updatedAt: '2026-12-07T08:01:00Z',
+        messages: [{
+          id: 1,
+          requestId: 'earlier',
+          role: 'USER',
+          content: '作者如何看待时间？',
+          status: 'COMPLETED',
+          reviewSpineIndex: null,
+          maxChunkIndex: null,
+          createdAt: '2026-12-07T08:00:00Z',
+          citations: [],
+        }, {
+          id: 2,
+          requestId: 'earlier',
+          role: 'ASSISTANT',
+          content: '时间来自记忆与雨声。[C1]',
+          status: 'COMPLETED',
+          reviewSpineIndex: null,
+          maxChunkIndex: null,
+          createdAt: '2026-12-07T08:01:00Z',
+          citations: [{
+            label: 'C1',
+            chunkId: 93,
+            chapterTitle: '第二章 雨声',
+            spineIndex: 2,
+            chunkIndex: 4,
+            excerpt: '我把钟收进抽屉，改用窗外的雨声计时。',
+          }],
+        }],
+      },
+    },
+  }))
+  await page.route('**/api/books/7/chat/stream', route => {
+    const body = route.request().postDataJSON()
+    requestBodies.push(body)
+    const result = {
+      sessionId: 33,
+      requestId: body.requestId,
+      answer: '雨声把时间变成了可感知的节奏。[C1]',
+      citations: [{
+        label: 'C1',
+        chunkId: 94,
+        chapterTitle: '第二章 雨声',
+        spineIndex: 2,
+        chunkIndex: 5,
+        excerpt: '雨声成了新的刻度。',
+      }],
+    }
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: `event:meta\ndata:{"sessionId":33,"requestId":"${body.requestId}"}\n\n`
+        + 'event:token\ndata:{"text":"雨声把"}\n\n'
+        + `event:done\ndata:${JSON.stringify(result)}\n\n`,
+    })
+  })
+
+  await page.getByRole('button', { name: 'AI 伴读' }).click({ timeout: 12000 })
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('时间来自记忆与雨声')
+  await dialog.getByPlaceholder('向这本书提问').fill('这两处写法有什么联系？')
+  await dialog.getByRole('button', { name: '发送' }).click()
+  await expect(dialog).toContainText('雨声把时间变成了可感知的节奏')
+  expect(requestBodies).toEqual([expect.objectContaining({
+    sessionId: 33,
+    requestId: expect.any(String),
+    question: '这两处写法有什么联系？',
+  })])
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('book-chat.png'), scale: 'css' })
+  await dialog.getByRole('button', { name: /雨声成了新的刻度/ }).click()
+  await expect(dialog).toHaveCount(0)
+})
 
 test('reviews the displayed chapter and links only verified excerpts', async ({ page }, info) => {
   await openChapter(page)
@@ -111,7 +208,7 @@ test('stops a live stream on request or drawer close', async ({ page }) => {
   await expect(dialog.getByText('尚未完成')).toHaveCount(0)
   await dialog.getByText('重试').click()
   await expect(dialog.getByText('尚未完成')).toBeVisible()
-  await dialog.getByRole('button', { name: '关闭章节回顾' }).click()
+  await dialog.getByRole('button', { name: '关闭 AI 伴读' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-aborts', '2')
 })
 

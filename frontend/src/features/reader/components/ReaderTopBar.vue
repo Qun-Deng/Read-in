@@ -12,7 +12,7 @@ const props = defineProps<{
   fontPx: number
   theme: ReaderTheme
   parseStatus: ParseJobStatus | null
-  canReview: boolean
+  canCompanion: boolean
 }>()
 
 const emit = defineEmits<{
@@ -95,7 +95,7 @@ function changeFont(delta: number): void {
 
       <span class="text-[11px] tabular-nums opacity-65">{{ Math.round(percentage) }}%</span>
 
-      <button type="button" :disabled="!canReview" aria-haspopup="dialog" class="focus-ring inline-flex h-8 items-center gap-1.5 rounded border border-current/15 px-2.5 text-[11px] disabled:opacity-50" @click="emit('ai-companion')">
+      <button type="button" :disabled="!canCompanion" aria-haspopup="dialog" class="focus-ring inline-flex h-8 items-center gap-1.5 rounded border border-current/15 px-2.5 text-[11px] disabled:opacity-50" @click="emit('ai-companion')">
         <Sparkles :size="14" aria-hidden="true" />
         AI 伴读
       </button>

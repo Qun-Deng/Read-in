@@ -5,9 +5,9 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/shared/api/api-error'
 import { useParsePolling } from '@/features/book/useParsePolling'
+import AiCompanionDrawer from '@/features/chat/AiCompanionDrawer.vue'
 
 import { EpubEngine, type ReaderTheme, type RelocateEvent, type SelectionEvent, type TocItem } from './engine/EpubEngine'
-import ChapterReview from './components/ChapterReview.vue'
 import { getBookInfo, getDownloadUrl, getProgress } from './readerApi'
 import { listNotes, type BookNote } from '@/features/note/noteApi'
 import HighlightPopover from './components/HighlightPopover.vue'
@@ -33,7 +33,7 @@ const bookTitle = ref('阅读器')
 const percentage = ref(0)
 const tocItems = ref<TocItem[]>([])
 const tocOpen = ref(false)
-const reviewOpen = ref(false)
+const companionOpen = ref(false)
 const location = ref<RelocateEvent | null>(null)
 const readingActive = ref(false)
 const selectionEvent = ref<SelectionEvent | null>(null)
@@ -120,14 +120,14 @@ onBeforeUnmount(() => {
   engine = null
 })
 
-function openReview() {
+function openCompanion() {
   closeHighlightPopover()
-  reviewOpen.value = true
+  companionOpen.value = true
 }
 
-async function returnToChapter() {
-  reviewOpen.value = false
-  if (location.value) await engine?.goToSpine(location.value.spineIndex)
+async function jumpToSpine(spineIndex: number) {
+  companionOpen.value = false
+  await engine?.goToSpine(spineIndex)
 }
 
 async function nextPage(): Promise<void> {
@@ -210,8 +210,8 @@ function retry(): void {
       :font-px="fontPx"
       :theme="theme"
       :parse-status="parseStatus"
-      :can-review="!loading && !errorMessage && !!location"
-      @ai-companion="openReview"
+      :can-companion="!loading && !errorMessage && !!location"
+      @ai-companion="openCompanion"
       @back="exitReader"
       @open-toc="tocOpen = true"
       @font-size-change="setFontPx"
@@ -256,15 +256,14 @@ function retry(): void {
       </button>
     </section>
 
-    <ChapterReview
-      v-if="reviewOpen && location"
-      :key="location.spineIndex"
+    <AiCompanionDrawer
+      v-if="companionOpen && location"
       :book-id="bookId"
       :spine-index="location.spineIndex"
       :chapter-title="location.chapterTitle"
       :parse-status="parseStatus"
-      @close="reviewOpen = false"
-      @jump="returnToChapter"
+      @close="companionOpen = false"
+      @jump="jumpToSpine"
     />
     <TocDrawer
       :open="tocOpen"
