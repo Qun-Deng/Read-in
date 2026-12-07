@@ -47,6 +47,7 @@ class ConceptIndexerIntegrationTest {
     }
 
     @Autowired ConceptIndexer indexer;
+    @Autowired com.readingagent.modules.graph.index.KnowledgeBackfill backfill;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean ConceptExtractor extractor;
     @MockitoBean EmbeddingClient embeddings;
@@ -91,6 +92,25 @@ class ConceptIndexerIntegrationTest {
                 JOIN knowledge_sources s ON s.id = m.source_id
                 WHERE s.note_id IN (?, ?) AND m.concept_id = (SELECT id FROM knowledge_concepts WHERE user_id = ? AND name = '自由 意志')
                 """, Long.class, first, second, user)).isEqualTo(1);
+    }
+
+    @Test
+    void backfillsOldUnindexedSourcesAndSurvivesFailures() {
+        long old = note("旧笔记谈到记忆", null);
+        long failing = note("会失败的笔记", null);
+        long fresh = note("刚写的笔记", null);
+        jdbc.update("UPDATE knowledge_sources SET created_at = now() - interval '1 hour' WHERE note_id IN (?, ?)",
+                old, failing);
+        when(extractor.extract(contains("旧笔记"), anyInt())).thenReturn(List.of("记忆"));
+        when(extractor.extract(contains("会失败"), anyInt()))
+                .thenThrow(new com.readingagent.common.exception.BusinessException(502, "boom"));
+
+        assertThat(backfill.runOnce()).isEqualTo(1);
+        assertThat(conceptNames()).containsExactly("记忆");
+        // The fresh note is left to its own outbox event.
+        verify(extractor, never()).extract(contains("刚写的"), anyInt());
+        assertThat(jdbc.queryForObject("SELECT indexed_at IS NULL FROM knowledge_sources WHERE note_id = ?",
+                Boolean.class, fresh)).isTrue();
     }
 
     @Test
