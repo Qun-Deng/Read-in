@@ -151,4 +151,46 @@ describe('ProfilePanel preferences', () => {
       data: { requestId: requestIds[0] },
     }))
   })
+
+  it('refreshes inferred facets with the authenticated profile endpoint', async () => {
+    const refreshed = {
+      ...readerProfile(),
+      version: 1,
+      inferredFacets: [{
+        ...preference,
+        id: 9,
+        type: 'READING_WINDOW' as const,
+        value: '21:00-23:00',
+        stance: 'NEUTRAL' as const,
+        origin: 'INFERRED' as const,
+        confidence: 0.82,
+        statement: '你最近更常在晚间集中阅读。',
+        evidence: [{
+          type: 'READING_SESSION' as const,
+          sourceId: 9,
+          bookId: 7,
+          label: '12 月 6 日晚间阅读',
+        }],
+      }],
+    }
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.method === 'GET' && config.url === '/profile') return readerProfile()
+      if (config.method === 'POST' && config.url === '/profile/refresh') return refreshed
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text().includes('刷新推断'))!.trigger('click')
+    await flushPromises()
+
+    expect(apiRequest).toHaveBeenCalledWith({
+      method: 'POST',
+      url: '/profile/refresh',
+      data: { requestId: expect.any(String) },
+      timeout: 45_000,
+    })
+    expect(wrapper.text()).toContain('推断画像已刷新')
+    expect(wrapper.text()).toContain('你最近更常在晚间集中阅读。')
+  })
 })

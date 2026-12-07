@@ -68,6 +68,9 @@ function apiMessage(cause: unknown, fallback: string): string {
   if (cause.code === 409 && /equivalent profile preference/i.test(cause.message)) {
     return '相同类型、内容和态度已经存在'
   }
+  if (cause.code === 409 && /too many explicit profile preferences/i.test(cause.message)) {
+    return '最多可保存 50 条明确偏好'
+  }
   return cause.message || fallback
 }
 

@@ -426,5 +426,48 @@ describe('PlanPanel active plan', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('基础计划版本已变化，请重新评估')
+    expect(wrapper.text()).toContain('当前阅读计划')
+    expect(wrapper.text()).not.toContain('确认并启用')
+  })
+
+  it('loads the active plan when plan generation discovers a concurrent plan', async () => {
+    let activeReads = 0
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.method === 'GET' && config.url === '/plans/active') {
+        activeReads += 1
+        return activeReads === 1 ? null : plan
+      }
+      if (config.method === 'GET' && config.url === '/books') {
+        return {
+          records: [{
+            id: 7,
+            title: '窗边的时间',
+            fileName: 'time.epub',
+            fileSize: 1000,
+            status: 'READING',
+            createdAt: '2026-12-07T08:00:00Z',
+          }],
+          page: 1,
+          size: 100,
+          total: 1,
+          pages: 1,
+        }
+      }
+      if (config.method === 'POST' && config.url === '/plans/proposals') {
+        throw new ApiError('An active plan already exists', 409, 409)
+      }
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === '生成计划')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(activeReads).toBe(2)
+    expect(wrapper.text()).toContain('已加载当前阅读计划')
+    expect(wrapper.text()).toContain('当前阅读计划')
   })
 })

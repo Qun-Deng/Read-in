@@ -104,6 +104,7 @@ async function changeStatus(payload: { itemId: number; status: PlanItemStatus })
     notice.value = '计划项状态已更新'
   } catch (cause) {
     updateError.value = planErrorMessage(cause)
+    if (cause instanceof ApiError && cause.code === 409) await refetch()
   } finally {
     busyItemId.value = null
   }
@@ -140,6 +141,16 @@ async function generateInitialPlan(value: InitialPlanFormValue): Promise<void> {
     showInitialForm.value = false
   } catch (cause) {
     planError.value = planErrorMessage(cause)
+    if (cause instanceof ApiError
+        && cause.code === 409
+        && /active plan already exists/i.test(cause.message)) {
+      const current = await refetch()
+      if (current.data) {
+        showInitialForm.value = false
+        planError.value = ''
+        notice.value = '已加载当前阅读计划'
+      }
+    }
   } finally {
     planAction.value = null
   }
@@ -166,7 +177,17 @@ async function confirmProposal(): Promise<void> {
     basePlanError.value = ''
   } catch (cause) {
     planError.value = planErrorMessage(cause)
-    if (cause instanceof ApiError && cause.code === 409) await reconcileProposal()
+    if (cause instanceof ApiError
+        && cause.code === 409
+        && /base plan version is no longer active/i.test(cause.message)) {
+      proposal.value = null
+      basePlan.value = null
+      basePlanError.value = ''
+      replanRequestId = null
+      await refetch()
+    } else if (cause instanceof ApiError && cause.code === 409) {
+      await reconcileProposal()
+    }
   } finally {
     planAction.value = null
   }

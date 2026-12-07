@@ -38,9 +38,9 @@ const readingBooks = computed(() => candidates.value.filter(book => book.status 
 const unreadBooks = computed(() => candidates.value.filter(book => book.status === 'UNREAD'))
 const endDate = computed(() => {
   if (!startDate.value) return ''
-  return localIsoDate(new Date(
-    parsePlanDate(startDate.value).getTime() + Math.max(0, days.value - 1) * 86_400_000,
-  ))
+  const end = parsePlanDate(startDate.value)
+  end.setDate(end.getDate() + Math.max(0, days.value - 1))
+  return localIsoDate(end)
 })
 const error = computed(() => localError.value || props.serverError || '')
 
@@ -139,7 +139,7 @@ function submit(): void {
       <div v-else class="mt-4 border-t border-[#E5E2DC]">
         <div v-if="readingBooks.length" class="border-b border-[#E5E2DC] py-4">
           <p class="text-[10px] tracking-[0.1em] text-[#8C8881]">在读书目</p>
-          <div class="mt-3 grid gap-2 sm:grid-cols-2">
+          <div class="mt-3 grid max-h-[260px] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
             <div v-for="book in readingBooks" :key="book.id" class="flex min-w-0 items-center gap-2 text-sm">
               <BookOpen class="shrink-0 text-[#8C8881]" :size="14" aria-hidden="true" />
               <span class="min-w-0 flex-1 truncate" :title="book.title">{{ book.title }}</span>
@@ -150,7 +150,7 @@ function submit(): void {
 
         <fieldset v-if="unreadBooks.length" class="border-b border-[#E5E2DC] py-4" :disabled="busy">
           <legend class="text-[10px] tracking-[0.1em] text-[#8C8881]">从书架选择未读书目</legend>
-          <div class="mt-3 grid gap-2 sm:grid-cols-2">
+          <div class="mt-3 grid max-h-[260px] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
             <label v-for="book in unreadBooks" :key="book.id" class="flex min-w-0 cursor-pointer items-center gap-2 text-sm">
               <input v-model="selectedBookIds" type="checkbox" :value="book.id" class="size-4 accent-[#1A1918]" />
               <span class="min-w-0 flex-1 truncate" :title="book.title">{{ book.title }}</span>

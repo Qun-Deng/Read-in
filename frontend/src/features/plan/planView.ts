@@ -75,11 +75,16 @@ export function formatPlanDate(value: string): string {
 }
 
 export function formatPlanDay(value: string): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    month: 'long',
+  const date = parsePlanDate(value)
+  const monthDay = new Intl.DateTimeFormat('zh-CN', {
+    month: 'numeric',
     day: 'numeric',
+    weekday: undefined,
+  }).format(date)
+  const weekday = new Intl.DateTimeFormat('zh-CN', {
     weekday: 'short',
-  }).format(parsePlanDate(value))
+  }).format(date)
+  return `${monthDay} · ${weekday}`
 }
 
 export function formatPlanRange(startDate: string, endDate: string): string {
