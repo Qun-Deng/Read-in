@@ -83,7 +83,7 @@ onMounted(async () => {
       if (loading.value) return
       percentage.value = current.percentage
       readingTimer.markActivity()
-      progressSync.schedule(current.cfi, current.percentage)
+      progressSync.schedule(current.cfi, current.percentage, current.spineIndex)
       selectionEvent.value = null
     })
     unsubscribeSelect = nextEngine.onSelect((selection) => {

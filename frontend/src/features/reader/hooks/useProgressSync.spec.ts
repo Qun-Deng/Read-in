@@ -23,6 +23,7 @@ describe('useProgressSync', () => {
     vi.mocked(updateProgress).mockResolvedValue({
       cfi: 'epubcfi(/6/12)',
       progressPercent: 55,
+      spineIndex: 6,
       clientUpdatedAt: '2026-12-06T08:00:03.000Z',
     })
   })
@@ -38,7 +39,7 @@ describe('useProgressSync', () => {
     })
 
     for (let index = 1; index <= 5; index += 1) {
-      wrapper.vm.sync.schedule(`epubcfi(/6/${index})`, index * 10)
+      wrapper.vm.sync.schedule(`epubcfi(/6/${index})`, index * 10, index)
     }
 
     await vi.advanceTimersByTimeAsync(2_999)
@@ -50,6 +51,7 @@ describe('useProgressSync', () => {
     expect(updateProgress).toHaveBeenCalledWith(7, {
       cfi: 'epubcfi(/6/5)',
       progressPercent: 50,
+      spineIndex: 5,
       clientUpdatedAt: '2026-12-06T08:00:00.000Z',
     })
     wrapper.unmount()

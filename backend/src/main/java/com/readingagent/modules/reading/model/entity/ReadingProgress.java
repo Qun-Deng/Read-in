@@ -18,6 +18,7 @@ public class ReadingProgress {
     private Long bookId;
     private String cfi;
     private BigDecimal progressPercent;
+    private Integer spineIndex;
     private OffsetDateTime clientUpdatedAt;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;

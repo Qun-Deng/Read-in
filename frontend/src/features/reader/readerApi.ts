@@ -14,12 +14,14 @@ export interface ReaderBook {
 export interface ReadingProgress {
   cfi: string
   progressPercent: number
+  spineIndex?: number | null
   clientUpdatedAt: string
 }
 
 export interface UpdateProgressPayload {
   cfi: string
   progressPercent: number
+  spineIndex?: number
   clientUpdatedAt: string
 }
 
