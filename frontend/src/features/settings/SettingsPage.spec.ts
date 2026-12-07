@@ -109,4 +109,15 @@ describe('SettingsPage', () => {
     expect(JSON.parse(localStorage.getItem('readin.reader.preferences')!)).toEqual({ theme: 'night', fontPx: 19 })
     expect(wrapper.get('[role="radio"][aria-checked="true"]').text()).toContain('暗夜墨')
   })
+
+  it('turns reflection prompts off for the reader', async () => {
+    vi.mocked(apiRequest).mockResolvedValue({ version: 0, explicitPreferences: [], inferredFacets: [], updatedAt: null })
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    const toggle = wrapper.get('input[role="switch"]')
+    expect((toggle.element as HTMLInputElement).checked).toBe(true)
+    await toggle.setValue(false)
+    expect(localStorage.getItem('readin.reflection.prompts')).toBe('"off"')
+  })
 })
