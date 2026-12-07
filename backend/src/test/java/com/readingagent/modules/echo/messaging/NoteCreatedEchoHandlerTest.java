@@ -4,7 +4,6 @@ import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.event.consumption.DomainEventConsumptionMapper;
 import com.readingagent.modules.echo.service.CrossBookEchoService;
 import com.readingagent.modules.note.event.NoteCreatedEvent;
-import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -36,7 +35,7 @@ class NoteCreatedEchoHandlerTest {
                 .thenReturn(1, 0);
         doAnswer(invocation -> {
             assertThat(UserContext.getUserId()).isEqualTo(7L);
-            return List.of();
+            return 0;
         }).when(echoService).evaluateForNote(42L);
 
         handler.handle(event);

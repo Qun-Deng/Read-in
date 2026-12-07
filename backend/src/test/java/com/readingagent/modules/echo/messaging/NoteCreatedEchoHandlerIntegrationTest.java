@@ -68,7 +68,7 @@ class NoteCreatedEchoHandlerIntegrationTest {
         assertThat(consumptionCount(retried.eventKey())).isZero();
         assertThat(UserContext.getUserId()).isNull();
 
-        doReturn(List.of()).when(echoService).evaluateForNote(102L);
+        doReturn(0).when(echoService).evaluateForNote(102L);
         handler.handle(retried);
         assertThat(consumptionCount(retried.eventKey())).isEqualTo(1);
     }

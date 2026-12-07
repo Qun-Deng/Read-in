@@ -96,7 +96,7 @@ class NoteCreatedEchoRabbitIntegrationTest {
     @Test
     void consumesDuplicateDeliveriesOnlyOnce() {
         NoteCreatedEvent event = new NoteCreatedEvent("note-created:301", 301L, 7L);
-        doReturn(List.of()).when(echoService).evaluateForNote(301L);
+        doReturn(0).when(echoService).evaluateForNote(301L);
 
         publish(event);
         publish(event);
