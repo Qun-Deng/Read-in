@@ -8,7 +8,7 @@ public record InitialPlanInput(
         LocalDate startDate,
         int days,
         int dailyMinutes,
-        List<Long> selectedBookIds) {
+        List<Long> selectedBookIds) implements PlanProposalInput {
 
     public InitialPlanInput {
         if (startDate == null) {

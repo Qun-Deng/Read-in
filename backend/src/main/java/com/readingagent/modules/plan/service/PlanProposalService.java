@@ -7,14 +7,17 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.modules.plan.model.InitialPlanInput;
 import com.readingagent.modules.plan.model.PlanDraft;
 import com.readingagent.modules.plan.model.PlanProposal;
+import com.readingagent.modules.plan.model.PlanProposalInput;
 import com.readingagent.modules.plan.model.ReadingPlan;
 import com.readingagent.modules.plan.model.ReadingPlanItem;
+import com.readingagent.modules.plan.model.ReplanInput;
 import com.readingagent.modules.plan.model.dto.CreatePlanProposalRequest;
 import com.readingagent.modules.plan.model.vo.PlanProposalVO;
 import com.readingagent.modules.plan.model.vo.ReadingPlanVO;
 import com.readingagent.modules.plan.persistence.ReadingPlanStore;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -77,9 +80,6 @@ public class PlanProposalService {
     @Transactional
     public ReadingPlanVO confirm(long proposalId) {
         PlanProposal proposal = requireProposal(proposalId);
-        if (proposal.kind() != PlanProposal.Kind.INITIAL) {
-            throw new BusinessException(409, "Only initial proposals can be confirmed in this flow");
-        }
         if (proposal.status() == PlanProposal.Status.CONFIRMED) {
             ReadingPlan existing = store.findPlanByProposal(proposalId);
             if (existing == null) {
@@ -90,13 +90,32 @@ public class PlanProposalService {
         if (proposal.status() != PlanProposal.Status.PENDING) {
             throw new BusinessException(409, "Plan proposal is no longer pending");
         }
-        if (store.active() != null) {
+        ReadingPlan active = store.active();
+        if (proposal.kind() == PlanProposal.Kind.INITIAL && active != null) {
             throw new BusinessException(409, "An active plan already exists");
         }
+        if (proposal.kind() == PlanProposal.Kind.REPLAN
+                && (active == null
+                        || !active.id().equals(proposal.basePlanId())
+                        || !active.version().equals(proposal.basePlanVersion()))) {
+            throw new BusinessException(409, "Base plan version is no longer active");
+        }
 
-        InitialPlanInput input = read(proposal.inputJson(), InitialPlanInput.class);
         PlanDraft draft = read(proposal.draftJson(), PlanDraft.class);
-        validator.validate(input, draft);
+        InitialPlanInput constraints = proposal.kind() == PlanProposal.Kind.INITIAL
+                ? read(proposal.inputJson(), InitialPlanInput.class)
+                : draftConstraints(draft);
+        if (proposal.kind() == PlanProposal.Kind.REPLAN) {
+            ReplanInput replan = read(proposal.inputJson(), ReplanInput.class);
+            if (replan.basePlanId() != proposal.basePlanId()
+                    || replan.basePlanVersion() != proposal.basePlanVersion()
+                    || draft.diff() == null
+                    || draft.diff().basePlanId() != proposal.basePlanId()
+                    || draft.diff().basePlanVersion() != proposal.basePlanVersion()) {
+                throw new BusinessException(409, "Replan proposal base version is inconsistent");
+            }
+        }
+        validator.validate(constraints, draft);
         List<ReadingPlanItem.Slot> slots = draft.items().stream()
                 .map(item -> new ReadingPlanItem.Slot(
                         item.bookId(),
@@ -168,7 +187,7 @@ public class PlanProposalService {
                 proposal.status(),
                 proposal.basePlanId(),
                 proposal.basePlanVersion(),
-                read(proposal.inputJson(), InitialPlanInput.class),
+                input(proposal),
                 read(proposal.draftJson(), PlanDraft.class),
                 proposal.explanation(),
                 proposal.expiresAt(),
@@ -178,6 +197,22 @@ public class PlanProposalService {
 
     private ReadingPlanVO planVO(ReadingPlan plan) {
         return ReadingPlanVO.from(plan, store.items(plan.id()));
+    }
+
+    private PlanProposalInput input(PlanProposal proposal) {
+        return proposal.kind() == PlanProposal.Kind.REPLAN
+                ? read(proposal.inputJson(), ReplanInput.class)
+                : read(proposal.inputJson(), InitialPlanInput.class);
+    }
+
+    private InitialPlanInput draftConstraints(PlanDraft draft) {
+        int days = Math.toIntExact(
+                ChronoUnit.DAYS.between(draft.startDate(), draft.endDate()) + 1);
+        return new InitialPlanInput(
+                draft.startDate(),
+                days,
+                draft.dailyMinutes(),
+                draft.items().stream().map(PlanDraft.Item::bookId).distinct().toList());
     }
 
     private String explanation(PlanDraft draft) {

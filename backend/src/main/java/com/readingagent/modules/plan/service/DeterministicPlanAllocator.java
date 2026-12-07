@@ -8,6 +8,7 @@ import com.readingagent.modules.plan.tool.PlanBookOutlineTool;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -28,8 +29,41 @@ public class DeterministicPlanAllocator {
             PlanRankingResponse ranking,
             List<PlanBookOutlineTool.BookOutline> rankedBooks,
             boolean chaptersTruncated) {
+        return allocate(
+                input.startDate(), input.days(), input.dailyMinutes(),
+                ranking, rankedBooks, chaptersTruncated, Map.of());
+    }
+
+    public PlanDraft allocate(
+            InitialPlanInput input,
+            PlanRankingResponse ranking,
+            List<PlanBookOutlineTool.BookOutline> rankedBooks,
+            boolean chaptersTruncated,
+            Map<Long, Integer> dailyMinuteCaps) {
+        return allocate(
+                input.startDate(), input.days(), input.dailyMinutes(),
+                ranking, rankedBooks, chaptersTruncated, dailyMinuteCaps);
+    }
+
+    public PlanDraft allocate(
+            LocalDate startDate,
+            int planningDays,
+            int dailyMinutes,
+            PlanRankingResponse ranking,
+            List<PlanBookOutlineTool.BookOutline> rankedBooks,
+            boolean chaptersTruncated,
+            Map<Long, Integer> dailyMinuteCaps) {
+        if (planningDays < 1 || planningDays > 30) {
+            throw new IllegalArgumentException("planningDays must be between 1 and 30");
+        }
+        if (dailyMinutes < 1 || dailyMinutes > 120) {
+            throw new IllegalArgumentException("dailyMinutes must be between 1 and 120");
+        }
         List<BookCursor> books = rankedBooks.stream()
-                .map(book -> new BookCursor(book, charsPerMinute))
+                .map(book -> new BookCursor(
+                        book,
+                        charsPerMinute,
+                        dailyMinuteCaps.getOrDefault(book.bookId(), dailyMinutes)))
                 .filter(BookCursor::hasContent)
                 .toList();
         if (books.isEmpty()) {
@@ -38,9 +72,9 @@ public class DeterministicPlanAllocator {
 
         List<PlanDraft.Item> items = new ArrayList<>();
         int bookIndex = 0;
-        for (int dayOffset = 0; dayOffset < input.days() && bookIndex < books.size(); dayOffset++) {
-            LocalDate date = input.startDate().plusDays(dayOffset);
-            int remainingMinutes = input.dailyMinutes();
+        for (int dayOffset = 0; dayOffset < planningDays && bookIndex < books.size(); dayOffset++) {
+            LocalDate date = startDate.plusDays(dayOffset);
+            int remainingMinutes = dailyMinutes;
             int position = 1;
             while (remainingMinutes > 0 && position <= 2 && bookIndex < books.size()) {
                 BookCursor book = books.get(bookIndex);
@@ -74,28 +108,32 @@ public class DeterministicPlanAllocator {
         boolean overCapacity = chaptersTruncated
                 || books.stream().anyMatch(BookCursor::hasContent);
         return new PlanDraft(
-                input.startDate(),
-                input.endDate(),
-                input.dailyMinutes(),
+                startDate,
+                startDate.plusDays(planningDays - 1L),
+                dailyMinutes,
                 charsPerMinute,
                 true,
                 overCapacity,
                 ranking.intensity(),
                 ranking.bookIds(),
-                items);
+                items,
+                null);
     }
 
     private static final class BookCursor {
         private final PlanBookOutlineTool.BookOutline book;
         private final int charsPerMinute;
+        private final int dailyMinuteCap;
         private final List<PlanBookOutlineTool.Chapter> chapters;
         private int chapterIndex;
         private int nextChunkIndex;
         private long remainingCharacters;
 
-        private BookCursor(PlanBookOutlineTool.BookOutline book, int charsPerMinute) {
+        private BookCursor(
+                PlanBookOutlineTool.BookOutline book, int charsPerMinute, int dailyMinuteCap) {
             this.book = book;
             this.charsPerMinute = charsPerMinute;
+            this.dailyMinuteCap = Math.max(1, dailyMinuteCap);
             this.chapters = planningChapters(book);
             if (!chapters.isEmpty()) {
                 moveToChapter(0);
@@ -128,7 +166,7 @@ public class DeterministicPlanAllocator {
                 return null;
             }
             Segment segment = new Segment(date, position);
-            int remainingMinutes = maxMinutes;
+            int remainingMinutes = Math.min(maxMinutes, dailyMinuteCap);
             while (remainingMinutes > 0 && hasContent()) {
                 PlanBookOutlineTool.Chapter chapter = chapters.get(chapterIndex);
                 int chapterMinutes = minutes(remainingCharacters);

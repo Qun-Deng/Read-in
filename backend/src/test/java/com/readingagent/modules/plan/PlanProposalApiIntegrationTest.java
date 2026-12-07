@@ -1,13 +1,20 @@
 package com.readingagent.modules.plan;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.plan.model.PlanIntensity;
+import com.readingagent.modules.plan.model.PlanProposal;
 import com.readingagent.modules.plan.model.PlanRankerInput;
 import com.readingagent.modules.plan.model.PlanRankingResponse;
+import com.readingagent.modules.plan.model.ReadingPlanItem;
 import com.readingagent.modules.plan.ranking.PlanRanker;
+import com.readingagent.modules.plan.replan.ReplanExplainer;
+import com.readingagent.modules.plan.replan.PlanReplanService;
+import com.readingagent.modules.plan.persistence.ReadingPlanStore;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import io.jsonwebtoken.Jwts;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Base64;
@@ -46,7 +53,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "plan.replan.schedule.enabled=false")
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @Testcontainers
 @Transactional
@@ -66,9 +73,12 @@ class PlanProposalApiIntegrationTest {
     }
 
     @MockitoBean PlanRanker ranker;
+    @MockitoBean ReplanExplainer replanExplainer;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ReadingPlanStore planStore;
+    @Autowired PlanReplanService replanService;
 
     @Test
     void createsIdempotentInitialProposalAndConfirmsItForOwnerOnly() throws Exception {
@@ -233,6 +243,79 @@ class PlanProposalApiIntegrationTest {
         verify(ranker, never()).rank(any());
     }
 
+    @Test
+    void replansOnlyFutureItemsAndEnforcesTheBasePlanVersionAtConfirmation() throws Exception {
+        AuthenticatedUser user = registerAndLogin("plan_api_replan");
+        long firstBook = seedBook(user.id(), "Hard book", "READING");
+        long secondBook = seedBook(user.id(), "Light book", "READING");
+        LocalDate evaluationDate = LocalDate.now();
+        LocalDate start = evaluationDate.minusDays(2);
+        seedReadyOutline(user.id(), firstBook, 1, 100, 250);
+        seedReadyOutline(user.id(), secondBook, 1, 10, 250);
+        long basePlanId = createActivePlan(user.id(), firstBook, secondBook, start);
+        seedSession(user.id(), firstBook, start, 5);
+        when(replanExplainer.explain(any())).thenReturn(
+                "Hard book 的实际投入持续低于计划，因此未来每日目标已下调。");
+
+        UUID requestId = UUID.randomUUID();
+        var created = mvc.perform(post("/api/plans/replan-proposals")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("requestId", requestId))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.kind").value("REPLAN"))
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.basePlanId").value(basePlanId))
+                .andExpect(jsonPath("$.data.basePlanVersion").value(1))
+                .andExpect(jsonPath("$.data.input.preservedItemCount").value(3))
+                .andExpect(jsonPath("$.data.input.adjustments[0].bookId").value(firstBook))
+                .andExpect(jsonPath("$.data.input.adjustments[0].futureDailyMinuteCap").value(14))
+                .andExpect(jsonPath("$.data.draft.diff.basePlanVersion").value(1))
+                .andExpect(jsonPath("$.data.draft.diff.preservedPastItemCount").value(3))
+                .andExpect(jsonPath("$.data.draft.diff.changes.length()").isNotEmpty())
+                .andReturn();
+        long firstProposalId = json.readTree(created.getResponse().getContentAsByteArray())
+                .path("data").path("id").asLong();
+        verify(replanExplainer, times(1)).explain(any());
+
+        UserContext.setUserId(user.id());
+        var scheduled = replanService.evaluateScheduled();
+        UserContext.clear();
+        assertThat(scheduled.id()).isEqualTo(firstProposalId);
+        verify(replanExplainer, times(1)).explain(any());
+
+        jdbc.update("""
+                UPDATE reading_sessions SET duration_seconds = 600
+                WHERE user_id = ? AND book_id = ? AND read_date = ?
+                """, user.id(), firstBook, start);
+        var secondResponse = mvc.perform(post("/api/plans/replan-proposals")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "requestId", UUID.randomUUID()))))
+                .andExpect(status().isOk())
+                .andReturn();
+        long secondProposalId = json.readTree(secondResponse.getResponse().getContentAsByteArray())
+                .path("data").path("id").asLong();
+        assertThat(secondProposalId).isNotEqualTo(firstProposalId);
+        verify(replanExplainer, times(2)).explain(any());
+
+        mvc.perform(post("/api/plans/proposals/{id}/confirm", firstProposalId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(user)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(2))
+                .andExpect(jsonPath("$.data.startDate").value(start.toString()))
+                .andExpect(jsonPath("$.data.endDate").value(start.plusDays(6).toString()))
+                .andExpect(jsonPath("$.data.items.length()").isNotEmpty());
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM reading_plans WHERE id = ?",
+                String.class, basePlanId)).isEqualTo("SUPERSEDED");
+        mvc.perform(post("/api/plans/proposals/{id}/confirm", secondProposalId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(user)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Base plan version is no longer active"));
+    }
+
     private long createProposal(AuthenticatedUser user, UUID requestId) throws Exception {
         var response = mvc.perform(post("/api/plans/proposals")
                         .header(HttpHeaders.AUTHORIZATION, bearer(user))
@@ -271,19 +354,30 @@ class PlanProposalApiIntegrationTest {
     }
 
     private void seedReadyOutline(long userId, long bookId, Integer spineIndex) throws Exception {
-        String content = "x".repeat(2500);
-        SourceAnchor anchor = new SourceAnchor("Chapter one", 1, 0, content);
+        seedReadyOutline(userId, bookId, spineIndex, 1, 2500);
+    }
+
+    private void seedReadyOutline(
+            long userId, long bookId, Integer spineIndex, int chunks, int chunkCharacters)
+            throws Exception {
         jdbc.update("""
                 INSERT INTO parse_jobs (
                     user_id, book_id, status, total_chunks, embedding_model, pipeline_version
-                ) VALUES (?, ?, 'READY', 1, ?, 'test-v1')
-                """, userId, bookId, MODEL);
-        jdbc.update("""
-                INSERT INTO book_chunks (
-                    user_id, book_id, chunk_index, chapter_title, anchor_json,
-                    content, embedding, embedding_model
-                ) VALUES (?, ?, 0, 'Chapter one', CAST(? AS jsonb), ?, CAST(? AS vector), ?)
-                """, userId, bookId, json.writeValueAsString(anchor), content, VECTOR, MODEL);
+                ) VALUES (?, ?, 'READY', ?, ?, 'test-v1')
+                """, userId, bookId, chunks, MODEL);
+        for (int chunkIndex = 0; chunkIndex < chunks; chunkIndex++) {
+            String content = String.valueOf((char) ('a' + (chunkIndex % 26)))
+                    .repeat(chunkCharacters);
+            SourceAnchor anchor = new SourceAnchor(
+                    "Chapter one", 1, chunkIndex, content);
+            jdbc.update("""
+                    INSERT INTO book_chunks (
+                        user_id, book_id, chunk_index, chapter_title, anchor_json,
+                        content, embedding, embedding_model
+                    ) VALUES (?, ?, ?, 'Chapter one', CAST(? AS jsonb), ?, CAST(? AS vector), ?)
+                    """, userId, bookId, chunkIndex, json.writeValueAsString(anchor),
+                    content, VECTOR, MODEL);
+        }
         if (spineIndex != null) {
             jdbc.update("""
                     INSERT INTO reading_progress (
@@ -291,6 +385,49 @@ class PlanProposalApiIntegrationTest {
                     ) VALUES (?, ?, 'epubcfi(/6/2)', 20, ?, ?)
                     """, userId, bookId, spineIndex, OffsetDateTime.now(ZoneOffset.UTC));
         }
+    }
+
+    private long createActivePlan(long userId, long firstBook, long secondBook, LocalDate start)
+            throws Exception {
+        UserContext.setUserId(userId);
+        PlanProposal proposal = planStore.savePending(new PlanProposal.Pending(
+                UUID.randomUUID(),
+                null,
+                PlanProposal.Kind.INITIAL,
+                null,
+                null,
+                "{\"startDate\":\"" + start + "\",\"days\":7,\"dailyMinutes\":20,"
+                        + "\"selectedBookIds\":[]}",
+                "{}",
+                "Seed plan",
+                OffsetDateTime.now(ZoneOffset.UTC).plusHours(1)));
+        planStore.saveConfirmedVersion(proposal.id(), start, start.plusDays(6), 20, List.of(
+                slot(firstBook, start, 1, 20),
+                slot(firstBook, start.plusDays(1), 1, 20),
+                slot(secondBook, start.plusDays(2), 1, 20),
+                slot(firstBook, start.plusDays(3), 1, 10),
+                slot(secondBook, start.plusDays(3), 2, 10),
+                slot(firstBook, start.plusDays(4), 1, 20)));
+        long planId = planStore.active().id();
+        UserContext.clear();
+        return planId;
+    }
+
+    private ReadingPlanItem.Slot slot(
+            long bookId, LocalDate date, int position, int minutes) {
+        return new ReadingPlanItem.Slot(
+                bookId, date, 1, position - 1, 1, position, minutes, position);
+    }
+
+    private void seedSession(long userId, long bookId, LocalDate date, int minutes) {
+        LocalDateTime local = date.atTime(9, 0);
+        OffsetDateTime startedAt = local.atOffset(ZoneOffset.UTC);
+        jdbc.update("""
+                INSERT INTO reading_sessions (
+                    user_id, book_id, client_session_id, started_at, read_date,
+                    local_started_at, duration_seconds
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, userId, bookId, UUID.randomUUID(), startedAt, date, local, minutes * 60);
     }
 
     private long count(String table) {

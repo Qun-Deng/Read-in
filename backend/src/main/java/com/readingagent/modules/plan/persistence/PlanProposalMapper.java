@@ -41,6 +41,10 @@ interface PlanProposalMapper {
     PlanProposal findByRequest(
             @Param("userId") Long userId, @Param("requestId") java.util.UUID requestId);
 
+    @Select(SELECT_PROPOSAL + " AND dedup_key = #{dedupKey} AND status = 'PENDING'")
+    PlanProposal findPendingByDedupKey(
+            @Param("userId") Long userId, @Param("dedupKey") String dedupKey);
+
     // Compare the request, not a newly generated draft or a retry's expiry time.
     @Select(SELECT_PROPOSAL + """
               AND request_id = #{p.requestId} AND kind = #{p.kind}

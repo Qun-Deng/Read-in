@@ -73,6 +73,7 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | POST | `/api/profile/refresh` | Refresh evidence-backed inferred profile facets |
 | GET | `/api/profile/advice` | Return the bounded reader-profile context used by agents |
 | POST | `/api/plans/proposals` | Generate an idempotent initial reading-plan proposal |
+| POST | `/api/plans/replan-proposals` | Evaluate adherence and draft a future-only re-plan |
 | GET | `/api/plans/proposals/{proposalId}` | Return one owned proposal and its current status |
 | POST | `/api/plans/proposals/{proposalId}/confirm` | Validate and activate an owned pending proposal |
 | POST | `/api/plans/proposals/{proposalId}/reject` | Reject an owned pending proposal |
@@ -95,6 +96,7 @@ Nicknames are optional and limited to 50 characters. Password hashes are never r
 Invalid credentials return HTTP 400 with the same message for an unknown username and a wrong password.
 Missing, invalid or expired JWTs return HTTP 401. Tokens expire naturally; logout/revocation is outside this module's scope.
 Initial plans use chapter and chunk ranges because EPUB page numbers are not stable. Reading minutes and character counts are explicit estimates, and proposals are never activated without confirmation.
+Re-planning preserves past and current-day items, changes only future dates, keeps the original plan end date, and requires the base plan version to remain active when confirmed.
 
 EPUB uploads are limited to 20 MB and require `application/epub+zip`. The backend validates the ZIP signature,
 EPUB `mimetype`, `META-INF/container.xml`, and the ZIP structure before calculating a SHA-256 hash. Duplicate content

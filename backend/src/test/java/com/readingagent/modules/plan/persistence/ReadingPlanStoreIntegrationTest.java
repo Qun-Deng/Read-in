@@ -31,7 +31,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest
+@SpringBootTest(properties = "plan.replan.schedule.enabled=false")
 @Testcontainers
 class ReadingPlanStoreIntegrationTest {
     private static final LocalDate START = LocalDate.of(2026, 12, 7);
@@ -81,9 +81,9 @@ class ReadingPlanStoreIntegrationTest {
         assertThat(store.savePending(retry)).isEqualTo(proposal);
         var changed = new PlanProposal.Pending(request.requestId(), request.dedupKey(), request.kind(),
                 null, null, "{\"days\":8}", "{}", null, request.expiresAt());
-        assertCode(409, () -> store.savePending(changed));
+        assertThat(store.savePending(changed)).isEqualTo(proposal);
         var duplicate = pending(UUID.randomUUID(), "evaluation", null);
-        assertCode(409, () -> store.savePending(duplicate));
+        assertThat(store.savePending(duplicate)).isEqualTo(proposal);
 
         assertThat(store.recordRejection(proposal.id())).isTrue();
         assertThat(store.recordRejection(proposal.id())).isFalse();

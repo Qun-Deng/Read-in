@@ -2,8 +2,10 @@ package com.readingagent.modules.plan.controller;
 
 import com.readingagent.common.result.Result;
 import com.readingagent.modules.plan.model.dto.CreatePlanProposalRequest;
+import com.readingagent.modules.plan.model.dto.CreateReplanProposalRequest;
 import com.readingagent.modules.plan.model.vo.PlanProposalVO;
 import com.readingagent.modules.plan.model.vo.ReadingPlanVO;
+import com.readingagent.modules.plan.replan.PlanReplanService;
 import com.readingagent.modules.plan.service.PlanProposalService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,9 +19,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/plans")
 public class PlanController {
     private final PlanProposalService plans;
+    private final PlanReplanService replans;
 
-    public PlanController(PlanProposalService plans) {
+    public PlanController(PlanProposalService plans, PlanReplanService replans) {
         this.plans = plans;
+        this.replans = replans;
     }
 
     @PostMapping("/proposals")
@@ -31,6 +35,12 @@ public class PlanController {
     @GetMapping("/proposals/{proposalId}")
     public Result<PlanProposalVO> getProposal(@PathVariable Long proposalId) {
         return Result.success(plans.getProposal(proposalId));
+    }
+
+    @PostMapping("/replan-proposals")
+    public Result<PlanProposalVO> createReplan(
+            @Valid @RequestBody CreateReplanProposalRequest request) {
+        return Result.success(replans.createManual(request));
     }
 
     @PostMapping("/proposals/{proposalId}/confirm")

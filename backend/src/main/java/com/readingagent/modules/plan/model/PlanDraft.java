@@ -12,7 +12,8 @@ public record PlanDraft(
         boolean overCapacity,
         PlanIntensity intensity,
         List<Long> rankedBookIds,
-        List<Item> items) {
+        List<Item> items,
+        PlanDraftDiff diff) {
 
     public PlanDraft {
         rankedBookIds = List.copyOf(rankedBookIds);

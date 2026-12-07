@@ -30,7 +30,12 @@ public class PlanDraftValidator {
 
     public List<PlanBookOutlineTool.BookOutline> eligibleBooks(
             InitialPlanInput input, PlanBookOutlineTool.Snapshot outline) {
-        Set<Long> selected = new HashSet<>(input.selectedBookIds());
+        return eligibleBooks(new HashSet<>(input.selectedBookIds()), outline);
+    }
+
+    public List<PlanBookOutlineTool.BookOutline> eligibleBooks(
+            Set<Long> selectedBookIds, PlanBookOutlineTool.Snapshot outline) {
+        Set<Long> selected = new HashSet<>(selectedBookIds);
         return outline.books().stream()
                 .filter(book -> "READY".equals(book.parseStatus()))
                 .filter(book -> !book.chapters().isEmpty())

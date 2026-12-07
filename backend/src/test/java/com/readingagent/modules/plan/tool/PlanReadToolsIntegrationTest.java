@@ -35,7 +35,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest
+@SpringBootTest(properties = "plan.replan.schedule.enabled=false")
 @Testcontainers
 @Transactional
 class PlanReadToolsIntegrationTest {

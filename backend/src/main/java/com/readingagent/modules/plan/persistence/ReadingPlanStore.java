@@ -27,6 +27,9 @@ public class ReadingPlanStore {
         proposals.expireDue(userId);
         proposals.insertPending(userId, pending);
         PlanProposal stored = proposals.findMatchingRequest(userId, pending);
+        if (stored == null && pending.dedupKey() != null) {
+            stored = proposals.findPendingByDedupKey(userId, pending.dedupKey());
+        }
         if (stored == null) {
             throw new BusinessException(409, "Plan proposal conflicts with an existing request or plan");
         }
@@ -45,6 +48,13 @@ public class ReadingPlanStore {
         Long userId = currentUserId();
         proposals.expireDue(userId);
         return proposals.findByRequest(userId, requestId);
+    }
+
+    @Transactional
+    public PlanProposal findPendingProposalByDedupKey(String dedupKey) {
+        Long userId = currentUserId();
+        proposals.expireDue(userId);
+        return proposals.findPendingByDedupKey(userId, dedupKey);
     }
 
     @Transactional
@@ -92,6 +102,10 @@ public class ReadingPlanStore {
 
     public List<ReadingPlanItem> items(long planId) {
         return plans.items(currentUserId(), planId);
+    }
+
+    public List<Long> activePlanUserIdsForScheduler(int limit) {
+        return plans.activeUserIds(limit);
     }
 
     private Long currentUserId() {

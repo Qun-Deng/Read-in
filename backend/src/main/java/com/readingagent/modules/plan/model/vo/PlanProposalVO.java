@@ -1,8 +1,8 @@
 package com.readingagent.modules.plan.model.vo;
 
-import com.readingagent.modules.plan.model.InitialPlanInput;
 import com.readingagent.modules.plan.model.PlanDraft;
 import com.readingagent.modules.plan.model.PlanProposal;
+import com.readingagent.modules.plan.model.PlanProposalInput;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -13,7 +13,7 @@ public record PlanProposalVO(
         PlanProposal.Status status,
         Long basePlanId,
         Long basePlanVersion,
-        InitialPlanInput input,
+        PlanProposalInput input,
         PlanDraft draft,
         String explanation,
         OffsetDateTime expiresAt,

@@ -28,6 +28,14 @@ interface ReadingPlanMapper {
     @Select(SELECT_PLAN + " AND source_proposal_id = #{proposalId}")
     ReadingPlan findByProposal(@Param("userId") Long userId, @Param("proposalId") long proposalId);
 
+    @Select("""
+            SELECT user_id FROM reading_plans
+            WHERE status = 'ACTIVE'
+            ORDER BY user_id
+            LIMIT #{limit}
+            """)
+    List<Long> activeUserIds(@Param("limit") int limit);
+
     @Update("""
             UPDATE reading_plans SET status = 'SUPERSEDED', updated_at = statement_timestamp()
             WHERE user_id = #{userId} AND id = #{id} AND version = #{version} AND status = 'ACTIVE'
