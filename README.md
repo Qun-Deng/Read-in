@@ -25,7 +25,29 @@ cd backend
 .\mvnw.cmd spring-boot:run
 ```
 
-The server listens at `http://localhost:8080`. Flyway creates the `users` and `books` tables on first startup.
+## Run Locally (Linux / macOS)
+
+From the repository root:
+
+```bash
+docker compose up -d --wait
+export JWT_SECRET="$(openssl rand -base64 32)"
+export OPENAI_API_KEY="<your-api-key>"
+export OPENAI_BASE_URL="https://api.openai.com"
+export CHAT_MODEL="gpt-4o-mini"
+export EMBEDDING_MODEL="text-embedding-3-small"
+(cd backend && ./mvnw spring-boot:run)
+```
+
+In another terminal, start the web app at `http://localhost:5173` (Vite proxies `/api` to port 8080):
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+The server listens at `http://localhost:8080`. Flyway applies the migrations in `backend/src/main/resources/db/migration` on startup.
 Keep the same secret across restarts to preserve token validity. Never commit a real secret.
 `JWT_SECRET` is a Base64-encoded random key of at least 32 bytes; `JWT_EXPIRATION` is in seconds (default: 3600).
 
@@ -122,6 +144,10 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | POST | `/api/books/{bookId}/chat/stream` | Stream a grounded answer as authenticated SSE events |
 | GET | `/api/books/{bookId}/chat/sessions` | List the authenticated user's recent conversations for one owned book |
 | GET | `/api/books/{bookId}/chat/sessions/{sessionId}` | Return one owned conversation with messages and citations |
+| GET | `/api/echoes?bookId=&status=PENDING` | List cross-book echoes (`PENDING`, `SAVED` or `IGNORED`), optionally for one book |
+| GET | `/api/echoes/{echoId}` | Return one owned cross-book echo |
+| POST | `/api/echoes/{echoId}/save` | Keep an owned echo |
+| POST | `/api/echoes/{echoId}/ignore` | Dismiss an owned echo |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -205,6 +231,12 @@ Follow-up questions in the same chat session include at most four recent complet
 treated as untrusted data and shares the existing input-token budget with retrieved passages. Conversation reads are
 limited to the latest 20 sessions per book and the latest 100 messages per session.
 
+Creating a note publishes a domain event through the transactional outbox. A bounded read-only agent collects
+evidence from the user's other books and notes, and the model judges whether a cross-book echo is worth suggesting.
+
+`book_chunks.embedding` is declared as `vector(1536)`. Changing `EMBEDDING_MODEL` to one with a different dimension
+requires a new Flyway migration and re-indexing; `EMBEDDING_DIMENSIONS` alone only changes validation.
+
 The model API key is backend-only. Set `OPENAI_API_KEY` in the backend process environment; never expose it through
 `VITE_*` variables or collect it in the browser.
 
@@ -216,8 +248,11 @@ idempotent session reporting, summary and heatmap aggregation, cross-user denial
 With Docker running, execute from `backend`:
 
 ```powershell
-.\mvnw.cmd test
+.\mvnw.cmd test   # Windows
+./mvnw test        # Linux / macOS
 ```
+
+GitHub Actions runs the backend tests and the frontend unit tests and production build on every push and pull request.
 
 The tests use `@SpringBootTest`, MockMvc and disposable PostgreSQL and SeaweedFS Testcontainers, not local services.
 The test JWT key is generated in memory. No `JWT_SECRET` or running Compose database is required for tests.
