@@ -63,8 +63,8 @@ public interface ProfileEvidenceMapper {
                 GROUP BY book_id
             ), echo_totals AS (
                 SELECT source_book_id AS book_id, COUNT(*) AS saved_echo_count
-                FROM cross_book_echoes
-                WHERE user_id = #{userId} AND status = 'SAVED'
+                FROM knowledge_links
+                WHERE user_id = #{userId} AND removed_at IS NULL AND source_book_id <> target_book_id
                 GROUP BY source_book_id
             )
             SELECT b.id AS book_id, b.title, b.reading_status,
@@ -100,24 +100,16 @@ public interface ProfileEvidenceMapper {
             @Param("limit") int limit);
 
     @Select("""
-            SELECT e.id AS echo_id, e.relation_type, e.explanation,
+            SELECT l.id AS echo_id, l.relation_type, l.explanation,
                    source_book.title AS source_book_title,
-                   COALESCE(note_book.title, chunk_book.title) AS candidate_book_title
-            FROM cross_book_echoes e
-            JOIN reading_notes source_note
-              ON source_note.id = e.source_note_id AND source_note.user_id = e.user_id
+                   target_book.title AS candidate_book_title
+            FROM knowledge_links l
             JOIN books source_book
-              ON source_book.id = source_note.book_id AND source_book.user_id = e.user_id
-            LEFT JOIN reading_notes candidate_note
-              ON candidate_note.id = e.candidate_note_id AND candidate_note.user_id = e.user_id
-            LEFT JOIN books note_book
-              ON note_book.id = candidate_note.book_id AND note_book.user_id = e.user_id
-            LEFT JOIN book_chunks candidate_chunk
-              ON candidate_chunk.id = e.candidate_chunk_id AND candidate_chunk.user_id = e.user_id
-            LEFT JOIN books chunk_book
-              ON chunk_book.id = candidate_chunk.book_id AND chunk_book.user_id = e.user_id
-            WHERE e.user_id = #{userId} AND e.status = 'SAVED'
-            ORDER BY COALESCE(e.saved_at, e.updated_at) DESC, e.id DESC
+              ON source_book.id = l.source_book_id AND source_book.user_id = l.user_id
+            JOIN books target_book
+              ON target_book.id = l.target_book_id AND target_book.user_id = l.user_id
+            WHERE l.user_id = #{userId} AND l.removed_at IS NULL AND l.source_book_id <> l.target_book_id
+            ORDER BY l.confidence DESC NULLS LAST, l.created_at DESC, l.id DESC
             LIMIT #{limit}
             """)
     List<ProfileEchoEvidence> savedEchoes(

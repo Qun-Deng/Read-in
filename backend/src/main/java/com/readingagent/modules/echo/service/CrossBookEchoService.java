@@ -1,18 +1,8 @@
 package com.readingagent.modules.echo.service;
 
-import com.readingagent.modules.echo.model.vo.CrossBookEchoVO;
-import com.readingagent.modules.echo.model.EchoStatus;
-import java.util.List;
-
+/** Judges how a new note relates to the reader's other notes and passages, for the knowledge graph. */
 public interface CrossBookEchoService {
 
-    List<CrossBookEchoVO> evaluateForNote(Long sourceNoteId);
-
-    List<CrossBookEchoVO> list(Long bookId, EchoStatus status);
-
-    CrossBookEchoVO get(Long echoId);
-
-    CrossBookEchoVO save(Long echoId);
-
-    CrossBookEchoVO ignore(Long echoId);
+    /** @return how many new knowledge links were added. */
+    int evaluateForNote(Long sourceNoteId);
 }

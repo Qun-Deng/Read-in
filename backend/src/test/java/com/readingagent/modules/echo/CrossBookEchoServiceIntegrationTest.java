@@ -5,22 +5,16 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.common.util.JwtUtil;
 import com.readingagent.modules.echo.judge.EchoRelationJudge;
-import com.readingagent.modules.echo.mapper.CrossBookEchoMapper;
 import com.readingagent.modules.echo.model.EchoCandidate;
 import com.readingagent.modules.echo.model.EchoEvidenceBundle;
 import com.readingagent.modules.echo.model.EchoJudgement;
 import com.readingagent.modules.echo.model.EchoRelationType;
-import com.readingagent.modules.echo.model.EchoStatus;
 import com.readingagent.modules.echo.model.RelatedChunkEvidence;
 import com.readingagent.modules.echo.model.RelatedNoteEvidence;
 import com.readingagent.modules.echo.model.SourceNoteEvidence;
-import com.readingagent.modules.echo.model.vo.CrossBookEchoVO;
 import com.readingagent.modules.echo.service.CrossBookEchoService;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import io.jsonwebtoken.Jwts;
-import java.time.Duration;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -50,7 +44,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -71,7 +64,6 @@ class CrossBookEchoServiceIntegrationTest {
     }
 
     @Autowired CrossBookEchoService echoService;
-    @Autowired CrossBookEchoMapper echoMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @Autowired MockMvc mvc;
@@ -108,11 +100,8 @@ class CrossBookEchoServiceIntegrationTest {
                 new EchoJudgement("NOTE:" + weakNote, EchoRelationType.CONTRAST, "Barely related.", 0.3)));
         UserContext.setUserId(user);
 
-        List<CrossBookEchoVO> echoes = echoService.evaluateForNote(sourceNote);
-        echoService.evaluateForNote(sourceNote);
-
-        // 跨书回声 keeps cross-book suggestions only; the graph gets every confident relation.
-        assertThat(echoes).extracting(CrossBookEchoVO::status).hasSize(2);
+        assertThat(echoService.evaluateForNote(sourceNote)).isEqualTo(2);
+        assertThat(echoService.evaluateForNote(sourceNote)).isZero();
         assertThat(jdbc.queryForList("""
                 SELECT target_note_id FROM knowledge_links
                 WHERE user_id = ? AND source_note_id = ? AND origin = 'AUTO' AND removed_at IS NULL
@@ -126,86 +115,35 @@ class CrossBookEchoServiceIntegrationTest {
     }
 
     @Test
-    void judgesWhitelistedCandidatesDeduplicatesAndReviewsSuggestions() throws Exception {
+    void dropsCandidatesTheJudgeInventedAndScopesLinksToTheReader() throws Exception {
         Long user = seedUser();
         Long otherUser = seedUser();
         Long sourceBook = seedBook(user, "Systems");
         Long sourceNote = seedNote(user, sourceBook, "Feedback creates adaptation");
         Long relatedBook = seedBook(user, "Organizations");
-        Long relatedNote = seedNote(user, relatedBook, "Feedback enables organizational learning");
         Long relatedChunk = seedChunk(user, relatedBook, "Organizations learn through feedback");
-        seedBook(otherUser, "Foreign");
-        long sourceNoteId = sourceNote;
         SourceNoteEvidence source = new SourceNoteEvidence(
-                sourceNoteId, sourceBook, "Systems", "epubcfi(/6/2)", "Chapter",
-                "Feedback creates adaptation", null);
-        RelatedNoteEvidence note = new RelatedNoteEvidence(
-                relatedNote, relatedBook, "Organizations", "epubcfi(/6/4)",
-                "Learning", "Feedback enables organizational learning", null, 0.8);
+                sourceNote, sourceBook, "Systems", "epubcfi(/6/2)", "Chapter", "Feedback creates adaptation", null);
         RelatedChunkEvidence chunk = new RelatedChunkEvidence(
-                relatedChunk, relatedBook, "Organizations",
-                "Organizations learn through feedback",
+                relatedChunk, relatedBook, "Organizations", "Organizations learn through feedback",
                 new SourceAnchor("Learning", 2, 0, "Organizations learn through feedback"));
-        when(echoSkill.collect(sourceNoteId)).thenReturn(
-                new EchoEvidenceBundle(source, List.of(note), List.of(chunk)));
-        when(relationJudge.judge(org.mockito.ArgumentMatchers.eq(source),
-                anyList(), anyInt())).thenReturn(List.of(
-                new EchoJudgement("NOTE:" + relatedNote,
-                        EchoRelationType.COMPLEMENT, "Both describe feedback as learning."),
-                new EchoJudgement("CHUNK:" + relatedChunk,
-                        EchoRelationType.EXTENDS, "The chunk extends the source into organizations."),
-                new EchoJudgement("CHUNK:999999",
-                        EchoRelationType.CONTRAST, "Hallucinated candidate must be removed.")));
+        when(echoSkill.collect(sourceNote)).thenReturn(new EchoEvidenceBundle(source, List.of(), List.of(chunk)));
+        when(relationJudge.judge(org.mockito.ArgumentMatchers.eq(source), anyList(), anyInt())).thenReturn(List.of(
+                new EchoJudgement("CHUNK:" + relatedChunk, EchoRelationType.EXTENDS, "Extends into organizations.", 0.8),
+                new EchoJudgement("CHUNK:999999", EchoRelationType.CONTRAST, "Hallucinated candidate.", 0.99)));
         UserContext.setUserId(user);
 
-        List<CrossBookEchoVO> first = echoService.evaluateForNote(sourceNoteId);
-        List<CrossBookEchoVO> repeated = echoService.evaluateForNote(sourceNoteId);
+        assertThat(echoService.evaluateForNote(sourceNote)).isEqualTo(1);
+        assertThat(echoService.evaluateForNote(sourceNote)).isZero();
+        assertThat(jdbc.queryForList(
+                "SELECT target_chunk_id FROM knowledge_links WHERE user_id = ?", Long.class, user))
+                .containsExactly(relatedChunk);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM knowledge_links WHERE user_id = ?", Long.class, otherUser)).isZero();
 
-        assertThat(first).hasSize(2);
-        assertThat(first).extracting(CrossBookEchoVO::status)
-                .containsOnly(EchoStatus.PENDING);
-        assertThat(repeated).isEmpty();
-        assertThat(echoService.list(sourceBook, EchoStatus.PENDING)).hasSize(2);
-
-        CrossBookEchoVO saved = echoService.save(first.getFirst().id());
-        assertThat(saved.status()).isEqualTo(EchoStatus.SAVED);
-        assertThat(echoService.save(saved.id()).status()).isEqualTo(EchoStatus.SAVED);
-
-        CrossBookEchoVO ignored = echoService.ignore(first.get(1).id());
-        assertThat(ignored.status()).isEqualTo(EchoStatus.IGNORED);
-        assertThat(ignored.ignoredUntil()).isAfter(ignored.createdAt());
-        OffsetDateTime repeatedIgnoredUntil = echoService.ignore(ignored.id()).ignoredUntil();
-        assertThat(Math.abs(Duration.between(
-                ignored.ignoredUntil(), repeatedIgnoredUntil).toNanos()))
-                .isLessThan(1_000);
-
-        UserContext.setUserId(otherUser);
-        assertBusinessCode(() -> echoService.get(saved.id()), 404);
-        assertBusinessCode(() -> echoService.save(saved.id()), 404);
-        assertThat(echoService.list(null, EchoStatus.PENDING)).isEmpty();
-
-        mvc.perform(get("/api/echoes")
-                        .param("status", "SAVED")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(user)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(1))
-                .andExpect(jsonPath("$.data[0].status").value("SAVED"));
-        mvc.perform(get("/api/echoes")
-                        .param("status", "IGNORED")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(user)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(1))
-                .andExpect(jsonPath("$.data[0].status").value("IGNORED"));
-        mvc.perform(get("/api/echoes")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(otherUser)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data").isEmpty());
-        mvc.perform(post("/api/echoes/{echoId}/save", saved.id())
-                        .header(HttpHeaders.AUTHORIZATION, bearer(otherUser)))
+        // 跨书回声 is gone; its relations live in the knowledge graph.
+        mvc.perform(get("/api/echoes").header(HttpHeaders.AUTHORIZATION, bearer(user)))
                 .andExpect(status().isNotFound());
-        mvc.perform(post("/api/echoes/{echoId}/ignore", saved.id())
-                        .header(HttpHeaders.AUTHORIZATION, bearer(user)))
-                .andExpect(status().isConflict());
     }
 
     @Test
@@ -219,33 +157,9 @@ class CrossBookEchoServiceIntegrationTest {
         when(echoSkill.collect(note)).thenReturn(new EchoEvidenceBundle(source, List.of(), List.of()));
         UserContext.setUserId(user);
 
-        assertThat(echoService.evaluateForNote(note)).isEmpty();
+        assertThat(echoService.evaluateForNote(note)).isZero();
         verify(relationJudge, never()).judge(
                 org.mockito.ArgumentMatchers.any(), anyList(), anyInt());
-    }
-
-    @Test
-    void pendingReviewTransitionsAreConditionalAndUserScoped() {
-        Long user = seedUser();
-        Long otherUser = seedUser();
-        Long sourceBook = seedBook(user, "Source");
-        Long sourceNote = seedNote(user, sourceBook, "Source quote");
-        Long candidateBook = seedBook(user, "Candidate");
-        Long candidateNote = seedNote(user, candidateBook, "Candidate quote");
-        Long savedEcho = seedEcho(user, sourceBook, sourceNote, candidateNote, "a".repeat(64));
-        Long ignoredEcho = seedEcho(user, sourceBook, sourceNote, candidateNote, "b".repeat(64));
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-
-        assertThat(echoMapper.markSavedIfPending(savedEcho, otherUser, now)).isZero();
-        assertThat(echoMapper.markSavedIfPending(savedEcho, user, now)).isEqualTo(1);
-        assertThat(echoMapper.markIgnoredIfPending(
-                savedEcho, user, now, now.plusDays(30))).isZero();
-        assertThat(echoStatus(savedEcho)).isEqualTo("SAVED");
-
-        assertThat(echoMapper.markIgnoredIfPending(
-                ignoredEcho, user, now, now.plusDays(30))).isEqualTo(1);
-        assertThat(echoMapper.markSavedIfPending(ignoredEcho, user, now)).isZero();
-        assertThat(echoStatus(ignoredEcho)).isEqualTo("IGNORED");
     }
 
     private void assertBusinessCode(Runnable action, int code) {
@@ -292,23 +206,4 @@ class CrossBookEchoServiceIntegrationTest {
                 """, Long.class, userId, bookId, json.writeValueAsString(anchor), content, vector);
     }
 
-    private Long seedEcho(
-            Long userId,
-            Long sourceBookId,
-            Long sourceNoteId,
-            Long candidateNoteId,
-            String dedupKey) {
-        return jdbc.queryForObject("""
-                INSERT INTO cross_book_echoes (
-                    user_id, source_note_id, source_book_id, candidate_type,
-                    candidate_note_id, relation_type, explanation, status, dedup_key
-                ) VALUES (?, ?, ?, 'NOTE', ?, 'COMPLEMENT', 'Grounded comparison', 'PENDING', ?)
-                RETURNING id
-                """, Long.class, userId, sourceNoteId, sourceBookId, candidateNoteId, dedupKey);
-    }
-
-    private String echoStatus(Long echoId) {
-        return jdbc.queryForObject(
-                "SELECT status FROM cross_book_echoes WHERE id = ?", String.class, echoId);
-    }
 }

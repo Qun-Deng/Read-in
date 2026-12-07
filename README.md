@@ -148,10 +148,6 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | POST | `/api/books/{bookId}/chat/stream` | Stream a grounded answer as authenticated SSE events |
 | GET | `/api/books/{bookId}/chat/sessions` | List the authenticated user's recent conversations for one owned book |
 | GET | `/api/books/{bookId}/chat/sessions/{sessionId}` | Return one owned conversation with messages and citations |
-| GET | `/api/echoes?bookId=&status=PENDING` | List cross-book echoes (`PENDING`, `SAVED` or `IGNORED`), optionally for one book |
-| GET | `/api/echoes/{echoId}` | Return one owned cross-book echo |
-| POST | `/api/echoes/{echoId}/save` | Keep an owned echo |
-| POST | `/api/echoes/{echoId}/ignore` | Dismiss an owned echo |
 | GET | `/api/graph?bookId=&concepts=40` | 互文图谱: without `bookId`, books, the concepts they share and book-to-book relation counts; with `bookId`, that book's notes, reflections, concepts and relations (far ends included). `concepts` is 1–120 |
 | GET | `/api/notes/{noteId}/links` | Relations of one owned note, seen from that note |
 | DELETE | `/api/graph/links/{linkId}` | Remove a relation; the same pair is not suggested again |
@@ -263,8 +259,9 @@ that has not changed. New notes are also judged against the reader's other notes
 other books) and other books' passages; relations at or above `GRAPH_LINK_MIN_CONFIDENCE`
 (default 0.6) join the graph without review. A background job (`GRAPH_BACKFILL_ENABLED`,
 `GRAPH_BACKFILL_INTERVAL_MS`, `GRAPH_BACKFILL_BATCH_SIZE`) indexes sources that predate the graph
-or whose event was dead-lettered. Migration V19 carries saved and pending 跨书回声 over as
-relations, and ignored ones as removed relations.
+or whose event was dead-lettered. Migration V19 carried saved and pending 跨书回声 over as
+relations, and ignored ones as removed relations; the old `/api/echoes` endpoints are gone and
+`cross_book_echoes` is kept read-only for now.
 
 ## Tests
 

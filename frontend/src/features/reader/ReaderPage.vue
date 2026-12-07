@@ -208,6 +208,10 @@ function handleNoteDeleted(noteId: number): void {
   editingNote.value = null
 }
 
+async function jumpTo(cfi: string): Promise<void> {
+  await engine?.goTo(cfi)
+}
+
 async function goToNote(note: BookNote): Promise<void> {
   tocOpen.value = false
   await engine?.goTo(note.cfiRange)
@@ -367,6 +371,7 @@ function retry(): void {
       @close="editingNote = null"
       @updated="handleNoteUpdated"
       @deleted="handleNoteDeleted"
+      @jump="jumpTo"
     />
   </main>
 </template>

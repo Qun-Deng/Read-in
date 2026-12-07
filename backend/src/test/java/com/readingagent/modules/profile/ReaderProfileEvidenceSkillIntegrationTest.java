@@ -153,18 +153,17 @@ class ReaderProfileEvidenceSkillIntegrationTest {
             String explanation) {
         String dedup = UUID.randomUUID().toString().replace("-", "")
                 + UUID.randomUUID().toString().replace("-", "");
+        // A kept relation is an active cross-book knowledge link; a dismissed one is removed.
         return jdbc.queryForObject("""
-                INSERT INTO cross_book_echoes (
-                    user_id, source_note_id, source_book_id, candidate_type,
-                    candidate_note_id, relation_type, explanation, status, dedup_key,
-                    saved_at, ignored_at, ignored_until
-                ) SELECT ?, ?, rn.book_id, 'NOTE', ?, ?, ?, ?, ?,
-                         CASE WHEN ? = 'SAVED' THEN CURRENT_TIMESTAMP END,
-                         CASE WHEN ? = 'IGNORED' THEN CURRENT_TIMESTAMP END,
-                         CASE WHEN ? = 'IGNORED' THEN CURRENT_TIMESTAMP + INTERVAL '30 days' END
-                  FROM reading_notes rn WHERE rn.id = ? AND rn.user_id = ?
+                INSERT INTO knowledge_links (
+                    user_id, source_note_id, source_book_id, target_type, target_note_id,
+                    target_book_id, relation_type, explanation, confidence, origin, dedup_key, removed_at
+                ) SELECT ?, ?, rn.book_id, 'NOTE', ?, cn.book_id, ?, ?, 0.8, 'AUTO', ?,
+                         CASE WHEN ? = 'IGNORED' THEN CURRENT_TIMESTAMP END
+                  FROM reading_notes rn JOIN reading_notes cn ON cn.id = ?
+                  WHERE rn.id = ? AND rn.user_id = ?
                 RETURNING id
-                """, Long.class, userId, sourceNote, candidateNote, relation, explanation,
-                status, dedup, status, status, status, sourceNote, userId);
+                """, Long.class, userId, sourceNote, candidateNote, relation, explanation, dedup,
+                status, candidateNote, sourceNote, userId);
     }
 }

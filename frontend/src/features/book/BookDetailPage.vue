@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowLeft, BookOpen, Download, Feather, Highlighter, LoaderCircle, PenLine, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, BookOpen, Download, Feather, Highlighter, LoaderCircle, PenLine, Trash2, Waypoints } from 'lucide-vue-next'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -13,6 +13,7 @@ import { deleteNote, exportBookNotes, listNotes, type BookNote } from '@/feature
 import { getProgress } from '@/features/reader/readerApi'
 import ReflectionEditor from '@/features/reflection/ReflectionEditor.vue'
 import ReflectionList from '@/features/reflection/ReflectionList.vue'
+import GraphView from '@/features/graph/GraphView.vue'
 
 import { getBook } from './book-api'
 import type { ReadingStatus } from './types'
@@ -20,21 +21,23 @@ import type { ReadingStatus } from './types'
 const NOTE_PAGE_SIZE = 100
 const statusLabels: Record<ReadingStatus, string> = { UNREAD: '未读', READING: '在读', FINISHED: '已读' }
 
-type DetailTab = 'notes' | 'reflections'
+type DetailTab = 'notes' | 'reflections' | 'graph'
 const tabs = [
   { value: 'notes', label: '划线批注', icon: Highlighter },
   { value: 'reflections', label: '读后札记', icon: Feather },
+  { value: 'graph', label: '本书图谱', icon: Waypoints },
 ] as const
 
 const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
 const bookId = computed(() => Number(route.params.bookId))
-const activeTab = computed<DetailTab>(() => (route.query.tab === 'reflections' ? 'reflections' : 'notes'))
+const activeTab = computed<DetailTab>(() => (
+  route.query.tab === 'reflections' || route.query.tab === 'graph' ? route.query.tab : 'notes'))
 const writingReflection = ref(false)
 
 function selectTab(tab: DetailTab): void {
-  void router.replace({ query: { ...route.query, tab: tab === 'reflections' ? 'reflections' : undefined } })
+  void router.replace({ query: { ...route.query, tab: tab === 'notes' ? undefined : tab } })
 }
 
 async function onReflectionSaved(): Promise<void> {
@@ -175,7 +178,11 @@ async function confirmDelete(): Promise<void> {
         </button>
       </nav>
 
-      <section v-if="activeTab === 'reflections'" class="mt-6" aria-label="读后札记">
+      <section v-if="activeTab === 'graph'" class="mt-6" aria-label="本书图谱">
+        <GraphView :book-id="book.id" />
+      </section>
+
+      <section v-else-if="activeTab === 'reflections'" class="mt-6" aria-label="读后札记">
         <div class="mb-5 flex justify-end">
           <button type="button" class="focus-ring inline-flex h-9 items-center gap-2 rounded border border-[#E5E2DC] px-4 text-xs text-[#5F5C56] hover:border-[#1A1918] hover:text-[#1A1918]" @click="writingReflection = true">
             <PenLine :size="14" aria-hidden="true" />
