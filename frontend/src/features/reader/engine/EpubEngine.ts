@@ -139,25 +139,36 @@ export class EpubEngine {
     }
   }
 
+  /**
+   * Draws a highlight and returns whether it could be anchored. A stale or malformed CFI must not
+   * prevent the book from opening, so anchoring failures are reported instead of thrown.
+   * Visual styling lives in highlights.css; the fill attribute is only a fallback.
+   */
   addHighlight(
     cfiRange: string,
     color: HighlightColor,
     onClick?: (event: MouseEvent) => void,
-  ): void {
-    if (!this.rendition) return
+  ): boolean {
+    if (!this.rendition) return false
     this.removeHighlight(cfiRange)
-    this.rendition.annotations.highlight(
-      cfiRange,
-      { color },
-      (event: MouseEvent) => onClick?.(event),
-      `readin-highlight-${color.toLowerCase()}`,
-      {
-        fill: HIGHLIGHT_COLORS[color],
-        'fill-opacity': '1',
-        'mix-blend-mode': 'multiply',
-      },
-    )
+    try {
+      this.rendition.annotations.highlight(
+        cfiRange,
+        { color },
+        (event: MouseEvent) => onClick?.(event),
+        `readin-highlight-${color.toLowerCase()}`,
+        {
+          fill: HIGHLIGHT_COLORS[color],
+          'fill-opacity': '1',
+        },
+      )
+    } catch (error) {
+      this.rendition.annotations.remove(cfiRange, 'highlight')
+      console.warn('Skipped a highlight that no longer matches the book', cfiRange, error)
+      return false
+    }
     this.highlightedRanges.add(cfiRange)
+    return true
   }
 
   removeHighlight(cfiRange: string): void {
