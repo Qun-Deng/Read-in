@@ -56,7 +56,7 @@ class CrossBookEchoSkillIntegrationTest {
     }
 
     @Test
-    void gathersRelatedEvidenceOnlyFromTheUsersOtherBooks() throws Exception {
+    void gathersRelatedNotesFromTheUsersBooksAndPassagesFromOtherBooks() throws Exception {
         Long user = seedUser();
         Long otherUser = seedUser();
         Long sourceBook = seedBook(user, "Systems");
@@ -70,6 +70,8 @@ class CrossBookEchoSkillIntegrationTest {
                 "Feedback loops make complex systems adaptive",
                 "This complements the source thought");
         seedNote(user, isolatedBook, "Gardening in spring", null);
+        Long sameBookNote = seedNote(user, sourceBook,
+                "Feedback loops keep complex systems stable", null);
         seedNote(otherUser, foreignBook,
                 "Complex systems depend on feedback loops", null);
         Long relatedChunk = seedChunk(user, relatedBook,
@@ -86,9 +88,10 @@ class CrossBookEchoSkillIntegrationTest {
 
         assertThat(evidence.source().noteId()).isEqualTo(sourceNote);
         assertThat(evidence.relatedNotes()).extracting(note -> note.noteId())
-                .contains(relatedNote);
+                .contains(relatedNote, sameBookNote)
+                .doesNotContain(sourceNote);
         assertThat(evidence.relatedNotes()).extracting(note -> note.bookId())
-                .doesNotContain(sourceBook, foreignBook);
+                .doesNotContain(foreignBook);
         assertThat(evidence.relatedChunks()).extracting(chunk -> chunk.chunkId())
                 .contains(relatedChunk);
         assertThat(evidence.relatedChunks()).extracting(chunk -> chunk.bookId())
@@ -96,7 +99,7 @@ class CrossBookEchoSkillIntegrationTest {
     }
 
     @Test
-    void returnsEmptyEvidenceWhenNoOtherBookIsIndexedOrRelated() {
+    void returnsEmptyEvidenceWhenNothingElseIsIndexedOrRelated() {
         Long user = seedUser();
         Long sourceBook = seedBook(user, "Only Book");
         Long sourceNote = seedNote(

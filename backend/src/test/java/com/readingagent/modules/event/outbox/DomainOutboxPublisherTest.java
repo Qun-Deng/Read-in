@@ -53,6 +53,41 @@ class DomainOutboxPublisherTest {
         verify(outboxMapper, never()).markPublished(any(), any());
     }
 
+    @Test
+    void routesKnowledgeSourceEventsToTheKnowledgeQueue() throws Exception {
+        DomainOutboxEvent event = new DomainOutboxEvent();
+        event.setId(2L);
+        event.setEventKey("knowledge-source:note:42:x");
+        event.setEventType(com.readingagent.modules.graph.index.KnowledgeSourceSavedEvent.EVENT_TYPE);
+        event.setPayload("""
+                {"eventKey":"knowledge-source:note:42:x","sourceType":"NOTE","refId":42,"userId":7}
+                """);
+        event.setAttempts(0);
+        when(outboxMapper.findPendingDue(20)).thenReturn(List.of(event));
+
+        publisher.publishPending();
+
+        verify(producer).publish(
+                com.readingagent.modules.pipeline.config.RabbitMqNames.KNOWLEDGE_ROUTING_KEY,
+                "knowledge-source:note:42:x",
+                new com.readingagent.modules.graph.index.KnowledgeSourceSavedEvent(
+                        "knowledge-source:note:42:x",
+                        com.readingagent.modules.graph.index.KnowledgeSourceType.NOTE, 42L, 7L));
+        verify(outboxMapper).markPublished(eq(2L), any(OffsetDateTime.class));
+    }
+
+    @Test
+    void failsUnknownEventTypesWithoutPublishing() throws Exception {
+        DomainOutboxEvent event = event(3L, 0);
+        event.setEventType("SOMETHING_ELSE");
+        when(outboxMapper.findPendingDue(20)).thenReturn(List.of(event));
+
+        publisher.publishPending();
+
+        verify(outboxMapper).markFailed(eq(3L), org.mockito.ArgumentMatchers.contains("Unsupported"), any());
+        verify(producer, never()).publish(any(NoteCreatedEvent.class));
+    }
+
     private DomainOutboxEvent event(Long id, int attempts) throws Exception {
         DomainOutboxEvent event = new DomainOutboxEvent();
         event.setId(id);

@@ -62,10 +62,14 @@ chat:
   stream:
     timeout-ms: 5000
 
+graph:
+  backfill:
+    enabled: false
+
 echo:
   agent:
-    max-steps: 4
-    max-tool-calls: 3
+    max-steps: 5
+    max-tool-calls: 4
     timeout-ms: 5000
   outbox:
     enabled: false

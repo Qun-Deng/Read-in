@@ -85,6 +85,47 @@ class CrossBookEchoServiceIntegrationTest {
     }
 
     @Test
+    void writesConfidentJudgementsAsKnowledgeLinksIncludingSameBook() {
+        Long user = seedUser();
+        Long book = seedBook(user, "Systems");
+        Long otherBook = seedBook(user, "Organizations");
+        Long sourceNote = seedNote(user, book, "Feedback creates adaptation");
+        Long sameBookNote = seedNote(user, book, "Loops stabilise systems");
+        Long otherBookNote = seedNote(user, otherBook, "Organizations learn");
+        Long weakNote = seedNote(user, otherBook, "Unrelated weak note");
+        SourceNoteEvidence source = new SourceNoteEvidence(
+                sourceNote, book, "Systems", "epubcfi(/6/2)", "Chapter", "Feedback creates adaptation", null);
+        when(echoSkill.collect(sourceNote)).thenReturn(new EchoEvidenceBundle(source, List.of(
+                new RelatedNoteEvidence(sameBookNote, book, "Systems", "epubcfi(/6/6)", "Loops",
+                        "Loops stabilise systems", null, 0.5),
+                new RelatedNoteEvidence(otherBookNote, otherBook, "Organizations", "epubcfi(/6/4)", "Learning",
+                        "Organizations learn", null, 0.5),
+                new RelatedNoteEvidence(weakNote, otherBook, "Organizations", "epubcfi(/6/8)", "Other",
+                        "Unrelated weak note", null, 0.1)), List.of()));
+        when(relationJudge.judge(org.mockito.ArgumentMatchers.eq(source), anyList(), anyInt())).thenReturn(List.of(
+                new EchoJudgement("NOTE:" + sameBookNote, EchoRelationType.EXTENDS, "Loops develop feedback.", 0.9),
+                new EchoJudgement("NOTE:" + otherBookNote, EchoRelationType.COMPLEMENT, "Both on learning.", 0.75),
+                new EchoJudgement("NOTE:" + weakNote, EchoRelationType.CONTRAST, "Barely related.", 0.3)));
+        UserContext.setUserId(user);
+
+        List<CrossBookEchoVO> echoes = echoService.evaluateForNote(sourceNote);
+        echoService.evaluateForNote(sourceNote);
+
+        // 跨书回声 keeps cross-book suggestions only; the graph gets every confident relation.
+        assertThat(echoes).extracting(CrossBookEchoVO::status).hasSize(2);
+        assertThat(jdbc.queryForList("""
+                SELECT target_note_id FROM knowledge_links
+                WHERE user_id = ? AND source_note_id = ? AND origin = 'AUTO' AND removed_at IS NULL
+                """, Long.class, user, sourceNote)).containsExactlyInAnyOrder(sameBookNote, otherBookNote);
+
+        jdbc.update("UPDATE knowledge_links SET removed_at = now() WHERE target_note_id = ?", sameBookNote);
+        echoService.evaluateForNote(sourceNote);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM knowledge_links WHERE target_note_id = ? AND removed_at IS NULL
+                """, Long.class, sameBookNote)).isZero();
+    }
+
+    @Test
     void judgesWhitelistedCandidatesDeduplicatesAndReviewsSuggestions() throws Exception {
         Long user = seedUser();
         Long otherUser = seedUser();

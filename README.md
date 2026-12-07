@@ -152,6 +152,9 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | GET | `/api/echoes/{echoId}` | Return one owned cross-book echo |
 | POST | `/api/echoes/{echoId}/save` | Keep an owned echo |
 | POST | `/api/echoes/{echoId}/ignore` | Dismiss an owned echo |
+| GET | `/api/graph?bookId=&concepts=40` | 互文图谱: without `bookId`, books, the concepts they share and book-to-book relation counts; with `bookId`, that book's notes, reflections, concepts and relations (far ends included). `concepts` is 1–120 |
+| GET | `/api/notes/{noteId}/links` | Relations of one owned note, seen from that note |
+| DELETE | `/api/graph/links/{linkId}` | Remove a relation; the same pair is not suggested again |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
@@ -249,6 +252,19 @@ The model API key is backend-only. Set `OPENAI_API_KEY` in the backend process e
 
 The reading integration suite exercises EPUB upload, progress conflict resolution, automatic book status changes,
 idempotent session reporting, summary and heatmap aggregation, cross-user denial and cascading cleanup.
+
+## Knowledge Graph
+
+Every created or edited note, and every reflection, is queued through the outbox
+(`KNOWLEDGE_SOURCE_SAVED` → `knowledge.source.saved.queue`). The worker asks the chat model
+for up to five concepts, merges them with the reader's existing concepts by name or, with an
+embedding model, by similarity (`GRAPH_CONCEPT_MERGE_SIMILARITY`, default 0.9), and skips text
+that has not changed. New notes are also judged against the reader's other notes (same book and
+other books) and other books' passages; relations at or above `GRAPH_LINK_MIN_CONFIDENCE`
+(default 0.6) join the graph without review. A background job (`GRAPH_BACKFILL_ENABLED`,
+`GRAPH_BACKFILL_INTERVAL_MS`, `GRAPH_BACKFILL_BATCH_SIZE`) indexes sources that predate the graph
+or whose event was dead-lettered. Migration V19 carries saved and pending 跨书回声 over as
+relations, and ignored ones as removed relations.
 
 ## Tests
 

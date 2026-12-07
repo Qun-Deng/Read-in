@@ -15,6 +15,7 @@ import com.readingagent.modules.note.model.entity.ReadingNote;
 import com.readingagent.modules.note.model.vo.NoteExport;
 import com.readingagent.modules.note.model.vo.NoteVO;
 import com.readingagent.modules.note.model.vo.NoteWithBookVO;
+import com.readingagent.modules.graph.index.KnowledgeSourceRegistry;
 import com.readingagent.modules.note.event.NoteEventOutbox;
 import com.readingagent.modules.note.service.NoteService;
 import java.time.OffsetDateTime;
@@ -31,14 +32,17 @@ public class NoteServiceImpl implements NoteService {
     private final NoteMapper noteMapper;
     private final BookMapper bookMapper;
     private final NoteEventOutbox noteEventOutbox;
+    private final KnowledgeSourceRegistry knowledgeSources;
 
     public NoteServiceImpl(
             NoteMapper noteMapper,
             BookMapper bookMapper,
-            NoteEventOutbox noteEventOutbox) {
+            NoteEventOutbox noteEventOutbox,
+            KnowledgeSourceRegistry knowledgeSources) {
         this.noteMapper = noteMapper;
         this.bookMapper = bookMapper;
         this.noteEventOutbox = noteEventOutbox;
+        this.knowledgeSources = knowledgeSources;
     }
 
     @Override
@@ -63,6 +67,7 @@ public class NoteServiceImpl implements NoteService {
             throw new IllegalStateException("Note insert did not return an ID");
         }
         noteEventOutbox.noteCreated(note.getId(), userId);
+        knowledgeSources.noteSaved(userId, bookId, note.getId());
         return NoteVO.from(note);
     }
 
@@ -104,6 +109,7 @@ public class NoteServiceImpl implements NoteService {
     }
 
     @Override
+    @Transactional
     public NoteVO updateNote(Long noteId, UpdateNoteRequest request) {
         Long userId = currentUserId();
         if (noteId == null || noteId <= 0) {
@@ -132,6 +138,9 @@ public class NoteServiceImpl implements NoteService {
                 .eq(ReadingNote::getUserId, userId));
         if (note == null) {
             throw noteNotFound();
+        }
+        if (request.noteContent() != null) {
+            knowledgeSources.noteSaved(userId, note.getBookId(), noteId);
         }
         return NoteVO.from(note);
     }

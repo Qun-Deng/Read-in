@@ -82,6 +82,14 @@ class ReflectionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(2));
 
+        // Saving queues the reflection for concept indexing in the knowledge graph.
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM knowledge_sources WHERE reflection_id = ?", Long.class, chapterId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM domain_outbox
+                WHERE event_type = 'KNOWLEDGE_SOURCE_SAVED' AND payload ->> 'refId' = ?
+                """, Long.class, String.valueOf(chapterId))).isEqualTo(1);
+
         mvc.perform(patch("/api/reflections/{id}", chapterId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(reader))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -89,6 +97,10 @@ class ReflectionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content").value("改写后的札记"))
                 .andExpect(jsonPath("$.data.spineIndex").value(3));
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM domain_outbox
+                WHERE event_type = 'KNOWLEDGE_SOURCE_SAVED' AND payload ->> 'refId' = ?
+                """, Long.class, String.valueOf(chapterId))).isEqualTo(2);
 
         mvc.perform(delete("/api/reflections/{id}", chapterId).header(HttpHeaders.AUTHORIZATION, bearer(reader)))
                 .andExpect(status().isOk());

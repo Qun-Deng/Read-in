@@ -19,6 +19,7 @@ import com.readingagent.modules.echo.model.vo.CrossBookEchoVO;
 import com.readingagent.modules.echo.model.vo.EchoEvidenceVO;
 import com.readingagent.modules.echo.service.CrossBookEchoService;
 import com.readingagent.modules.echo.service.EchoSuggestionWriter;
+import com.readingagent.modules.graph.link.KnowledgeLinkWriter;
 import com.readingagent.modules.note.mapper.NoteMapper;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
@@ -34,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CrossBookEchoServiceImpl implements CrossBookEchoService {
     private static final int MAX_SUGGESTIONS = 3;
+    private static final int MAX_JUDGEMENTS = 5;
     private static final int IGNORE_COOLDOWN_DAYS = 30;
 
     private final CrossBookEchoSkill echoSkill;
@@ -43,6 +45,7 @@ public class CrossBookEchoServiceImpl implements CrossBookEchoService {
     private final NoteMapper noteMapper;
     private final BookChunkMapper chunkMapper;
     private final ObjectMapper objectMapper;
+    private final KnowledgeLinkWriter linkWriter;
 
     public CrossBookEchoServiceImpl(
             CrossBookEchoSkill echoSkill,
@@ -51,7 +54,8 @@ public class CrossBookEchoServiceImpl implements CrossBookEchoService {
             CrossBookEchoMapper echoMapper,
             NoteMapper noteMapper,
             BookChunkMapper chunkMapper,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            KnowledgeLinkWriter linkWriter) {
         this.echoSkill = echoSkill;
         this.relationJudge = relationJudge;
         this.suggestionWriter = suggestionWriter;
@@ -59,6 +63,7 @@ public class CrossBookEchoServiceImpl implements CrossBookEchoService {
         this.noteMapper = noteMapper;
         this.chunkMapper = chunkMapper;
         this.objectMapper = objectMapper;
+        this.linkWriter = linkWriter;
     }
 
     @Override
@@ -72,13 +77,20 @@ public class CrossBookEchoServiceImpl implements CrossBookEchoService {
         Map<String, EchoCandidate> byKey = new LinkedHashMap<>();
         candidates.forEach(candidate -> byKey.put(candidate.key(), candidate));
         List<EchoJudgement> judgements = relationJudge.judge(
-                evidence.source(), candidates, MAX_SUGGESTIONS).stream()
+                evidence.source(), candidates, MAX_JUDGEMENTS).stream()
                 .filter(judgement -> judgement != null
                         && judgement.relationType() != null
                         && byKey.containsKey(judgement.candidateKey()))
+                .limit(MAX_JUDGEMENTS)
+                .toList();
+        linkWriter.write(userId, evidence.source(), judgements, byKey);
+        // 跨书回声 keeps showing cross-book suggestions only, until the graph replaces it.
+        Long sourceBookId = evidence.source().bookId();
+        List<EchoJudgement> crossBook = judgements.stream()
+                .filter(judgement -> !sourceBookId.equals(byKey.get(judgement.candidateKey()).bookId()))
                 .limit(MAX_SUGGESTIONS)
                 .toList();
-        return suggestionWriter.write(userId, evidence.source(), judgements, byKey).stream()
+        return suggestionWriter.write(userId, evidence.source(), crossBook, byKey).stream()
                 .map(this::toVO)
                 .toList();
     }

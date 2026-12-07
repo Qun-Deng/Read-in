@@ -13,6 +13,10 @@ public final class RabbitMqNames {
     public static final String ECHO_DEAD_LETTER_EXCHANGE = "echo.events.dlx";
     public static final String ECHO_DEAD_LETTER_QUEUE = "echo.note.created.dlq";
     public static final String ECHO_DEAD_LETTER_ROUTING_KEY = "echo.note.created.dead";
+    public static final String KNOWLEDGE_QUEUE = "knowledge.source.saved.queue";
+    public static final String KNOWLEDGE_ROUTING_KEY = "knowledge.source.saved";
+    public static final String KNOWLEDGE_DEAD_LETTER_QUEUE = "knowledge.source.saved.dlq";
+    public static final String KNOWLEDGE_DEAD_LETTER_ROUTING_KEY = "knowledge.source.saved.dead";
 
     private RabbitMqNames() {
     }

@@ -37,9 +37,10 @@ public class CrossBookNoteSearchTool
         if (input.limit() < 1 || input.limit() > 20) {
             throw new BusinessException("Echo note limit must be between 1 and 20");
         }
-        return noteMapper.findRecentOtherBookNotes(
-                        userId, input.sourceNoteId(), input.sourceBookId(), CANDIDATE_LIMIT)
-                .stream()
+        var recent = input.sameBook()
+                ? noteMapper.findRecentSameBookNotes(userId, input.sourceNoteId(), input.sourceBookId(), CANDIDATE_LIMIT)
+                : noteMapper.findRecentOtherBookNotes(userId, input.sourceNoteId(), input.sourceBookId(), CANDIDATE_LIMIT);
+        return recent.stream()
                 .map(note -> new RelatedNoteEvidence(
                         note.id(),
                         note.bookId(),
