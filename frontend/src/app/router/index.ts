@@ -53,6 +53,12 @@ export const router = createRouter({
         : { path: '/settings', query: {}, hash: '#preferences' }),
     },
     {
+      path: '/books/:bookId(\\d+)',
+      name: 'book',
+      component: () => import('@/features/book/BookDetailPage.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/read/:bookId',
       name: 'reader',
       component: () => import('@/features/reader/ReaderPage.vue'),

@@ -55,11 +55,11 @@ export function createNote(bookId: number, payload: CreateNotePayload): Promise<
   })
 }
 
-export function listNotes(bookId: number): Promise<PageResult<BookNote>> {
+export function listNotes(bookId: number, page = 1, size = 100): Promise<PageResult<BookNote>> {
   return apiRequest({
     method: 'GET',
     url: `/books/${bookId}/notes`,
-    params: { page: 1, size: 100 },
+    params: { page, size },
   })
 }
 
