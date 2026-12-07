@@ -36,15 +36,15 @@ onBeforeUnmount(() => dialog.value?.close())
     <div class="flex h-full min-h-0 flex-col">
       <header class="flex shrink-0 items-center justify-between gap-3 border-b border-[#E5E2DC] px-5 py-4">
         <div class="min-w-0">
-          <h2 id="companion-heading" class="font-serif text-2xl">AI 伴读</h2>
+          <h2 id="companion-heading" class="font-serif text-2xl">伴读助手<span class="ml-2 align-middle font-sans text-[11px] text-[#8C8881]">本书模式</span></h2>
           <p class="mt-1 truncate text-xs text-[#7A7770]">{{ chapterTitle || '当前章节' }}</p>
         </div>
-        <button type="button" class="focus-ring grid size-9 shrink-0 place-items-center" aria-label="关闭 AI 伴读" @click="emit('close')">
+        <button type="button" class="focus-ring grid size-9 shrink-0 place-items-center" aria-label="关闭伴读助手" @click="emit('close')">
           <X :size="18" aria-hidden="true" />
         </button>
       </header>
 
-      <div class="grid shrink-0 grid-cols-2 border-b border-[#E5E2DC]" role="tablist" aria-label="AI 伴读模式">
+      <div class="grid shrink-0 grid-cols-2 border-b border-[#E5E2DC]" role="tablist" aria-label="伴读助手功能">
         <button
           type="button"
           role="tab"

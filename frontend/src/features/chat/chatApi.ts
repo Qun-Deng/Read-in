@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/vue-query'
 
-import { ApiError } from '@/shared/api/api-error'
-import { apiRequest, http } from '@/shared/api/http'
+import { apiRequest } from '@/shared/api/http'
+import { postEventStream } from '@/shared/api/eventStream'
 
 export interface ChatCitation {
   label: string
@@ -90,7 +90,7 @@ export function chatConversationQuery(bookId: number, sessionId: number) {
   })
 }
 
-export async function streamBookChat(
+export function streamBookChat(
   bookId: number,
   request: ChatStreamRequest,
   signal: AbortSignal,
@@ -99,37 +99,14 @@ export async function streamBookChat(
     onText: (text: string) => void
   },
 ): Promise<ChatStreamDone> {
-  const { data } = await http.post<ReadableStream<Uint8Array>>(
+  return postEventStream<ChatStreamDone>(
     `/books/${bookId}/chat/stream`,
     request,
-    {
-      adapter: 'fetch',
-      responseType: 'stream',
-      headers: { Accept: 'text/event-stream' },
-      signal,
-      timeout: 100_000,
+    { signal, interruptedMessage: '书籍对话意外中断' },
+    (event, payload) => {
+      if (event === 'meta') handlers.onMeta(payload)
+      if (event === 'token') handlers.onText(payload.text)
+      return event === 'done' ? payload : undefined
     },
   )
-  const reader = data.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  try {
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) throw new ApiError('书籍对话意外中断')
-      const frames = (buffer + decoder.decode(value, { stream: true })).split(/\r?\n\r?\n/)
-      buffer = frames.pop()!
-      for (const frame of frames) {
-        const event = frame.match(/^event: *(\w+)/m)?.[1]
-        if (!event) continue
-        const payload = JSON.parse(frame.match(/^data: *(.*)$/m)?.[1] ?? '')
-        if (event === 'meta') handlers.onMeta(payload)
-        if (event === 'token') handlers.onText(payload.text)
-        if (event === 'error') throw new ApiError(payload.message, payload.code)
-        if (event === 'done') return payload
-      }
-    }
-  } finally {
-    await reader.cancel()
-  }
 }
