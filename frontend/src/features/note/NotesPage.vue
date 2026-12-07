@@ -5,6 +5,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
 import AppSidebar from '@/shared/components/AppSidebar.vue'
+import PageHeader from '@/shared/components/PageHeader.vue'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 import { listBooks } from '@/features/book/book-api'
 import type { HighlightColor } from '@/features/reader/engine/EpubEngine'
@@ -152,16 +153,10 @@ onBeforeUnmount(() => {
     <AppSidebar active="notes" stats-available />
 
     <section class="min-w-0 flex-1 overflow-y-auto">
-      <div class="mx-auto max-w-[1120px] px-12 py-11">
-        <header class="flex items-end justify-between border-b border-[#E5E2DC] pb-7">
-          <div>
-            <p class="text-[10px] tracking-[0.2em] text-[#8C8881]">MARGINALIA</p>
-            <h1 class="mt-3 font-serif text-[42px] leading-none">全部笔记</h1>
-          </div>
-          <p class="pb-1 text-sm text-[#7A7770]">共 {{ total }} 条</p>
-        </header>
+      <div class="mx-auto max-w-[1120px] px-12 py-8">
+        <PageHeader eyebrow="MARGINALIA" title="全部笔记">共 {{ total }} 条</PageHeader>
 
-        <section class="mt-7 flex items-center gap-6 border-b border-[#E5E2DC] pb-4" aria-label="笔记筛选">
+        <section class="mt-5 flex items-center gap-6 border-b border-[#E5E2DC] pb-4" aria-label="笔记筛选">
           <label class="relative min-w-0 max-w-[280px] flex-1">
             <span class="sr-only">搜索笔记</span>
             <Search class="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-[#8C8881]" :size="17" aria-hidden="true" />
@@ -233,11 +228,11 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-else>
-          <div class="mt-7 grid gap-5 md:grid-cols-2" :class="{ 'opacity-70': notesQuery.isFetching.value }">
-            <article v-for="note in notes" :key="note.id" class="relative border border-[#E5E2DC] bg-[#FCFBF9] p-5" :style="{ borderLeftColor: highlightSwatch(note.color), borderLeftWidth: '2px' }">
+          <div class="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3" :class="{ 'opacity-70': notesQuery.isFetching.value }">
+            <article v-for="note in notes" :key="note.id" class="relative flex flex-col rounded border border-[#E5E2DC] bg-[#FCFBF9] p-4" :style="{ borderLeftColor: highlightSwatch(note.color), borderLeftWidth: '2px' }">
               <div class="flex items-start justify-between gap-4">
-                <span class="text-[10px] tracking-[0.12em] text-[#8C8881]">{{ note.chapterTitle || '未知章节' }}</span>
-                <div class="flex items-center gap-1">
+                <span class="truncate pt-1 text-[10px] tracking-[0.12em] text-[#8C8881]">{{ note.chapterTitle || '未知章节' }}</span>
+                <div class="-mr-1.5 -mt-1 flex shrink-0 items-center">
                   <button
                     type="button"
                     class="focus-ring grid size-7 place-items-center text-[#9A968F] hover:text-[#1A1918]"
@@ -253,19 +248,21 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
               </div>
-              <blockquote class="mt-4 line-clamp-4 font-serif text-[18px] leading-7 text-[#2C2A28]">{{ note.quoteText }}</blockquote>
-              <p v-if="note.noteContent" class="mt-3 line-clamp-3 text-xs leading-6 text-[#7A7770]">{{ note.noteContent }}</p>
-              <div class="mt-5 flex items-end justify-between gap-4 border-t border-[#E5E2DC] pt-3">
-                <div class="min-w-0">
-                  <p class="truncate text-[10px] text-[#7A7770]">《{{ note.bookTitle }}》</p>
-                  <time class="mt-1 block text-[10px] text-[#9A968F]" :datetime="note.createdAt">{{ formatDate(note.createdAt) }}</time>
+              <blockquote class="mt-2 line-clamp-4 font-serif text-[15px] leading-[1.75] text-[#2C2A28]">{{ note.quoteText }}</blockquote>
+              <p v-if="note.noteContent" class="mt-2 line-clamp-2 text-xs leading-5 text-[#7A7770]">{{ note.noteContent }}</p>
+              <div class="mt-auto pt-3">
+                <div class="flex items-end justify-between gap-4 border-t border-[#E5E2DC] pt-2.5">
+                  <div class="min-w-0">
+                    <p class="truncate text-[10px] text-[#7A7770]">《{{ note.bookTitle }}》</p>
+                    <time class="mt-1 block text-[10px] text-[#9A968F]" :datetime="note.createdAt">{{ formatDate(note.createdAt) }}</time>
+                  </div>
+                  <RouterLink
+                    :to="{ name: 'reader', params: { bookId: note.bookId }, query: { cfi: note.cfiRange } }"
+                    class="focus-ring shrink-0 text-xs text-[#5F5C56] underline underline-offset-4 hover:text-[#1A1918]"
+                  >
+                    查看原文
+                  </RouterLink>
                 </div>
-                <RouterLink
-                  :to="{ name: 'reader', params: { bookId: note.bookId }, query: { cfi: note.cfiRange } }"
-                  class="focus-ring shrink-0 text-xs text-[#5F5C56] underline underline-offset-4 hover:text-[#1A1918]"
-                >
-                  查看原文
-                </RouterLink>
               </div>
             </article>
           </div>

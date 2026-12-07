@@ -17,6 +17,7 @@ import TocDrawer from './components/TocDrawer.vue'
 import { useProgressSync } from './hooks/useProgressSync'
 import { useReadingTimer } from './hooks/useReadingTimer'
 import { useReaderPreferences } from './useReaderPreferences'
+import './engine/highlights.css'
 
 const route = useRoute()
 const router = useRouter()
@@ -27,6 +28,7 @@ const requestedSpine = Number.isInteger(requestedSpineValue) && requestedSpineVa
   ? requestedSpineValue
   : null
 const viewer = ref<HTMLElement | null>(null)
+const highlightGradientIds = ['readin-hl-yellow', 'readin-hl-blue', 'readin-hl-green', 'readin-hl-red'] as const
 const loading = ref(true)
 const errorMessage = ref('')
 const bookTitle = ref('阅读器')
@@ -212,7 +214,21 @@ function retry(): void {
 </script>
 
 <template>
-  <main class="flex h-[100dvh] flex-col overflow-hidden text-[#1A1918] transition-colors" :style="{ backgroundColor }">
+  <main
+    class="flex h-[100dvh] flex-col overflow-hidden transition-colors"
+    :class="theme === 'night' ? 'text-[#E8E4DB]' : 'text-[#1A1918]'"
+    :style="{ backgroundColor }"
+    :data-reader-theme="theme"
+  >
+    <svg class="readin-hl-gradients pointer-events-none absolute size-0" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient v-for="color in highlightGradientIds" :id="color" :key="color" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0.4" stop-opacity="0" />
+          <stop offset="0.4" />
+          <stop offset="1" />
+        </linearGradient>
+      </defs>
+    </svg>
     <ReaderTopBar
       :book-title="bookTitle"
       :percentage="percentage"
@@ -241,7 +257,14 @@ function retry(): void {
         <div class="max-w-sm text-center">
           <p class="font-serif text-2xl">这本书暂时无法打开</p>
           <p class="mt-3 text-sm text-[#7A7770]">{{ errorMessage }}</p>
-          <button type="button" class="focus-ring mt-6 rounded bg-[#1A1918] px-5 py-2.5 text-sm text-white" @click="retry">重试</button>
+          <button
+            type="button"
+            class="focus-ring mt-6 rounded px-5 py-2.5 text-sm"
+            :class="theme === 'night' ? 'bg-[#E8E4DB] text-[#18181B]' : 'bg-[#1A1918] text-white'"
+            @click="retry"
+          >
+            重试
+          </button>
         </div>
       </div>
 

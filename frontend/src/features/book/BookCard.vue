@@ -77,7 +77,7 @@ onBeforeUnmount(removeDocumentListeners)
 </script>
 
 <template>
-  <article class="book-card group relative flex min-h-[218px] flex-col border border-[#E5E2DC] p-5 text-[#1A1918]">
+  <article class="book-card group relative flex min-h-[148px] flex-col border border-[#E5E2DC] p-4 text-[#1A1918]">
     <RouterLink
       :to="{ name: 'reader', params: { bookId: book.id } }"
       class="focus-ring absolute inset-0 z-0 rounded"
@@ -86,12 +86,12 @@ onBeforeUnmount(removeDocumentListeners)
     />
 
     <div class="pointer-events-none relative z-10 flex items-start justify-between">
-      <BookOpen :size="20" :stroke-width="1.35" class="text-[#7A7770]" aria-hidden="true" />
+      <BookOpen :size="16" :stroke-width="1.35" class="mt-1 text-[#7A7770]" aria-hidden="true" />
       <div ref="menuRoot" class="pointer-events-auto relative">
         <button
           ref="trigger"
           type="button"
-          class="focus-ring flex h-7 items-center gap-1.5 rounded-full border border-[#E5E2DC] bg-[#FCFBF9] px-2.5 text-[10px] tracking-[0.08em] text-[#7A7770] hover:text-[#1A1918]"
+          class="focus-ring flex h-6 items-center gap-1 rounded-full border border-[#E5E2DC] bg-[#FCFBF9] px-2.5 text-[10px] tracking-[0.08em] text-[#7A7770] hover:text-[#1A1918]"
           :disabled="updating"
           :aria-label="`更改《${book.title}》的阅读状态`"
           aria-haspopup="menu"
@@ -107,7 +107,7 @@ onBeforeUnmount(removeDocumentListeners)
           v-if="menuOpen"
           role="menu"
           :aria-label="`《${book.title}》操作`"
-          class="absolute right-0 top-9 z-30 w-40 rounded border border-[#D8D4CC] bg-[#FCFBF9] p-1.5 text-left"
+          class="absolute right-0 top-8 z-30 w-40 rounded border border-[#D8D4CC] bg-[#FCFBF9] p-1.5 text-left"
           @pointerdown.stop
         >
           <p class="px-2.5 pb-1 pt-1.5 text-[10px] tracking-[0.12em] text-[#9A968F]">阅读状态</p>
@@ -137,15 +137,15 @@ onBeforeUnmount(removeDocumentListeners)
       </div>
     </div>
 
-    <div class="pointer-events-none relative z-10 mt-9">
-      <h2 class="line-clamp-2 font-serif text-[23px] leading-[1.2]">{{ book.title }}</h2>
-      <p class="mt-3 truncate text-xs text-[#8C8881]">{{ book.author || '作者未录入' }}</p>
+    <div class="pointer-events-none relative z-10 mt-4">
+      <h2 class="line-clamp-2 font-serif text-[18px] leading-[1.3]">{{ book.title }}</h2>
+      <p class="mt-1.5 truncate text-xs text-[#8C8881]">{{ book.author || '作者未录入' }}</p>
     </div>
 
-    <div class="pointer-events-none relative z-10 mt-auto flex items-end justify-between gap-4 pt-7 text-[11px] text-[#8C8881]">
+    <div class="pointer-events-none relative z-10 mt-auto flex items-end justify-between gap-4 pt-4 text-[11px] text-[#8C8881]">
       <span>{{ formatFileSize(book.fileSize) }}</span>
       <ArrowUpRight
-        :size="16"
+        :size="14"
         :stroke-width="1.4"
         class="transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
         aria-hidden="true"

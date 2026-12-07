@@ -14,6 +14,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { listBooks } from '@/features/book/book-api'
 import { ApiError } from '@/shared/api/api-error'
 import AppSidebar from '@/shared/components/AppSidebar.vue'
+import PageHeader from '@/shared/components/PageHeader.vue'
 
 import {
   ignoreEcho,
@@ -141,16 +142,10 @@ async function runAction(echo: CrossBookEcho, action: EchoAction): Promise<void>
         </nav>
       </header>
 
-      <div class="mx-auto max-w-[1120px] px-5 py-8 md:px-8 md:py-11 lg:px-12">
-        <header class="flex items-end justify-between gap-6 border-b border-[#E5E2DC] pb-7">
-          <div>
-            <p class="text-[10px] tracking-[0.2em] text-[#8C8881]">CROSS-BOOK ECHOES</p>
-            <h1 class="mt-3 font-serif text-[42px] leading-none">跨书回声</h1>
-          </div>
-          <p class="pb-1 text-sm text-[#7A7770]">共 {{ echoes.length }} 条</p>
-        </header>
+      <div class="mx-auto max-w-[1120px] px-5 py-6 md:px-8 md:py-8 lg:px-12">
+        <PageHeader eyebrow="CROSS-BOOK ECHOES" title="跨书回声">共 {{ echoes.length }} 条</PageHeader>
 
-        <section class="mt-7 flex flex-wrap items-center gap-5 border-b border-[#E5E2DC] pb-4" aria-label="回声筛选">
+        <section class="mt-5 flex flex-wrap items-center gap-5 border-b border-[#E5E2DC] pb-4" aria-label="回声筛选">
           <div class="flex items-center gap-6" role="tablist" aria-label="回声状态">
             <button
               v-for="tab in tabs"
