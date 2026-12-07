@@ -9,6 +9,7 @@ import com.readingagent.modules.echo.tool.CrossBookNoteSearchInput;
 import com.readingagent.modules.echo.tool.CrossBookNoteSearchTool;
 import com.readingagent.modules.echo.tool.SourceNoteInput;
 import com.readingagent.modules.echo.tool.SourceNoteTool;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Service;
 public class CrossBookEchoSkill {
     private static final int NOTE_EVIDENCE_LIMIT = 6;
     private static final int CHUNK_EVIDENCE_LIMIT = 6;
+    private static final int SAME_BOOK_NOTE_LIMIT = 4;
 
     private final SourceNoteTool sourceNoteTool;
     private final CrossBookNoteSearchTool noteSearchTool;
@@ -26,8 +28,8 @@ public class CrossBookEchoSkill {
             SourceNoteTool sourceNoteTool,
             CrossBookNoteSearchTool noteSearchTool,
             CrossBookChunkSearchTool chunkSearchTool,
-            @Value("${echo.agent.max-steps:4}") int maxSteps,
-            @Value("${echo.agent.max-tool-calls:3}") int maxToolCalls,
+            @Value("${echo.agent.max-steps:5}") int maxSteps,
+            @Value("${echo.agent.max-tool-calls:4}") int maxToolCalls,
             @Value("${echo.agent.timeout-ms:20000}") long timeoutMs) {
         this.sourceNoteTool = sourceNoteTool;
         this.noteSearchTool = noteSearchTool;
@@ -44,8 +46,12 @@ public class CrossBookEchoSkill {
                 source.chapterTitle() == null ? "" : source.chapterTitle());
         var notes = run.call(noteSearchTool,
                 new CrossBookNoteSearchInput(query, source.noteId(), source.bookId(), NOTE_EVIDENCE_LIMIT));
+        var sameBookNotes = run.call(noteSearchTool,
+                new CrossBookNoteSearchInput(query, source.noteId(), source.bookId(), SAME_BOOK_NOTE_LIMIT, true));
         var chunks = run.call(chunkSearchTool,
                 new CrossBookChunkSearchInput(query, source.bookId(), CHUNK_EVIDENCE_LIMIT));
-        return new EchoEvidenceBundle(source, notes, chunks);
+        var allNotes = new java.util.ArrayList<>(notes);
+        allNotes.addAll(sameBookNotes);
+        return new EchoEvidenceBundle(source, List.copyOf(allNotes), chunks);
     }
 }

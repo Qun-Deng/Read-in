@@ -63,8 +63,8 @@ chat:
 
 echo:
   agent:
-    max-steps: ${ECHO_AGENT_MAX_STEPS:4}
-    max-tool-calls: ${ECHO_AGENT_MAX_TOOL_CALLS:3}
+    max-steps: ${ECHO_AGENT_MAX_STEPS:5}
+    max-tool-calls: ${ECHO_AGENT_MAX_TOOL_CALLS:4}
     timeout-ms: ${ECHO_AGENT_TIMEOUT_MS:20000}
   outbox:
     enabled: ${ECHO_OUTBOX_ENABLED:true}
@@ -73,6 +73,17 @@ echo:
     confirm-timeout-ms: ${ECHO_OUTBOX_CONFIRM_TIMEOUT_MS:5000}
   worker:
     enabled: ${ECHO_WORKER_ENABLED:true}
+graph:
+  link:
+    # Judged relations at or above this confidence join the knowledge graph without review.
+    min-confidence: ${GRAPH_LINK_MIN_CONFIDENCE:0.6}
+  concept:
+    # Cosine similarity at which a new concept is merged into an existing one.
+    merge-similarity: ${GRAPH_CONCEPT_MERGE_SIMILARITY:0.9}
+  backfill:
+    enabled: ${GRAPH_BACKFILL_ENABLED:true}
+    interval-ms: ${GRAPH_BACKFILL_INTERVAL_MS:300000}
+    batch-size: ${GRAPH_BACKFILL_BATCH_SIZE:20}
 
 profile:
   evidence:

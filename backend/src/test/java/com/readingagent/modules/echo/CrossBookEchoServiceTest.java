@@ -30,7 +30,8 @@ class CrossBookEchoServiceTest {
     private final BookChunkMapper chunkMapper = mock(BookChunkMapper.class);
     private final CrossBookEchoServiceImpl service = new CrossBookEchoServiceImpl(
             echoSkill, relationJudge, suggestionWriter, echoMapper,
-            noteMapper, chunkMapper, new ObjectMapper());
+            noteMapper, chunkMapper, new ObjectMapper(),
+            mock(com.readingagent.modules.graph.link.KnowledgeLinkWriter.class));
 
     @AfterEach
     void clearUser() {
