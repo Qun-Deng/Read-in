@@ -64,6 +64,7 @@ describe('NotesPage', () => {
       records: [{
         id: 7,
         title: 'The Reading Life',
+        author: null,
         fileName: 'reading.epub',
         fileSize: 1000,
         status: 'READING',

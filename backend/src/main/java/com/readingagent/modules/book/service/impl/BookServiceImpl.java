@@ -72,6 +72,7 @@ public class BookServiceImpl implements BookService {
         Book book = new Book();
         book.setUserId(userId);
         book.setTitle(epub.title());
+        book.setAuthor(epub.author());
         book.setOriginalFilename(epub.originalFilename());
         book.setObjectKey(objectKey);
         book.setFileHash(epub.fileHash());

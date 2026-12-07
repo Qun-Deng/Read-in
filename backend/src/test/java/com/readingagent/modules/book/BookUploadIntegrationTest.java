@@ -98,6 +98,7 @@ class BookUploadIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.title").value("Upload test"))
+                .andExpect(jsonPath("$.data.author").value("Test Author"))
                 .andExpect(jsonPath("$.data.status").value("UNREAD"))
                 .andExpect(jsonPath("$.data.objectKey").doesNotExist())
                 .andExpect(jsonPath("$.data.fileHash").doesNotExist());
@@ -165,8 +166,8 @@ class BookUploadIntegrationTest {
                   </rootfiles>
                 </container>
                 """;
-        String opf = "<package><metadata><dc:title xmlns:dc=\"http://purl.org/dc/elements/1.1/\">"
-                + title + "</dc:title></metadata></package>";
+        String opf = "<package><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>"
+                + title + "</dc:title><dc:creator>Test Author</dc:creator></metadata></package>";
         try (ByteArrayOutputStream output = new ByteArrayOutputStream();
              ZipOutputStream zip = new ZipOutputStream(output)) {
             writeStored(zip, "mimetype", "application/epub+zip".getBytes(StandardCharsets.US_ASCII));
