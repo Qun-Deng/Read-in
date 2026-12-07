@@ -38,6 +38,12 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/profile',
+      name: 'profile',
+      component: () => import('@/features/profile/AgentProfilePage.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/read/:bookId',
       name: 'reader',
       component: () => import('@/features/reader/ReaderPage.vue'),

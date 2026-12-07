@@ -21,7 +21,7 @@ const navItems = computed(() => [
   { key: 'notes' as const, label: '全部笔记', icon: NotebookPen, to: '/notes', enabled: true },
   { key: 'echoes' as const, label: '跨书回声', icon: Waves, to: '/echoes', enabled: true },
   { key: 'stats' as const, label: '阅读统计', icon: ChartColumn, to: '/stats', enabled: props.statsAvailable },
-  { key: 'profile' as const, label: '画像与计划', icon: UserRound, to: null, enabled: false },
+  { key: 'profile' as const, label: '画像与计划', icon: UserRound, to: '/profile', enabled: true },
 ])
 </script>
 
