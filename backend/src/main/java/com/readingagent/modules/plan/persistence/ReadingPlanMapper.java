@@ -89,4 +89,29 @@ interface ReadingPlanMapper {
             ORDER BY i.scheduled_date, i.position
             """)
     List<ReadingPlanItem> items(@Param("userId") Long userId, @Param("planId") long planId);
+
+    @Select("""
+            SELECT i.id, i.plan_id, i.book_id, i.scheduled_date, i.start_spine_index,
+                   i.start_chunk_index, i.end_spine_index, i.end_chunk_index,
+                   i.planned_minutes, i.position, i.status, b.title AS book_title
+            FROM reading_plan_items i
+            LEFT JOIN books b ON b.id = i.book_id AND b.user_id = i.user_id
+            WHERE i.user_id = #{userId} AND i.id = #{itemId}
+            """)
+    ReadingPlanItem findOwnedItem(
+            @Param("userId") Long userId, @Param("itemId") long itemId);
+
+    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+    @Select(value = """
+            UPDATE reading_plan_items i
+            SET status = #{status}
+            FROM reading_plans p
+            WHERE i.user_id = #{userId} AND i.id = #{itemId}
+              AND p.user_id = i.user_id AND p.id = i.plan_id AND p.status = 'ACTIVE'
+            RETURNING i.id
+            """, affectData = true)
+    Long updateActiveStatus(
+            @Param("userId") Long userId,
+            @Param("itemId") long itemId,
+            @Param("status") ReadingPlanItem.Status status);
 }

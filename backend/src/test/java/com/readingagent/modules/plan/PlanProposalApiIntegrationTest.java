@@ -49,6 +49,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -314,6 +315,63 @@ class PlanProposalApiIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, bearer(user)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("Base plan version is no longer active"));
+    }
+
+    @Test
+    void updatesOnlyOwnedItemsInTheActivePlanVersion() throws Exception {
+        AuthenticatedUser owner = registerAndLogin("plan_item_owner");
+        AuthenticatedUser other = registerAndLogin("plan_item_other");
+        long firstBook = seedBook(owner.id(), "Plan item one", "READING");
+        long secondBook = seedBook(owner.id(), "Plan item two", "READING");
+        LocalDate start = LocalDate.now();
+        long planId = createActivePlan(owner.id(), firstBook, secondBook, start);
+        Long itemId = jdbc.queryForObject("""
+                SELECT id FROM reading_plan_items
+                WHERE user_id = ? AND plan_id = ?
+                ORDER BY scheduled_date, position LIMIT 1
+                """, Long.class, owner.id(), planId);
+
+        mvc.perform(patch("/api/plan-items/{id}", itemId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("status", "COMPLETED"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(itemId))
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"));
+        mvc.perform(patch("/api/plan-items/{id}", itemId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("status", "COMPLETED"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"));
+        mvc.perform(patch("/api/plan-items/{id}", itemId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(other))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("status", "SKIPPED"))))
+                .andExpect(status().isNotFound());
+        mvc.perform(patch("/api/plan-items/{id}", itemId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("status", "UNKNOWN"))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/plan-items/{id}", 9_999_999)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("status", "SKIPPED"))))
+                .andExpect(status().isNotFound());
+
+        jdbc.update("""
+                UPDATE reading_plans SET status = 'SUPERSEDED'
+                WHERE user_id = ? AND id = ?
+                """, owner.id(), planId);
+        mvc.perform(patch("/api/plan-items/{id}", itemId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("status", "SKIPPED"))))
+                .andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("""
+                SELECT status FROM reading_plan_items WHERE user_id = ? AND id = ?
+                """, String.class, owner.id(), itemId)).isEqualTo("COMPLETED");
     }
 
     private long createProposal(AuthenticatedUser user, UUID requestId) throws Exception {

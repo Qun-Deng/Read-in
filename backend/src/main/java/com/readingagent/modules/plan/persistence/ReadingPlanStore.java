@@ -104,6 +104,24 @@ public class ReadingPlanStore {
         return plans.items(currentUserId(), planId);
     }
 
+    @Transactional
+    public ReadingPlanItem updateActiveItemStatus(
+            long itemId, ReadingPlanItem.Status status) {
+        Long userId = currentUserId();
+        Long updatedId = plans.updateActiveStatus(userId, itemId, status);
+        ReadingPlanItem item = plans.findOwnedItem(userId, itemId);
+        if (updatedId == null) {
+            if (item == null) {
+                throw new BusinessException(404, "Plan item not found");
+            }
+            throw new BusinessException(409, "Only active plan items can be updated");
+        }
+        if (item == null) {
+            throw new IllegalStateException("Updated plan item disappeared");
+        }
+        return item;
+    }
+
     public List<Long> activePlanUserIdsForScheduler(int limit) {
         return plans.activeUserIds(limit);
     }

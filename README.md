@@ -79,6 +79,7 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | POST | `/api/plans/proposals/{proposalId}/reject` | Reject an owned pending proposal |
 | GET | `/api/plans/active` | Return the authenticated user's active plan |
 | GET | `/api/plans/{planId}` | Return one owned plan and its reading items |
+| PATCH | `/api/plan-items/{itemId}` | Set one ACTIVE-plan item to `PLANNED`, `COMPLETED` or `SKIPPED` |
 | POST | `/api/books/{bookId}/notes` | Create a private note on an owned book |
 | GET | `/api/books/{bookId}/notes` | Page through private notes for an owned book |
 | GET | `/api/books/{bookId}/notes/export` | Download one book's notes as UTF-8 Markdown |
