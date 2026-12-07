@@ -199,7 +199,7 @@ async function refreshInferred(): Promise<void> {
             <Plus :size="14" aria-hidden="true" />
             新增偏好
           </button>
-          <RouterLink to="/stats" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
+          <RouterLink to="/progress?tab=stats" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
             <ChartColumn :size="14" aria-hidden="true" />
             阅读统计
           </RouterLink>
