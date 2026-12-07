@@ -45,7 +45,7 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
             JOIN books b ON b.id = c.book_id AND b.user_id = c.user_id
             JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
             WHERE c.user_id = #{userId}
-              AND c.book_id != #{sourceBookId}
+              <if test="sourceBookId != null">AND c.book_id != #{sourceBookId}</if>
               AND c.embedding_model = #{model}
               AND j.status = 'READY'
               AND j.embedding_model = #{model}

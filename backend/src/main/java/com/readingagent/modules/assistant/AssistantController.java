@@ -1,0 +1,70 @@
+package com.readingagent.modules.assistant;
+
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.result.Result;
+import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.assistant.model.AssistantQuestionRequest;
+import com.readingagent.modules.assistant.model.vo.AssistantConversationVO;
+import com.readingagent.modules.assistant.model.vo.AssistantSessionVO;
+import com.readingagent.modules.assistant.service.AssistantConversationStore;
+import com.readingagent.modules.assistant.service.AssistantStreamService;
+import jakarta.validation.Valid;
+import java.time.DateTimeException;
+import java.time.ZoneId;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+/** 伴读助手: questions about the whole library, answered with citations to notes, reflections and passages. */
+@RestController
+@RequestMapping("/api/assistant")
+public class AssistantController {
+    private final AssistantStreamService streamService;
+    private final AssistantConversationStore store;
+    private final ZoneId defaultZone;
+
+    public AssistantController(
+            AssistantStreamService streamService,
+            AssistantConversationStore store,
+            @Value("${reading.default-zone:Asia/Shanghai}") String defaultZone) {
+        this.streamService = streamService;
+        this.store = store;
+        this.defaultZone = ZoneId.of(defaultZone);
+    }
+
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter stream(
+            @Valid @RequestBody AssistantQuestionRequest request,
+            @RequestParam(required = false) String tz) {
+        return streamService.start(UserContext.getUserId(), request, zone(tz));
+    }
+
+    @GetMapping("/sessions")
+    public Result<List<AssistantSessionVO>> sessions() {
+        return Result.success(store.sessions(UserContext.getUserId()));
+    }
+
+    @GetMapping("/sessions/{sessionId}")
+    public Result<AssistantConversationVO> conversation(@PathVariable Long sessionId) {
+        return Result.success(store.conversation(UserContext.getUserId(), sessionId));
+    }
+
+    private ZoneId zone(String tz) {
+        if (tz == null || tz.isBlank()) {
+            return defaultZone;
+        }
+        try {
+            return ZoneId.of(tz);
+        } catch (DateTimeException exception) {
+            throw new BusinessException("tz must be a valid IANA time zone");
+        }
+    }
+}
