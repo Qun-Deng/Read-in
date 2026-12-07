@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('manages profile preferences and creates an active reading plan', async ({ page }, info) => {
+test('manages preferences in settings and creates an active reading plan', async ({ page }, info) => {
   await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
 
   let profile = {
@@ -183,8 +183,11 @@ test('manages profile preferences and creates an active reading plan', async ({ 
     return route.fulfill({ json: { code: 200, message: 'ok', data: activePlan } })
   })
 
+  // The legacy profile URL lands on the preferences section of settings.
   await page.goto('/profile')
-  await expect(page.getByRole('heading', { name: '画像与计划' })).toBeVisible()
+  await expect(page).toHaveURL(/\/settings#preferences$/)
+  await expect(page.getByRole('heading', { name: '个人设置', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '阅读偏好' })).toBeVisible()
   await expect(page.getByText('你最近更常在晚间集中阅读')).toBeVisible()
 
   await page.getByRole('button', { name: '新增偏好' }).click()
@@ -196,7 +199,9 @@ test('manages profile preferences and creates an active reading plan', async ({ 
   await scrollContentTop()
   await page.screenshot({ path: info.outputPath('profile.png'), scale: 'css' })
 
-  await page.getByRole('tab', { name: '阅读计划' }).click()
+  await page.goto('/profile?tab=plan')
+  await expect(page).toHaveURL(/\/plan$/)
+  await expect(page.getByRole('heading', { name: '阅读计划', level: 1 })).toBeVisible()
   await expect(page.getByRole('heading', { name: '还没有进行中的阅读计划' })).toBeVisible()
   await page.getByRole('button', { name: '生成计划' }).click()
   await page.getByRole('checkbox').check()
@@ -218,6 +223,6 @@ test('manages profile preferences and creates an active reading plan', async ({ 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await scrollContentTop()
   await page.screenshot({ path: info.outputPath('active-plan.png'), scale: 'css' })
-  await page.getByRole('tab', { name: '读者画像' }).click()
+  await page.goto('/settings')
   await expect(page.getByText('城市生活')).toBeVisible()
 })
