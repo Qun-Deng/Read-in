@@ -1,16 +1,29 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
   ArrowUpRight,
   ChartColumn,
   LoaderCircle,
+  Pencil,
+  Plus,
+  Trash2,
   UserRound,
   Waves,
 } from 'lucide-vue-next'
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
-import { profileQuery } from './profileApi'
+import ConfirmModal from '@/shared/components/ConfirmModal.vue'
+import PreferenceEditor from './PreferenceEditor.vue'
+import {
+  createPreference,
+  deletePreference,
+  profileQuery,
+  updatePreference,
+  type PreferencePayload,
+  type ProfileFacet,
+  type ReaderProfile,
+} from './profileApi'
 import {
   confidencePercent,
   EVIDENCE_TYPE_LABELS,
@@ -26,11 +39,95 @@ const {
   isPending,
   refetch,
 } = useQuery(profileQuery())
+const queryClient = useQueryClient()
+const editorOpen = ref(false)
+const editingFacet = ref<ProfileFacet | null>(null)
+const saving = ref(false)
+const formError = ref('')
+const deleteTarget = ref<ProfileFacet | null>(null)
+const deleting = ref(false)
+const deleteError = ref('')
+const notice = ref('')
 const errorMessage = computed(() => (
   error.value instanceof ApiError
     ? error.value.message
     : '读者画像暂时无法加载'
 ))
+
+function apiMessage(cause: unknown, fallback: string): string {
+  if (!(cause instanceof ApiError)) return fallback
+  if (cause.code === 0) return '网络连接中断，请稍后重试'
+  if (cause.code === 404) return '这条偏好已不存在'
+  if (cause.code === 409 && /equivalent profile preference/i.test(cause.message)) {
+    return '相同类型、内容和态度已经存在'
+  }
+  return cause.message || fallback
+}
+
+function openCreate(): void {
+  editingFacet.value = null
+  formError.value = ''
+  editorOpen.value = true
+}
+
+function openEdit(facet: ProfileFacet): void {
+  editingFacet.value = facet
+  formError.value = ''
+  editorOpen.value = true
+}
+
+function closeEditor(): void {
+  if (saving.value) return
+  editorOpen.value = false
+  editingFacet.value = null
+  formError.value = ''
+}
+
+async function savePreference(payload: PreferencePayload): Promise<void> {
+  if (saving.value) return
+  saving.value = true
+  formError.value = ''
+  notice.value = ''
+  try {
+    if (editingFacet.value) {
+      await updatePreference(editingFacet.value.id, payload)
+      notice.value = '偏好已更新'
+    } else {
+      await createPreference(payload)
+      notice.value = '偏好已添加'
+    }
+    await queryClient.invalidateQueries({ queryKey: ['reader-profile'] })
+    await refetch()
+    editorOpen.value = false
+    editingFacet.value = null
+  } catch (cause) {
+    formError.value = apiMessage(cause, '偏好保存失败，请稍后重试')
+  } finally {
+    saving.value = false
+  }
+}
+
+function requestDelete(facet: ProfileFacet): void {
+  deleteTarget.value = facet
+  deleteError.value = ''
+  notice.value = ''
+}
+
+async function confirmDelete(): Promise<void> {
+  if (!deleteTarget.value || deleting.value) return
+  deleting.value = true
+  deleteError.value = ''
+  try {
+    const updated = await deletePreference(deleteTarget.value.id)
+    queryClient.setQueryData<ReaderProfile>(['reader-profile'], updated)
+    deleteTarget.value = null
+    notice.value = '偏好已删除'
+  } catch (cause) {
+    deleteError.value = apiMessage(cause, '删除失败，请稍后重试')
+  } finally {
+    deleting.value = false
+  }
+}
 </script>
 
 <template>
@@ -60,17 +157,25 @@ const errorMessage = computed(() => (
             画像版本 {{ profile.version }} · {{ formatProfileDate(profile.updatedAt) }}
           </p>
         </div>
-        <RouterLink to="/stats" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
-          <ChartColumn :size="14" aria-hidden="true" />
-          阅读统计
-        </RouterLink>
+        <div class="flex items-center gap-4">
+          <button type="button" class="focus-ring inline-flex h-9 items-center gap-2 rounded bg-[#1A1918] px-4 text-xs text-white" @click="openCreate">
+            <Plus :size="14" aria-hidden="true" />
+            新增偏好
+          </button>
+          <RouterLink to="/stats" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
+            <ChartColumn :size="14" aria-hidden="true" />
+            阅读统计
+          </RouterLink>
+        </div>
       </div>
+
+      <p v-if="notice" class="mt-4 border-l-2 border-[#1A1918] pl-3 text-xs text-[#7A7770]" role="status">{{ notice }}</p>
 
       <div v-if="profile.explicitPreferences.length" class="mt-5 border-t border-[#E5E2DC]">
         <article
           v-for="facet in profile.explicitPreferences"
           :key="facet.id"
-          class="grid gap-2 border-b border-[#E5E2DC] py-4 sm:grid-cols-[120px_minmax(0,1fr)_72px] sm:items-center"
+          class="grid gap-3 border-b border-[#E5E2DC] py-4 sm:grid-cols-[110px_minmax(0,1fr)_60px_auto] sm:items-center"
         >
           <p class="text-[11px] tracking-[0.08em] text-[#8C8881]">{{ FACET_TYPE_LABELS[facet.type] }}</p>
           <p class="min-w-0 break-words font-serif text-xl">{{ facet.value }}</p>
@@ -80,15 +185,43 @@ const errorMessage = computed(() => (
           >
             {{ STANCE_LABELS[facet.stance] }}
           </span>
+          <div class="flex items-center gap-1 sm:justify-end">
+            <button
+              type="button"
+              class="focus-ring grid size-8 place-items-center text-[#8C8881] hover:text-[#1A1918]"
+              :aria-label="`编辑偏好 ${facet.value}`"
+              @click="openEdit(facet)"
+            >
+              <Pencil :size="14" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              class="focus-ring grid size-8 place-items-center text-[#9A968F] hover:text-[#8B4940]"
+              :aria-label="`删除偏好 ${facet.value}`"
+              @click="requestDelete(facet)"
+            >
+              <Trash2 :size="14" aria-hidden="true" />
+            </button>
+          </div>
         </article>
       </div>
-      <div v-else class="mt-6 flex items-start gap-3 border-l-2 border-[#D8D4CC] pl-4">
+      <div v-else-if="!editorOpen" class="mt-6 flex items-start gap-3 border-l-2 border-[#D8D4CC] pl-4">
         <UserRound class="mt-0.5 shrink-0 text-[#8C8881]" :size="18" aria-hidden="true" />
         <div>
           <p class="text-sm">还没有明确偏好</p>
           <p class="mt-1 text-xs leading-5 text-[#7A7770]">可以从主题、类型或阅读目标开始补充。</p>
         </div>
       </div>
+
+      <PreferenceEditor
+        v-if="editorOpen"
+        :key="editingFacet?.id ?? 'new'"
+        :initial="editingFacet"
+        :busy="saving"
+        :server-error="formError"
+        @submit="savePreference"
+        @cancel="closeEditor"
+      />
     </section>
 
     <section class="mt-8" aria-labelledby="inferred-profile-heading">
@@ -154,4 +287,15 @@ const errorMessage = computed(() => (
       </div>
     </section>
   </template>
+
+  <ConfirmModal
+    :open="Boolean(deleteTarget)"
+    title="删除这条偏好？"
+    :description="deleteTarget ? `“${deleteTarget.value}”将不再作为明确偏好参与画像与计划。` : ''"
+    confirm-label="删除"
+    :busy="deleting"
+    :error="deleteError"
+    @cancel="deleteTarget = null"
+    @confirm="confirmDelete"
+  />
 </template>

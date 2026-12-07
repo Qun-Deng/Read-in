@@ -47,10 +47,42 @@ export interface ReaderProfile {
   updatedAt: string | null
 }
 
+export interface PreferencePayload {
+  type: ProfileFacetType
+  value: string
+  stance: ProfileStance
+}
+
 export function getProfile(): Promise<ReaderProfile> {
   return apiRequest({
     method: 'GET',
     url: '/profile',
+  })
+}
+
+export function createPreference(payload: PreferencePayload): Promise<ProfileFacet> {
+  return apiRequest({
+    method: 'POST',
+    url: '/profile/preferences',
+    data: payload,
+  })
+}
+
+export function updatePreference(
+  facetId: number,
+  payload: PreferencePayload,
+): Promise<ProfileFacet> {
+  return apiRequest({
+    method: 'PUT',
+    url: `/profile/preferences/${facetId}`,
+    data: payload,
+  })
+}
+
+export function deletePreference(facetId: number): Promise<ReaderProfile> {
+  return apiRequest({
+    method: 'DELETE',
+    url: `/profile/preferences/${facetId}`,
   })
 }
 
