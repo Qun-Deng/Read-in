@@ -1,0 +1,47 @@
+/*
+ * Reader highlights are SVG marks drawn by epub.js above the page iframe, in the host document.
+ * Each <g> carries a `readin-highlight-<color>` class; the gradients are defined once in ReaderPage.
+ *
+ * The fill is a highlighter band over the lower part of each line box, so glyph tops stay crisp.
+ * Rect geometry is left untouched because epub.js hit-tests clicks against the rect bounds.
+ */
+.readin-highlight-yellow,
+.readin-highlight-blue,
+.readin-highlight-green,
+.readin-highlight-red {
+  mix-blend-mode: multiply;
+}
+
+.readin-highlight-yellow { fill: url(#readin-hl-yellow); }
+.readin-highlight-blue { fill: url(#readin-hl-blue); }
+.readin-highlight-green { fill: url(#readin-hl-green); }
+.readin-highlight-red { fill: url(#readin-hl-red); }
+
+.readin-highlight-yellow rect,
+.readin-highlight-blue rect,
+.readin-highlight-green rect,
+.readin-highlight-red rect {
+  rx: 2px;
+}
+
+.readin-hl-gradients #readin-hl-yellow { --readin-hl: rgb(240 200 72 / 0.62); }
+.readin-hl-gradients #readin-hl-blue { --readin-hl: rgb(104 155 208 / 0.42); }
+.readin-hl-gradients #readin-hl-green { --readin-hl: rgb(108 178 128 / 0.44); }
+.readin-hl-gradients #readin-hl-red { --readin-hl: rgb(216 108 108 / 0.40); }
+
+/* On the dark theme multiply would vanish into the background; lighten with muted tones instead. */
+[data-reader-theme='night'] .readin-highlight-yellow,
+[data-reader-theme='night'] .readin-highlight-blue,
+[data-reader-theme='night'] .readin-highlight-green,
+[data-reader-theme='night'] .readin-highlight-red {
+  mix-blend-mode: screen;
+}
+
+[data-reader-theme='night'] .readin-hl-gradients #readin-hl-yellow { --readin-hl: rgb(150 118 30 / 0.75); }
+[data-reader-theme='night'] .readin-hl-gradients #readin-hl-blue { --readin-hl: rgb(52 92 140 / 0.80); }
+[data-reader-theme='night'] .readin-hl-gradients #readin-hl-green { --readin-hl: rgb(50 108 68 / 0.80); }
+[data-reader-theme='night'] .readin-hl-gradients #readin-hl-red { --readin-hl: rgb(136 58 58 / 0.80); }
+
+.readin-hl-gradients stop {
+  stop-color: var(--readin-hl);
+}
