@@ -14,6 +14,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { ApiError } from '@/shared/api/api-error'
 import type { PageResult } from '@/shared/types/api'
 import AppSidebar from '@/shared/components/AppSidebar.vue'
+import PageHeader from '@/shared/components/PageHeader.vue'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 
 import { deleteBook, listBooks, updateBookStatus, uploadBook } from './book-api'
@@ -268,16 +269,10 @@ onBeforeUnmount(() => {
     <AppSidebar active="bookshelf" stats-available />
 
     <section class="min-w-0 flex-1 overflow-y-auto">
-      <div class="mx-auto max-w-[1120px] px-12 py-11">
-        <header class="flex items-end justify-between border-b border-[#E5E2DC] pb-7">
-          <div>
-            <p class="text-[10px] tracking-[0.2em] text-[#8C8881]">YOUR LIBRARY</p>
-            <h1 class="mt-3 font-serif text-[42px] leading-none">我的书架</h1>
-          </div>
-          <p class="pb-1 text-sm text-[#7A7770]">共 {{ total }} 本</p>
-        </header>
+      <div class="mx-auto max-w-[1120px] px-12 py-8">
+        <PageHeader eyebrow="YOUR LIBRARY" title="我的书架">共 {{ total }} 本</PageHeader>
 
-        <section class="mt-7 flex items-center gap-8 border-b border-[#E5E2DC] pb-4" aria-label="书架筛选">
+        <section class="mt-5 flex items-center gap-8 border-b border-[#E5E2DC] pb-4" aria-label="书架筛选">
           <label class="relative min-w-0 max-w-[320px] flex-1">
             <span class="sr-only">搜索书名</span>
             <Search class="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-[#8C8881]" :size="17" aria-hidden="true" />
@@ -372,7 +367,7 @@ onBeforeUnmount(() => {
 
         <template v-else>
           <div
-            class="mt-7 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3"
+            class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
             :class="{ 'opacity-70': booksQuery.isFetching.value }"
             :aria-busy="booksQuery.isFetching.value"
           >

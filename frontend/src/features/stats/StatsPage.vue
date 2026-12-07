@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
 import AppSidebar from '@/shared/components/AppSidebar.vue'
+import PageHeader from '@/shared/components/PageHeader.vue'
 import ReadingPatterns from './ReadingPatterns.vue'
 
 import {
@@ -58,14 +59,14 @@ function tooltip(seconds: number, date: string): string {
     <AppSidebar class="max-md:hidden" active="stats" stats-available />
 
     <section class="min-w-0 flex-1 overflow-y-auto">
-      <div class="mx-auto max-w-[1120px] px-5 py-6 sm:px-8 lg:px-12 lg:py-11">
-        <header class="border-b border-[#E5E2DC] pb-5">
-          <RouterLink to="/" class="focus-ring mb-5 flex items-center gap-2 text-sm md:hidden">
-            <ArrowLeft :size="16" /> 我的书架
-          </RouterLink>
-          <p class="text-[10px] tracking-[0.2em] text-[#8C8881]">READING TIME</p>
-          <h1 class="mt-3 font-serif text-3xl leading-none sm:text-[42px]">阅读统计</h1>
-        </header>
+      <div class="mx-auto max-w-[1120px] px-5 py-6 sm:px-8 lg:px-12 lg:py-8">
+        <PageHeader eyebrow="READING TIME" title="阅读统计">
+          <template #leading>
+            <RouterLink to="/" class="focus-ring mb-5 flex items-center gap-2 text-sm md:hidden">
+              <ArrowLeft :size="16" /> 我的书架
+            </RouterLink>
+          </template>
+        </PageHeader>
 
         <div v-if="summaryQuery.isPending.value || heatmapQuery.isPending.value" class="grid min-h-[520px] place-items-center" role="status">
           <LoaderCircle class="animate-spin text-[#7A7770]" :size="24" aria-hidden="true" />

@@ -4,6 +4,7 @@ import { CalendarDays, UserRound } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 
 import AppSidebar from '@/shared/components/AppSidebar.vue'
+import PageHeader from '@/shared/components/PageHeader.vue'
 
 import PlanPanel from '@/features/plan/PlanPanel.vue'
 import ProfilePanel from './ProfilePanel.vue'
@@ -38,14 +39,8 @@ function selectTab(tab: ProfileTab): void {
         </nav>
       </header>
 
-      <div class="mx-auto max-w-[1120px] px-5 py-7 sm:px-8 lg:px-12 lg:py-11">
-        <header class="flex flex-wrap items-end justify-between gap-5 border-b border-[#E5E2DC] pb-7">
-          <div>
-            <p class="text-[10px] tracking-[0.2em] text-[#8C8881]">READER AGENT</p>
-            <h1 class="mt-3 font-serif text-[36px] leading-none sm:text-[42px]">画像与计划</h1>
-          </div>
-          <p class="pb-1 text-xs text-[#7A7770]">版本、证据与下一步安排</p>
-        </header>
+      <div class="mx-auto max-w-[1120px] px-5 py-6 sm:px-8 lg:px-12 lg:py-8">
+        <PageHeader eyebrow="READER AGENT" title="画像与计划">版本、证据与下一步安排</PageHeader>
 
         <nav class="mt-5 flex items-center gap-7 border-b border-[#E5E2DC]" role="tablist" aria-label="画像与计划">
           <button
