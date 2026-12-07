@@ -114,6 +114,10 @@ plan:
       initial-delay-ms: ${PLAN_REPLAN_SCHEDULE_INITIAL_DELAY_MS:60000}
       batch-size: ${PLAN_REPLAN_SCHEDULE_BATCH_SIZE:20}
 
+reading:
+  # Fallback reader time zone when a stats request omits ?tz= (the web client always sends it).
+  default-zone: ${READING_DEFAULT_ZONE:Asia/Shanghai}
+
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.
   secret: ${JWT_SECRET}

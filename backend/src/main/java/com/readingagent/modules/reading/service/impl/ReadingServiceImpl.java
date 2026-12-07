@@ -26,6 +26,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
@@ -130,9 +131,10 @@ public class ReadingServiceImpl implements ReadingService {
     }
 
     @Override
-    public ReadingStatsVO getStats() {
+    public ReadingStatsVO getStats(ZoneId zone) {
         Long userId = currentUserId();
-        ReadingStatsVO stats = sessionMapper.selectSummary(userId, LocalDate.now());
+        // read_date is the reader's local calendar day, so "today" must be too.
+        ReadingStatsVO stats = sessionMapper.selectSummary(userId, LocalDate.now(zone));
         if (stats == null) {
             return new ReadingStatsVO(0L, 0L, 0L);
         }
@@ -140,12 +142,12 @@ public class ReadingServiceImpl implements ReadingService {
     }
 
     @Override
-    public List<DailyReadingVO> getHeatmap(int days) {
+    public List<DailyReadingVO> getHeatmap(int days, ZoneId zone) {
         if (days < 1 || days > 365) {
             throw new BusinessException("days must be between 1 and 365");
         }
         Long userId = currentUserId();
-        LocalDate endDate = LocalDate.now();
+        LocalDate endDate = LocalDate.now(zone);
         LocalDate startDate = endDate.minusDays(days - 1L);
         return sessionMapper.selectDailyTotals(userId, startDate, endDate);
     }

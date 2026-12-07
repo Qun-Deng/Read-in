@@ -69,6 +69,32 @@ class ReadingStatsIntegrationTest {
     @MockitoBean StreamingAnswerGenerator generator;
 
     @Test
+    void computesTodayInTheRequestedTimeZone() throws Exception {
+        AuthenticatedUser user = registerAndLogin("stats_tz_" + shortId());
+        Long book = seedBook(user.id(), "Zone book");
+        // UTC+14 and UTC-12 are always on different calendar days.
+        ZoneId east = ZoneId.of("Pacific/Kiritimati");
+        ZoneId west = ZoneId.of("Etc/GMT+12");
+        reportSession(user.token(), book, OffsetDateTime.now(east).minusMinutes(1), 240);
+
+        mvc.perform(get("/api/reading/stats/summary").param("tz", east.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.todaySeconds").value(240));
+        mvc.perform(get("/api/reading/stats/summary").param("tz", west.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.todaySeconds").value(0));
+        mvc.perform(get("/api/reading/stats/heatmap").param("days", "1").param("tz", east.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].date").value(LocalDate.now(east).toString()));
+        mvc.perform(get("/api/reading/stats/summary").param("tz", "Mars/Olympus")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token()))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void aggregatesOnlyCurrentUsersSessionsAndBuildsAscendingHeatmap() throws Exception {
         AuthenticatedUser userA = registerAndLogin("stats_a_" + shortId());
         AuthenticatedUser userB = registerAndLogin("stats_b_" + shortId());
