@@ -79,9 +79,9 @@ onBeforeUnmount(removeDocumentListeners)
 <template>
   <article class="book-card group relative flex min-h-[148px] flex-col border border-[#E5E2DC] p-4 text-[#1A1918]">
     <RouterLink
-      :to="{ name: 'reader', params: { bookId: book.id } }"
+      :to="{ name: 'book', params: { bookId: book.id } }"
       class="focus-ring absolute inset-0 z-0 rounded"
-      :aria-label="`打开《${book.title}》`"
+      :aria-label="`查看《${book.title}》`"
       data-testid="book-link"
     />
 
@@ -144,12 +144,20 @@ onBeforeUnmount(removeDocumentListeners)
 
     <div class="pointer-events-none relative z-10 mt-auto flex items-end justify-between gap-4 pt-4 text-[11px] text-[#8C8881]">
       <span>{{ formatFileSize(book.fileSize) }}</span>
-      <ArrowUpRight
-        :size="14"
-        :stroke-width="1.4"
-        class="transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-        aria-hidden="true"
-      />
+      <RouterLink
+        :to="{ name: 'reader', params: { bookId: book.id } }"
+        class="focus-ring pointer-events-auto -m-1.5 inline-flex items-center gap-1 rounded p-1.5 text-[#7A7770] hover:text-[#1A1918]"
+        :aria-label="`阅读《${book.title}》`"
+        data-testid="book-read-link"
+      >
+        阅读
+        <ArrowUpRight
+          :size="14"
+          :stroke-width="1.4"
+          class="transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+          aria-hidden="true"
+        />
+      </RouterLink>
     </div>
   </article>
 </template>
