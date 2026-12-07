@@ -7,3 +7,4 @@
 *.iml
 *.log
 .DS_Store
+infra/demo/.generated/

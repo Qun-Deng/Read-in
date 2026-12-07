@@ -28,6 +28,35 @@ The server listens at `http://localhost:8080`. Flyway creates the `users` and `b
 Keep the same secret across restarts to preserve token validity. Never commit a real secret.
 `JWT_SECRET` is a Base64-encoded random key of at least 32 bytes; `JWT_EXPIRATION` is in seconds (default: 3600).
 
+## Full Stack Container
+
+The default Compose services remain local PostgreSQL, SeaweedFS and RabbitMQ. The `full` profile additionally builds
+the backend and frontend containers and serves the SPA and `/api` from one origin.
+
+```powershell
+Copy-Item .env.example .env
+# Set real JWT_SECRET, OPENAI_API_KEY and storage credentials in .env.
+docker compose --profile full up -d --build
+```
+
+The web app is available at `http://localhost:5173` and the API at `http://localhost:8080`.
+Override `WEB_PORT` or `BACKEND_PORT` if either port is occupied.
+The production frontend reads EPUBs through the authenticated `/api/books/{id}/file` endpoint, so browser access to
+the private S3 endpoint and S3 CORS are not required.
+
+## Demo Data
+
+With the full backend and an OpenAI key configured, seed the portfolio demo account:
+
+```powershell
+.\infra\demo\seed-demo.ps1
+```
+
+The script creates or reuses `demo_reader`, uploads two small EPUBs, waits for indexing, records reading sessions and
+notes, refreshes the profile, generates a weekly reflection, and confirms an initial plan when no active plan exists.
+Cross-book Echo generation may continue in the background. The demo password is `demo_reader_123`; change it in the
+script if the demo account will be reachable beyond a local environment.
+
 The Compose defaults are for local development only and expose PostgreSQL only on `127.0.0.1`.
 Override `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` as needed.
 Set matching environment variables in the shell that starts Compose and Spring Boot. A Compose `.env` file is not automatically loaded by Spring Boot.
@@ -115,6 +144,7 @@ remains available for retry; successful repeated deletes return 404.
 Download URLs are generated on demand with the configured 15-minute lifetime and are never stored in PostgreSQL.
 The configured S3 endpoint must also be reachable from the reader's browser for the signed URL to work.
 The reader also has an authenticated same-origin EPUB stream endpoint so the browser does not depend on S3 CORS.
+The production frontend uses this endpoint; local development keeps the Vite storage proxy for fast browser testing.
 
 Reading progress stores an opaque EPUB CFI and completion percentage. Concurrent updates use client timestamps
 for last-write-wins conflict resolution. A positive percentage moves `UNREAD` books to `READING`, while 99% or more

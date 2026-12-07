@@ -1,4 +1,4 @@
-import { apiRequest } from '@/shared/api/http'
+import { apiRequest, http } from '@/shared/api/http'
 import { getStoredToken } from '@/shared/api/token'
 
 interface DownloadUrlResponse {
@@ -39,6 +39,14 @@ export async function getDownloadUrl(bookId: number): Promise<string> {
     url: `/books/${bookId}/url`,
   })
   return toSameOriginStorageUrl(response.url)
+}
+
+export async function getBookFile(bookId: number): Promise<Blob> {
+  const response = await http.get<Blob>(`/books/${bookId}/file`, {
+    responseType: 'blob',
+    timeout: 120_000,
+  })
+  return response.data
 }
 
 export function getBookInfo(bookId: number): Promise<ReaderBook> {

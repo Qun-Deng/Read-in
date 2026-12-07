@@ -8,7 +8,7 @@ import { useParsePolling } from '@/features/book/useParsePolling'
 import AiCompanionDrawer from '@/features/chat/AiCompanionDrawer.vue'
 
 import { EpubEngine, type ReaderTheme, type RelocateEvent, type SelectionEvent, type TocItem } from './engine/EpubEngine'
-import { getBookInfo, getDownloadUrl, getProgress } from './readerApi'
+import { getBookFile, getBookInfo, getDownloadUrl, getProgress } from './readerApi'
 import { listNotes, type BookNote } from '@/features/note/noteApi'
 import HighlightPopover from './components/HighlightPopover.vue'
 import HighlightEditor from './components/HighlightEditor.vue'
@@ -43,6 +43,7 @@ let engine: EpubEngine | null = null
 let unsubscribeRelocate: (() => void) | null = null
 let unsubscribeSelect: (() => void) | null = null
 let unsubscribeContentPointer: (() => void) | null = null
+let bookObjectUrl: string | null = null
 
 const { theme, fontPx, setTheme, setFontPx } = useReaderPreferences()
 const parsePolling = useParsePolling(bookId)
@@ -69,12 +70,18 @@ onMounted(async () => {
   }
 
   try {
-    const [url, book, progress, notesPage] = await Promise.all([
-      getDownloadUrl(bookId),
+    const [book, progress, notesPage] = await Promise.all([
       getBookInfo(bookId),
       getProgress(bookId).catch(() => null),
       listNotes(bookId).catch(() => null),
     ])
+    let url: string
+    if (import.meta.env.DEV) {
+      url = await getDownloadUrl(bookId)
+    } else {
+      bookObjectUrl = URL.createObjectURL(await getBookFile(bookId))
+      url = bookObjectUrl
+    }
     bookTitle.value = book.title
     percentage.value = Number(progress?.progressPercent ?? 0)
     const nextEngine = new EpubEngine()
@@ -118,6 +125,8 @@ onBeforeUnmount(() => {
   unsubscribeContentPointer?.()
   engine?.destroy()
   engine = null
+  if (bookObjectUrl) URL.revokeObjectURL(bookObjectUrl)
+  bookObjectUrl = null
 })
 
 function openCompanion() {
