@@ -7,6 +7,7 @@ import com.readingagent.modules.plan.model.ReadingPlan;
 import com.readingagent.modules.plan.model.ReadingPlanItem;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,6 +38,13 @@ public class ReadingPlanStore {
         Long userId = currentUserId();
         proposals.expireDue(userId);
         return proposals.find(userId, proposalId);
+    }
+
+    @Transactional
+    public PlanProposal findProposalByRequest(UUID requestId) {
+        Long userId = currentUserId();
+        proposals.expireDue(userId);
+        return proposals.findByRequest(userId, requestId);
     }
 
     @Transactional
@@ -76,6 +84,10 @@ public class ReadingPlanStore {
 
     public ReadingPlan findPlan(long planId) {
         return plans.find(currentUserId(), planId);
+    }
+
+    public ReadingPlan findPlanByProposal(long proposalId) {
+        return plans.findByProposal(currentUserId(), proposalId);
     }
 
     public List<ReadingPlanItem> items(long planId) {

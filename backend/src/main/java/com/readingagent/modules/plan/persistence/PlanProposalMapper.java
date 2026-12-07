@@ -37,6 +37,10 @@ interface PlanProposalMapper {
     @Select(SELECT_PROPOSAL + " AND id = #{id}")
     PlanProposal find(@Param("userId") Long userId, @Param("id") long id);
 
+    @Select(SELECT_PROPOSAL + " AND request_id = #{requestId}")
+    PlanProposal findByRequest(
+            @Param("userId") Long userId, @Param("requestId") java.util.UUID requestId);
+
     // Compare the request, not a newly generated draft or a retry's expiry time.
     @Select(SELECT_PROPOSAL + """
               AND request_id = #{p.requestId} AND kind = #{p.kind}

@@ -82,6 +82,19 @@ profile:
   advisor:
     max-tokens: ${PROFILE_ADVISOR_MAX_TOKENS:800}
 
+plan:
+  proposal:
+    ttl-minutes: ${PLAN_PROPOSAL_TTL_MINUTES:30}
+  agent:
+    max-steps: ${PLAN_AGENT_MAX_STEPS:5}
+    max-tool-calls: ${PLAN_AGENT_MAX_TOOL_CALLS:3}
+    timeout-ms: ${PLAN_AGENT_TIMEOUT_MS:30000}
+    book-limit: ${PLAN_AGENT_BOOK_LIMIT:10}
+    chapters-per-book: ${PLAN_AGENT_CHAPTERS_PER_BOOK:20}
+    chars-per-minute: ${PLAN_CHARS_PER_MINUTE:500}
+  ranking:
+    timeout-ms: ${PLAN_RANKING_TIMEOUT_MS:15000}
+
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.
   secret: ${JWT_SECRET}

@@ -89,12 +89,15 @@ public interface PlanToolMapper {
                        COALESCE(MAX(c.chapter_title), 'Unnamed chapter') AS chapter_title,
                        MIN(c.chunk_index) AS start_chunk_index,
                        MAX(c.chunk_index) AS end_chunk_index,
-                       SUM(char_length(c.content))::bigint AS approx_characters
+                       SUM(char_length(c.content))::bigint AS approx_characters,
+                       MAX(rp.spine_index) AS current_spine_index
                 FROM book_chunks c
                 JOIN parse_jobs j
                   ON j.book_id = c.book_id AND j.user_id = c.user_id
                  AND j.status = 'READY'
                  AND j.embedding_model = c.embedding_model
+                LEFT JOIN reading_progress rp
+                  ON rp.book_id = c.book_id AND rp.user_id = c.user_id
                 WHERE c.user_id = #{userId}
                   AND c.book_id IN
                   <foreach collection="bookIds" item="bookId" open="(" separator="," close=")">
@@ -103,7 +106,18 @@ public interface PlanToolMapper {
                 GROUP BY c.book_id, c.anchor_json ->> 'spineIndex'
             ), ranked AS (
                 SELECT chapters.*,
-                       ROW_NUMBER() OVER (PARTITION BY book_id ORDER BY spine_index) AS chapter_position,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY book_id
+                           ORDER BY CASE
+                                        WHEN spine_index >= COALESCE(current_spine_index, 1) THEN 0
+                                        ELSE 1
+                                    END,
+                                    CASE
+                                        WHEN spine_index >= COALESCE(current_spine_index, 1)
+                                            THEN spine_index
+                                        ELSE -spine_index
+                                    END
+                       ) AS chapter_position,
                        COUNT(*) OVER (PARTITION BY book_id) AS total_chapters
                 FROM chapters
             )
@@ -111,7 +125,7 @@ public interface PlanToolMapper {
                    approx_characters, total_chapters
             FROM ranked
             WHERE chapter_position &lt;= #{limitPerBook}
-            ORDER BY book_id, spine_index
+            ORDER BY book_id, chapter_position
             </script>
             """)
     List<ChapterOutlineRow> chapterOutlines(
@@ -147,6 +161,22 @@ public interface PlanToolMapper {
             @Param("userId") Long userId,
             @Param("startDate") LocalDate startDate,
             @Param("endDate") LocalDate endDate);
+
+    @Select("""
+            <script>
+            SELECT book_id, chunk_index, anchor_json ->> 'spineIndex' AS spine_index
+            FROM book_chunks
+            WHERE user_id = #{userId}
+              AND (
+                <foreach collection="coordinates" item="c" separator=" OR ">
+                    (book_id = #{c.bookId} AND chunk_index = #{c.chunkIndex})
+                </foreach>
+              )
+            </script>
+            """)
+    List<ChunkCoordinateRow> chunks(
+            @Param("userId") Long userId,
+            @Param("coordinates") List<ChunkCoordinate> coordinates);
 
     record ProfileFacetRow(
             Long id,
@@ -200,5 +230,11 @@ public interface PlanToolMapper {
             Long bookId,
             String bookTitle,
             Long actualSeconds) {
+    }
+
+    record ChunkCoordinate(long bookId, int chunkIndex) {
+    }
+
+    record ChunkCoordinateRow(long bookId, int chunkIndex, int spineIndex) {
     }
 }

@@ -72,11 +72,13 @@ interface ReadingPlanMapper {
                     @Param("slots") List<ReadingPlanItem.Slot> slots);
 
     @Select("""
-            SELECT id, plan_id, book_id, scheduled_date, start_spine_index, start_chunk_index,
-                   end_spine_index, end_chunk_index, planned_minutes, position, status
-            FROM reading_plan_items
-            WHERE user_id = #{userId} AND plan_id = #{planId}
-            ORDER BY scheduled_date, position
+            SELECT i.id, i.plan_id, i.book_id, i.scheduled_date, i.start_spine_index,
+                   i.start_chunk_index, i.end_spine_index, i.end_chunk_index,
+                   i.planned_minutes, i.position, i.status, b.title AS book_title
+            FROM reading_plan_items i
+            LEFT JOIN books b ON b.id = i.book_id AND b.user_id = i.user_id
+            WHERE i.user_id = #{userId} AND i.plan_id = #{planId}
+            ORDER BY i.scheduled_date, i.position
             """)
     List<ReadingPlanItem> items(@Param("userId") Long userId, @Param("planId") long planId);
 }

@@ -5,7 +5,7 @@ import java.time.LocalDate;
 public record ReadingPlanItem(
         Long id, Long planId, Long bookId, LocalDate scheduledDate,
         int startSpineIndex, int startChunkIndex, int endSpineIndex, int endChunkIndex,
-        int plannedMinutes, int position, Status status) {
+        int plannedMinutes, int position, Status status, String bookTitle) {
 
     public enum Status { PLANNED, COMPLETED, SKIPPED }
 
