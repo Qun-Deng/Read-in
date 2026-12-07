@@ -4,7 +4,7 @@ export type ParseJobStatus = 'PENDING' | 'PARSING' | 'INDEXING' | 'READY' | 'FAI
 export interface Book {
   id: number
   title: string
-  author?: string | null
+  author: string | null
   fileName: string
   fileSize: number
   status: ReadingStatus

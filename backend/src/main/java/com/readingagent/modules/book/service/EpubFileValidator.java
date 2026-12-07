@@ -11,11 +11,14 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
 import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 import org.springframework.stereotype.Component;
@@ -35,6 +38,8 @@ public class EpubFileValidator {
     private static final byte[] EPUB_MIMETYPE = EPUB_CONTENT_TYPE.getBytes(StandardCharsets.US_ASCII);
     private static final int MAX_CONTAINER_XML_SIZE = 1024 * 1024;
     private static final int MAX_FILENAME_LENGTH = 255;
+    private static final int MAX_PACKAGE_DOCUMENT_SIZE = 1024 * 1024;
+    private static final int MAX_AUTHOR_LENGTH = 255;
 
     public ValidatedEpub validate(MultipartFile file) {
         if (file == null || file.isEmpty()) {
@@ -59,8 +64,9 @@ public class EpubFileValidator {
 
         validateZipMagic(file);
         String fileHash = calculateSha256(file);
-        validateEpubStructure(file);
-        return new ValidatedEpub(originalFilename, title, fileHash, file.getSize(), EPUB_CONTENT_TYPE);
+        String packageDocumentPath = validateEpubStructure(file);
+        String author = readAuthor(file, packageDocumentPath);
+        return new ValidatedEpub(originalFilename, title, fileHash, file.getSize(), EPUB_CONTENT_TYPE, author);
     }
 
     private String sanitizeFilename(String originalFilename) {
@@ -111,9 +117,9 @@ public class EpubFileValidator {
         }
     }
 
-    private void validateEpubStructure(MultipartFile file) {
+    private String validateEpubStructure(MultipartFile file) {
         boolean mimetypeFound = false;
-        boolean containerFound = false;
+        String packageDocumentPath = null;
         try (ZipInputStream zip = new ZipInputStream(
                 new BufferedInputStream(file.getInputStream()))) {
             ZipEntry entry;
@@ -132,11 +138,10 @@ public class EpubFileValidator {
                     }
                     mimetypeFound = true;
                 } else if ("META-INF/container.xml".equals(entry.getName())) {
-                    if (containerFound || (entry.getSize() > MAX_CONTAINER_XML_SIZE)) {
+                    if (packageDocumentPath != null || (entry.getSize() > MAX_CONTAINER_XML_SIZE)) {
                         throw new BusinessException("EPUB container metadata is invalid");
                     }
-                    validateContainerXml(readLimited(zip, MAX_CONTAINER_XML_SIZE));
-                    containerFound = true;
+                    packageDocumentPath = validateContainerXml(readLimited(zip, MAX_CONTAINER_XML_SIZE));
                 }
                 firstEntry = false;
             }
@@ -145,9 +150,58 @@ public class EpubFileValidator {
         } catch (IOException exception) {
             throw new BusinessException("Unable to read EPUB file");
         }
-        if (!mimetypeFound || !containerFound) {
+        if (!mimetypeFound || packageDocumentPath == null) {
             throw new BusinessException("File is not a valid EPUB archive");
         }
+        return packageDocumentPath;
+    }
+
+    /**
+     * Best-effort: reads {@code dc:creator} from the package document. Missing or malformed
+     * metadata yields {@code null} and never rejects an otherwise valid upload.
+     */
+    private String readAuthor(MultipartFile file, String packageDocumentPath) {
+        try (ZipInputStream zip = new ZipInputStream(
+                new BufferedInputStream(file.getInputStream()))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (packageDocumentPath.equals(entry.getName())) {
+                    byte[] content = zip.readNBytes(MAX_PACKAGE_DOCUMENT_SIZE + 1);
+                    if (content.length > MAX_PACKAGE_DOCUMENT_SIZE) {
+                        return null;
+                    }
+                    return extractAuthor(content);
+                }
+            }
+        } catch (IOException | RuntimeException exception) {
+            return null;
+        }
+        return null;
+    }
+
+    private String extractAuthor(byte[] packageDocument) {
+        try {
+            var document = newSecureDocumentBuilder().parse(new ByteArrayInputStream(packageDocument));
+            NodeList creators = document.getElementsByTagNameNS("*", "creator");
+            Set<String> names = new LinkedHashSet<>();
+            for (int i = 0; i < creators.getLength(); i++) {
+                String name = creators.item(i).getTextContent().strip().replaceAll("\\s+", " ");
+                if (!name.isEmpty()) {
+                    names.add(name);
+                }
+            }
+            return names.isEmpty() ? null : truncate(String.join(", ", names), MAX_AUTHOR_LENGTH);
+        } catch (ParserConfigurationException | SAXException | IOException exception) {
+            return null;
+        }
+    }
+
+    private static String truncate(String value, int maxLength) {
+        if (value.length() <= maxLength) {
+            return value;
+        }
+        int end = Character.isHighSurrogate(value.charAt(maxLength - 1)) ? maxLength - 1 : maxLength;
+        return value.substring(0, end).strip();
     }
 
     private byte[] readLimited(InputStream input, int limit) throws IOException {
@@ -158,27 +212,14 @@ public class EpubFileValidator {
         return content;
     }
 
-    private void validateContainerXml(byte[] content) {
+    private String validateContainerXml(byte[] content) {
         try {
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            factory.setNamespaceAware(true);
-            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-            factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
-            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
-            factory.setXIncludeAware(false);
-            factory.setExpandEntityReferences(false);
-            var builder = factory.newDocumentBuilder();
-            builder.setErrorHandler(new DefaultHandler());
-            builder.setEntityResolver((publicId, systemId) -> new InputSource(new StringReader("")));
-            var document = builder.parse(new ByteArrayInputStream(content));
+            var document = newSecureDocumentBuilder().parse(new ByteArrayInputStream(content));
             NodeList rootfiles = document.getElementsByTagNameNS("*", "rootfile");
             for (int i = 0; i < rootfiles.getLength(); i++) {
                 String fullPath = ((Element) rootfiles.item(i)).getAttribute("full-path");
                 if (!fullPath.isBlank()) {
-                    return;
+                    return fullPath;
                 }
             }
             throw new BusinessException("EPUB container metadata is invalid");
@@ -187,11 +228,29 @@ public class EpubFileValidator {
         }
     }
 
+    private DocumentBuilder newSecureDocumentBuilder() throws ParserConfigurationException {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+        factory.setXIncludeAware(false);
+        factory.setExpandEntityReferences(false);
+        var builder = factory.newDocumentBuilder();
+        builder.setErrorHandler(new DefaultHandler());
+        builder.setEntityResolver((publicId, systemId) -> new InputSource(new StringReader("")));
+        return builder;
+    }
+
     public record ValidatedEpub(
             String originalFilename,
             String title,
             String fileHash,
             long fileSize,
-            String contentType) {
+            String contentType,
+            String author) {
     }
 }

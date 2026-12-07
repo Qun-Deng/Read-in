@@ -17,7 +17,7 @@ npm run test:e2e -- --project=desktop
 - Remembered sessions use localStorage; other sessions use sessionStorage.
 - Refresh restores identity through `/me`. A 401 clears the session; network/server failures allow retry.
 - Protected routes and an editorial bookshelf grid with title search, status filters, pagination and a reserved `/read/:bookId` entry.
-- The backend does not yet return an author field, so cards render an explicit fallback until EPUB metadata is added.
+- Cards show the author from EPUB `dc:creator` metadata and fall back to an explicit placeholder when it is missing.
 - EPUB upload supports picker and drag/drop with 20 MB client validation and upload progress.
 - Cards support status updates and confirmed deletion. The reader loads EPUB content through a dev-safe storage proxy, restores and debounces reading progress, tracks active reading time with keepalive delivery, and includes a table-of-contents drawer, persisted font/theme controls and parse-status guidance.
 - Selecting reader text opens a boundary-aware popover for four semantic highlight colors and optional annotations.

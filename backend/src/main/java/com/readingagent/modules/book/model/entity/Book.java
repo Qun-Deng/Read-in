@@ -15,6 +15,7 @@ public class Book {
     private Long id;
     private Long userId;
     private String title;
+    private String author;
     private String originalFilename;
     private String objectKey;
     private String fileHash;

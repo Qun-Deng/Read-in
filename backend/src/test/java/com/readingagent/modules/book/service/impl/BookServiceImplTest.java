@@ -181,7 +181,7 @@ class BookServiceImplTest {
 
     private ValidatedEpub validatedEpub() {
         return new ValidatedEpub("Sample.epub", "Sample", "a".repeat(64), 3,
-                "application/epub+zip");
+                "application/epub+zip", "Sample Author");
     }
 
     private Book ownedBook() {
