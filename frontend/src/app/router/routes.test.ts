@@ -21,4 +21,9 @@ describe('legacy routes', () => {
     await router.push('/stats')
     expect(router.currentRoute.value.fullPath).toBe('/progress?tab=stats')
   })
+
+  it('sends the retired notes page to the bookshelf', async () => {
+    await router.push('/notes')
+    expect(router.currentRoute.value.fullPath).toBe('/')
+  })
 })

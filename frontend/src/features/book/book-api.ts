@@ -11,6 +11,13 @@ export function listBooks(params: BookListParams): Promise<PageResult<Book>> {
   })
 }
 
+export function getBook(bookId: number): Promise<Book> {
+  return apiRequest({
+    method: 'GET',
+    url: `/books/${bookId}`,
+  })
+}
+
 export function uploadBook(file: File, onProgress?: (percent: number) => void): Promise<Book> {
   const form = new FormData()
   form.append('file', file)

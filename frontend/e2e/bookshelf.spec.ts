@@ -94,17 +94,23 @@ test('renders the editorial bookshelf and sends search, status and paging querie
   await expect(page.getByText('2.3 MB')).toBeVisible()
   await expect(page.getByText('共 12 本')).toBeVisible()
   const nav = page.getByRole('navigation', { name: '主导航' })
-  for (const label of ['我的书架', '全部笔记', '跨书回声', '阅读进程']) {
+  for (const label of ['我的书架', '跨书回声', '阅读进程']) {
     await expect(nav.getByText(label, { exact: true })).toBeVisible()
   }
   expect(queries[0]?.get('page')).toBe('1')
   expect(queries[0]?.get('size')).toBe('10')
 
-  const firstBook = page.getByRole('link', { name: '打开《夜航西飞》' })
-  await expect(firstBook).toHaveAttribute('href', '/read/1')
+  await expect(page.getByRole('link', { name: '阅读《夜航西飞》' })).toHaveAttribute('href', '/read/1')
+  const firstBook = page.getByRole('link', { name: '查看《夜航西飞》' })
+  await expect(firstBook).toHaveAttribute('href', '/books/1')
   await firstBook.click()
+  await expect(page).toHaveURL(/\/books\/1$/)
+  await expect(page.getByRole('heading', { name: '夜航西飞', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '划线批注' })).toBeVisible()
+  await page.getByRole('link', { name: /开始阅读|继续阅读/ }).click()
   await expect(page).toHaveURL(/\/read\/1$/)
   await expect(page.getByRole('heading', { name: '夜航西飞' })).toBeVisible()
+  await page.goBack()
   await page.goBack()
   await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
 

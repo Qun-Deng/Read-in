@@ -73,7 +73,7 @@ describe('BookshelfPage', () => {
     expect(wrapper.text()).toContain('2.3 MB')
     expect(wrapper.text()).toContain('在读')
     expect(wrapper.text()).toContain('共 12 本')
-    expect(wrapper.text()).toContain('全部笔记')
+    expect(wrapper.text()).not.toContain('全部笔记')
     expect(wrapper.text()).toContain('阅读进程')
     expect(wrapper.text()).toContain('个人设置')
     expect(wrapper.find('[data-testid="book-link"]').exists()).toBe(true)

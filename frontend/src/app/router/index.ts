@@ -19,12 +19,8 @@ export const router = createRouter({
       name: 'session-recovery',
       component: () => import('@/features/auth/SessionRecoveryPage.vue'),
     },
-    {
-      path: '/notes',
-      name: 'notes',
-      component: () => import('@/features/note/NotesPage.vue'),
-      meta: { requiresAuth: true },
-    },
+    // 全部笔记 was folded into each book's detail page.
+    { path: '/notes', redirect: '/' },
     {
       path: '/echoes',
       name: 'echoes',
@@ -51,6 +47,12 @@ export const router = createRouter({
       redirect: (to) => (to.query.tab === 'plan'
         ? { path: '/progress', query: {} }
         : { path: '/settings', query: {}, hash: '#preferences' }),
+    },
+    {
+      path: '/books/:bookId(\\d+)',
+      name: 'book',
+      component: () => import('@/features/book/BookDetailPage.vue'),
+      meta: { requiresAuth: true },
     },
     {
       path: '/read/:bookId',
