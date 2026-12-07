@@ -49,8 +49,16 @@ const conversation = useQuery({
 })
 const messages = computed(() => conversation.data.value?.messages ?? [])
 const streaming = computed(() => Boolean(active.value))
+const hasUnresolvedRequest = computed(() => (
+  Boolean(pendingQuestion.value) && Boolean(streamError.value)
+))
 const ready = computed(() => props.parseStatus === 'READY')
-const canSend = computed(() => ready.value && !streaming.value && question.value.trim().length > 0)
+const canSend = computed(() => (
+  ready.value
+  && !streaming.value
+  && !hasUnresolvedRequest.value
+  && question.value.trim().length > 0
+))
 const sessionsError = computed(() => (
   sessions.error.value instanceof ApiError
     ? sessions.error.value.message
@@ -200,7 +208,7 @@ async function runStream(request: ChatStreamRequest): Promise<void> {
 
 function submit(): void {
   const text = question.value.trim()
-  if (!text || streaming.value || !ready.value) return
+  if (!text || streaming.value || !ready.value || hasUnresolvedRequest.value) return
   lastRequest = {
     requestId: crypto.randomUUID(),
     question: text,
@@ -213,6 +221,13 @@ function submit(): void {
 function retry(): void {
   if (!lastRequest || streaming.value) return
   void runStream(lastRequest)
+}
+
+function discardPending(): void {
+  pendingQuestion.value = ''
+  partial.value = ''
+  streamError.value = ''
+  lastRequest = null
 }
 
 function stop(): void {
@@ -317,7 +332,7 @@ onBeforeUnmount(() => active.value?.abort())
           <p>{{ streamError }}</p>
           <div class="mt-2 flex items-center gap-4">
             <button v-if="lastRequest && !streaming" type="button" class="focus-ring underline underline-offset-4" @click="retry">重试</button>
-            <button type="button" class="focus-ring underline underline-offset-4" @click="startNewConversation">开始新对话</button>
+            <button type="button" class="focus-ring underline underline-offset-4" @click="discardPending">放弃本次</button>
           </div>
         </div>
       </div>
@@ -335,7 +350,7 @@ onBeforeUnmount(() => active.value?.abort())
           maxlength="4000"
           class="focus-ring block w-full resize-none border border-[#E5E2DC] bg-transparent p-3 text-sm leading-6 placeholder:text-[#8C8881] disabled:opacity-50"
           placeholder="向这本书提问"
-          :disabled="!ready || streaming"
+          :disabled="!ready || streaming || hasUnresolvedRequest"
           @keydown="handleComposerKeydown"
         />
       </label>

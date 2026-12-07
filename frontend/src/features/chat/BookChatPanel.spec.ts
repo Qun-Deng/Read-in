@@ -176,6 +176,7 @@ describe('BookChatPanel', () => {
     await flushPromises()
     await vi.waitFor(() => expect(http.post).toHaveBeenCalledTimes(1))
     await vi.waitFor(() => expect(wrapper.text()).toContain('生成超时'))
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).disabled).toBe(true)
     await wrapper.findAll('button').find(button => button.text() === '重试')!.trigger('click')
     await flushPromises()
 
