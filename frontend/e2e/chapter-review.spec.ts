@@ -44,7 +44,7 @@ async function openChapter(page: Page, status = 'READY', openDrawer = true) {
   })
   await page.goto('/read/7?spine=2')
   if (!openDrawer) return
-  await page.getByRole('button', { name: 'AI 伴读' }).click({ timeout: 12000 })
+  await page.getByRole('button', { name: '伴读助手' }).click({ timeout: 12000 })
   await expect(page.getByRole('dialog')).toContainText('第二章 雨声')
   await page.getByRole('tab', { name: '本章回顾' }).click()
 }
@@ -127,7 +127,7 @@ test('continues a book conversation and jumps from a citation', async ({ page },
     })
   })
 
-  await page.getByRole('button', { name: 'AI 伴读' }).click({ timeout: 12000 })
+  await page.getByRole('button', { name: '伴读助手' }).click({ timeout: 12000 })
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('时间来自记忆与雨声')
   await dialog.getByPlaceholder('向这本书提问').fill('这两处写法有什么联系？')
@@ -208,7 +208,7 @@ test('stops a live stream on request or drawer close', async ({ page }) => {
   await expect(dialog.getByText('尚未完成')).toHaveCount(0)
   await dialog.getByText('重试').click()
   await expect(dialog.getByText('尚未完成')).toBeVisible()
-  await dialog.getByRole('button', { name: '关闭 AI 伴读' }).click()
+  await dialog.getByRole('button', { name: '关闭伴读助手' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-aborts', '2')
 })
 

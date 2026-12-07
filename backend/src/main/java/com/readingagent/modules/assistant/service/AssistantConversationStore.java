@@ -1,0 +1,219 @@
+package com.readingagent.modules.assistant.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.modules.assistant.model.EvidenceItem;
+import com.readingagent.modules.assistant.model.HistoryMessage;
+import com.readingagent.modules.assistant.model.vo.AssistantActionVO;
+import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
+import com.readingagent.modules.assistant.model.vo.AssistantConversationVO;
+import com.readingagent.modules.assistant.model.vo.AssistantMessageVO;
+import com.readingagent.modules.assistant.model.vo.AssistantSessionVO;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Library-scoped (伴读助手) conversations in the shared chat tables. */
+@Service
+public class AssistantConversationStore {
+    static final int SESSION_LIST_LIMIT = 30;
+
+    /** answerStatus/answer are set when the requestId was already used (a retry). */
+    public record Turn(Long sessionId, UUID requestId, Long questionId, Long answerId,
+                       String answerStatus, AssistantMessageVO answer) {
+    }
+
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper objectMapper;
+
+    public AssistantConversationStore(JdbcTemplate jdbc, ObjectMapper objectMapper) {
+        this.jdbc = jdbc;
+        this.objectMapper = objectMapper;
+    }
+
+    @Transactional
+    public Turn startTurn(long userId, Long sessionId, UUID requestId, String question) {
+        List<Turn> existing = jdbc.query("""
+                SELECT q.session_id, q.id AS question_id, a.id AS answer_id, a.status
+                FROM chat_messages q
+                JOIN chat_sessions s ON s.id = q.session_id AND s.scope = 'LIBRARY'
+                LEFT JOIN chat_messages a ON a.user_id = q.user_id AND a.request_id = q.request_id AND a.role = 'ASSISTANT'
+                WHERE q.user_id = ? AND q.request_id = ? AND q.role = 'USER'
+                """, (rs, i) -> new Turn(rs.getLong("session_id"), requestId, rs.getLong("question_id"),
+                rs.getLong("answer_id"), rs.getString("status"), null), userId, requestId);
+        if (!existing.isEmpty()) {
+            Turn turn = existing.getFirst();
+            AssistantMessageVO answer = "COMPLETED".equals(turn.answerStatus())
+                    ? messages(userId, turn.sessionId(), turn.answerId()).getFirst() : null;
+            return new Turn(turn.sessionId(), requestId, turn.questionId(), turn.answerId(), turn.answerStatus(), answer);
+        }
+        Long chatInUse = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM chat_messages WHERE user_id = ? AND request_id = ?
+                """, Long.class, userId, requestId);
+        if (chatInUse != null && chatInUse > 0) {
+            throw new BusinessException(409, "requestId was already used for another conversation");
+        }
+        long session;
+        if (sessionId == null) {
+            session = jdbc.queryForObject("""
+                    INSERT INTO chat_sessions (user_id, book_id, scope) VALUES (?, NULL, 'LIBRARY') RETURNING id
+                    """, Long.class, userId);
+        } else {
+            int touched = jdbc.update("""
+                    UPDATE chat_sessions SET updated_at = now() WHERE id = ? AND user_id = ? AND scope = 'LIBRARY'
+                    """, sessionId, userId);
+            if (touched == 0) {
+                throw new BusinessException(404, "Conversation not found");
+            }
+            session = sessionId;
+        }
+        long questionId = jdbc.queryForObject("""
+                INSERT INTO chat_messages (session_id, user_id, request_id, role, content, status)
+                VALUES (?, ?, ?, 'USER', ?, 'COMPLETED') RETURNING id
+                """, Long.class, session, userId, requestId, question.strip());
+        long answerId = jdbc.queryForObject("""
+                INSERT INTO chat_messages (session_id, user_id, request_id, role, status)
+                VALUES (?, ?, ?, 'ASSISTANT', 'PENDING') RETURNING id
+                """, Long.class, session, userId, requestId);
+        return new Turn(session, requestId, questionId, answerId, "PENDING", null);
+    }
+
+    /** The last completed exchanges before this question, oldest first. */
+    public List<HistoryMessage> history(long userId, long sessionId, long beforeMessageId, int limit) {
+        List<HistoryMessage> latest = jdbc.query("""
+                SELECT role, content FROM chat_messages
+                WHERE user_id = ? AND session_id = ? AND id < ? AND status = 'COMPLETED'
+                ORDER BY id DESC LIMIT ?
+                """, (rs, i) -> new HistoryMessage(rs.getString("role"), rs.getString("content")),
+                userId, sessionId, beforeMessageId, limit);
+        List<HistoryMessage> ordered = new ArrayList<>(latest);
+        java.util.Collections.reverse(ordered);
+        return ordered;
+    }
+
+    @Transactional
+    public void complete(long userId, Turn turn, String content, List<EvidenceItem> cited, List<AssistantActionVO> actions) {
+        int updated = jdbc.update("""
+                UPDATE chat_messages SET status = 'COMPLETED', content = ?, actions = CAST(? AS jsonb), updated_at = now()
+                WHERE id = ? AND user_id = ? AND status = 'PENDING'
+                """, content, json(actions), turn.answerId(), userId);
+        if (updated == 0) {
+            throw new BusinessException(409, "Assistant turn is no longer pending");
+        }
+        for (EvidenceItem item : cited) {
+            jdbc.update("""
+                    INSERT INTO chat_message_citations (message_id, user_id, chunk_id, note_id, reflection_id, citation_label)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, turn.answerId(), userId, item.chunkId(), item.noteId(), item.reflectionId(), item.label());
+        }
+        jdbc.update("UPDATE chat_sessions SET updated_at = now() WHERE id = ? AND user_id = ?", turn.sessionId(), userId);
+    }
+
+    public void fail(long userId, Turn turn, String message) {
+        jdbc.update("""
+                UPDATE chat_messages SET status = 'FAILED', error_message = left(?, 500), updated_at = now()
+                WHERE id = ? AND user_id = ? AND status = 'PENDING'
+                """, message, turn.answerId(), userId);
+    }
+
+    public List<AssistantSessionVO> sessions(long userId) {
+        return jdbc.query("""
+                SELECT s.id, s.created_at, s.updated_at,
+                       (SELECT q.content FROM chat_messages q WHERE q.session_id = s.id AND q.role = 'USER'
+                        ORDER BY q.id LIMIT 1) AS preview,
+                       (SELECT COUNT(*) FROM chat_messages q WHERE q.session_id = s.id AND q.role = 'USER') AS questions
+                FROM chat_sessions s
+                WHERE s.user_id = ? AND s.scope = 'LIBRARY'
+                ORDER BY s.updated_at DESC, s.id DESC
+                LIMIT ?
+                """, (rs, i) -> new AssistantSessionVO(rs.getLong("id"), rs.getString("preview"),
+                rs.getInt("questions"), rs.getObject("created_at", OffsetDateTime.class),
+                rs.getObject("updated_at", OffsetDateTime.class)), userId, SESSION_LIST_LIMIT);
+    }
+
+    public AssistantConversationVO conversation(long userId, long sessionId) {
+        List<AssistantConversationVO> found = jdbc.query("""
+                SELECT id, created_at, updated_at FROM chat_sessions WHERE id = ? AND user_id = ? AND scope = 'LIBRARY'
+                """, (rs, i) -> new AssistantConversationVO(rs.getLong("id"),
+                rs.getObject("created_at", OffsetDateTime.class), rs.getObject("updated_at", OffsetDateTime.class),
+                List.of()), sessionId, userId);
+        if (found.isEmpty()) {
+            throw new BusinessException(404, "Conversation not found");
+        }
+        AssistantConversationVO session = found.getFirst();
+        return new AssistantConversationVO(session.id(), session.createdAt(), session.updatedAt(),
+                messages(userId, sessionId, null));
+    }
+
+    private List<AssistantMessageVO> messages(long userId, long sessionId, Long onlyMessageId) {
+        Map<Long, List<AssistantCitationVO>> citations = new LinkedHashMap<>();
+        jdbc.query("""
+                SELECT c.message_id, c.citation_label, b.id AS book_id, b.title,
+                       CASE WHEN c.note_id IS NOT NULL THEN 'NOTE' WHEN c.reflection_id IS NOT NULL THEN 'REFLECTION'
+                            ELSE 'PASSAGE' END AS type,
+                       COALESCE(c.note_id, c.reflection_id, c.chunk_id) AS ref_id,
+                       COALESCE(n.chapter_title, r.chapter_title, k.anchor_json ->> 'chapterTitle', k.chapter_title) AS chapter,
+                       COALESCE(concat_ws(E'\\n', n.quote, n.content), r.content, k.content) AS text,
+                       n.cfi, COALESCE(r.spine_index, CAST(k.anchor_json ->> 'spineIndex' AS INTEGER)) AS spine
+                FROM chat_message_citations c
+                JOIN chat_messages m ON m.id = c.message_id
+                LEFT JOIN reading_notes n ON n.id = c.note_id
+                LEFT JOIN reading_reflections r ON r.id = c.reflection_id
+                LEFT JOIN book_chunks k ON k.id = c.chunk_id
+                JOIN books b ON b.id = COALESCE(n.book_id, r.book_id, k.book_id)
+                WHERE c.user_id = ? AND m.session_id = ?
+                ORDER BY c.message_id, c.id
+                """, rs -> {
+            EvidenceItem.EvidenceType type = EvidenceItem.EvidenceType.valueOf(rs.getString("type"));
+            long ref = rs.getLong("ref_id");
+            EvidenceItem item = new EvidenceItem(rs.getString("citation_label"), type,
+                    type == EvidenceItem.EvidenceType.NOTE ? ref : null,
+                    type == EvidenceItem.EvidenceType.REFLECTION ? ref : null,
+                    type == EvidenceItem.EvidenceType.PASSAGE ? ref : null,
+                    rs.getLong("book_id"), rs.getString("title"), rs.getString("chapter"), rs.getString("text"),
+                    rs.getString("cfi"), rs.getObject("spine") == null ? null : rs.getInt("spine"));
+            citations.computeIfAbsent(rs.getLong("message_id"), key -> new ArrayList<>()).add(AssistantCitationVO.from(item));
+        }, userId, sessionId);
+        return jdbc.query("""
+                SELECT id, request_id, role, content, status, created_at, actions::text AS actions
+                FROM chat_messages
+                WHERE user_id = ? AND session_id = ? AND (CAST(? AS BIGINT) IS NULL OR id = ?)
+                ORDER BY id
+                """, (rs, i) -> new AssistantMessageVO(rs.getLong("id"), rs.getObject("request_id", UUID.class),
+                rs.getString("role"), rs.getString("content"), rs.getString("status"),
+                rs.getObject("created_at", OffsetDateTime.class),
+                citations.getOrDefault(rs.getLong("id"), List.of()), actions(rs.getString("actions"))),
+                userId, sessionId, onlyMessageId, onlyMessageId);
+    }
+
+    private String json(List<AssistantActionVO> actions) {
+        if (actions == null || actions.isEmpty()) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(actions);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private List<AssistantActionVO> actions(String json) {
+        if (json == null) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<>() {
+            });
+        } catch (JsonProcessingException exception) {
+            return List.of();
+        }
+    }
+}

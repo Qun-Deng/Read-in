@@ -10,6 +10,12 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/assistant',
+      name: 'assistant',
+      component: () => import('@/features/assistant/AssistantPage.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/books',
       name: 'bookshelf',
       component: () => import('@/features/book/BookshelfPage.vue'),

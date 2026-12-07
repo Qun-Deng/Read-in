@@ -1,0 +1,126 @@
+import type { RouteLocationRaw } from 'vue-router'
+
+import { apiRequest } from '@/shared/api/http'
+import { postEventStream } from '@/shared/api/eventStream'
+import { readerTimeZone } from '@/features/stats/statsApi'
+
+export type CitationType = 'NOTE' | 'REFLECTION' | 'PASSAGE'
+
+export interface AssistantCitation {
+  /** N#, R# or C#, as written in the answer. */
+  label: string
+  type: CitationType
+  refId: number
+  bookId: number
+  bookTitle: string
+  chapterTitle: string | null
+  excerpt: string
+  cfi: string | null
+  spineIndex: number | null
+}
+
+export interface AssistantAction {
+  type: 'PLAN_PROPOSAL'
+  proposalId: number
+  summary: string | null
+}
+
+export interface AssistantMessage {
+  id: number
+  requestId: string
+  role: 'USER' | 'ASSISTANT'
+  content: string | null
+  status: 'PENDING' | 'COMPLETED' | 'FAILED'
+  createdAt: string
+  citations: AssistantCitation[]
+  actions: AssistantAction[]
+}
+
+export interface AssistantSession {
+  id: number
+  preview: string | null
+  questionCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AssistantConversation {
+  id: number
+  createdAt: string
+  updatedAt: string
+  messages: AssistantMessage[]
+}
+
+export interface AssistantAnswer {
+  sessionId: number
+  requestId: string
+  answer: string
+  citations: AssistantCitation[]
+  actions: AssistantAction[]
+}
+
+export function listAssistantSessions(): Promise<AssistantSession[]> {
+  return apiRequest({ method: 'GET', url: '/assistant/sessions' })
+}
+
+export function getAssistantConversation(sessionId: number): Promise<AssistantConversation> {
+  return apiRequest({ method: 'GET', url: `/assistant/sessions/${sessionId}` })
+}
+
+export function askAssistant(
+  request: { sessionId?: number; requestId: string; question: string },
+  signal: AbortSignal,
+  handlers: {
+    onMeta: (meta: { sessionId: number; requestId: string }) => void
+    onContext: (context: { toolCalls: number; evidence: number }) => void
+    onText: (text: string) => void
+  },
+): Promise<AssistantAnswer> {
+  const tz = readerTimeZone()
+  return postEventStream<AssistantAnswer>(
+    '/assistant/stream',
+    request,
+    { signal, params: tz ? { tz } : undefined, interruptedMessage: '伴读助手的回答意外中断', timeout: 120_000 },
+    (event, payload) => {
+      if (event === 'meta') handlers.onMeta(payload)
+      if (event === 'context') handlers.onContext(payload)
+      if (event === 'token') handlers.onText(payload.text)
+      return event === 'done' ? payload : undefined
+    },
+  )
+}
+
+export const CITATION_TYPE_LABELS: Record<CitationType, string> = {
+  NOTE: '划线',
+  REFLECTION: '札记',
+  PASSAGE: '原文',
+}
+
+export function citationLocation(citation: AssistantCitation): RouteLocationRaw {
+  if (citation.type === 'NOTE' && citation.cfi) {
+    return { name: 'reader', params: { bookId: citation.bookId }, query: { cfi: citation.cfi } }
+  }
+  if (citation.type === 'REFLECTION') {
+    return { name: 'book', params: { bookId: citation.bookId }, query: { tab: 'reflections' } }
+  }
+  return {
+    name: 'reader',
+    params: { bookId: citation.bookId },
+    query: citation.spineIndex ? { spine: String(citation.spineIndex) } : {},
+  }
+}
+
+export type AnswerPart = { kind: 'text'; text: string } | { kind: 'cite'; label: string }
+
+/** Splits an answer into text and [N1]-style markers so the markers can be rendered as links. */
+export function splitCitations(text: string): AnswerPart[] {
+  const parts: AnswerPart[] = []
+  let last = 0
+  for (const match of text.matchAll(/\[([CNR][1-9]\d{0,3})]/g)) {
+    if (match.index! > last) parts.push({ kind: 'text', text: text.slice(last, match.index) })
+    parts.push({ kind: 'cite', label: match[1]! })
+    last = match.index! + match[0].length
+  }
+  if (last < text.length) parts.push({ kind: 'text', text: text.slice(last) })
+  return parts
+}

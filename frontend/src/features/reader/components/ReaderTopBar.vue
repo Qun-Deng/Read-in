@@ -94,7 +94,7 @@ function changeFont(delta: number): void {
 
       <button type="button" :disabled="!canCompanion" aria-haspopup="dialog" class="focus-ring inline-flex h-8 items-center gap-1.5 rounded border border-current/15 px-2.5 text-[11px] disabled:opacity-50" @click="emit('ai-companion')">
         <Sparkles :size="14" aria-hidden="true" />
-        AI 伴读
+        伴读助手
       </button>
 
       <div ref="settingsRoot" class="relative">

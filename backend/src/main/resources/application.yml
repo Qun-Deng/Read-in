@@ -73,6 +73,12 @@ echo:
     confirm-timeout-ms: ${ECHO_OUTBOX_CONFIRM_TIMEOUT_MS:5000}
   worker:
     enabled: ${ECHO_WORKER_ENABLED:true}
+assistant:
+  agent:
+    # 伴读助手: one planning step plus at most this many read-only lookups per question.
+    max-steps: ${ASSISTANT_AGENT_MAX_STEPS:6}
+    max-tool-calls: ${ASSISTANT_AGENT_MAX_TOOL_CALLS:4}
+    timeout-ms: ${ASSISTANT_AGENT_TIMEOUT_MS:30000}
 graph:
   link:
     # Judged relations at or above this confidence join the knowledge graph without review.
