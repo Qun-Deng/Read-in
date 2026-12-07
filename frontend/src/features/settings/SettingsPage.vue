@@ -7,12 +7,14 @@ import { useAuthSession } from '@/features/auth/useAuthSession'
 import ProfilePanel from '@/features/profile/ProfilePanel.vue'
 import { READER_FONT_MAX, READER_FONT_MIN, READER_THEME_OPTIONS } from '@/features/reader/readerThemes'
 import { useReaderPreferences } from '@/features/reader/useReaderPreferences'
+import { useReflectionPromptSetting } from '@/features/reflection/reflectionPrompts'
 import AppShell from '@/shared/components/AppShell.vue'
 import PageHeader from '@/shared/components/PageHeader.vue'
 
 const route = useRoute()
 const { session, logout } = useAuthSession()
 const { theme, fontPx, setTheme, setFontPx } = useReaderPreferences()
+const { enabled: reflectionPrompts, setEnabled: setReflectionPrompts } = useReflectionPromptSetting()
 
 const displayName = computed(() => session.user?.nickname || session.user?.username || '读者')
 
@@ -86,6 +88,19 @@ onMounted(async () => {
           </div>
         </div>
       </div>
+      <label class="mt-6 flex cursor-pointer items-start justify-between gap-6">
+        <span>
+          <span class="block text-sm">读完章节时提示写札记</span>
+          <span class="mt-1 block text-xs text-[#8C8881]">每章、每本书只问一次，可随时忽略。</span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          class="focus-ring mt-1 size-4 shrink-0 accent-[#1A1918]"
+          :checked="reflectionPrompts"
+          @change="setReflectionPrompts(($event.target as HTMLInputElement).checked)"
+        />
+      </label>
     </section>
 
     <section id="preferences" class="scroll-mt-6 pt-7" aria-labelledby="preferences-heading">

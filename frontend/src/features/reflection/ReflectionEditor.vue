@@ -1,0 +1,118 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { LoaderCircle, X } from 'lucide-vue-next'
+
+import { ApiError } from '@/shared/api/api-error'
+
+import {
+  createReflection,
+  REFLECTION_MAX_LENGTH,
+  reflectionScope,
+  updateReflection,
+  type Reflection,
+} from './reflectionApi'
+
+/**
+ * Writes a new reflection (bookId + scope) or edits an existing one (reflection).
+ */
+const props = defineProps<{
+  bookTitle: string
+  bookId?: number
+  spineIndex?: number | null
+  chapterTitle?: string | null
+  reflection?: Reflection
+}>()
+
+const emit = defineEmits<{
+  close: []
+  saved: [reflection: Reflection]
+}>()
+
+const content = ref(props.reflection?.content ?? '')
+const saving = ref(false)
+const errorMessage = ref('')
+const textarea = ref<HTMLTextAreaElement | null>(null)
+
+const scope = computed(() => reflectionScope(props.reflection ?? {
+  spineIndex: props.spineIndex ?? null,
+  chapterTitle: props.chapterTitle ?? null,
+}))
+const trimmedLength = computed(() => content.value.trim().length)
+const canSave = computed(() => trimmedLength.value > 0 && content.value.length <= REFLECTION_MAX_LENGTH && !saving.value)
+
+async function save(): Promise<void> {
+  if (!canSave.value) return
+  saving.value = true
+  errorMessage.value = ''
+  try {
+    const saved = props.reflection
+      ? await updateReflection(props.reflection.id, content.value)
+      : await createReflection(props.bookId!, {
+          spineIndex: props.spineIndex ?? null,
+          chapterTitle: props.chapterTitle ?? null,
+          content: content.value,
+        })
+    emit('saved', saved)
+  } catch (error) {
+    errorMessage.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试'
+  } finally {
+    saving.value = false
+  }
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && !saving.value) emit('close')
+  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void save()
+}
+
+onMounted(() => {
+  document.addEventListener('keydown', onKeydown)
+  void nextTick(() => textarea.value?.focus())
+})
+onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+</script>
+
+<template>
+  <Teleport to="body">
+    <div class="fixed inset-0 z-50 grid place-items-center bg-[#1A1918]/25 px-4" @mousedown.self="!saving && emit('close')">
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="reflection-editor-title"
+        class="flex max-h-[90dvh] w-full max-w-[560px] flex-col rounded border border-[#D8D4CC] bg-[#FCFBF9] p-6 text-[#1A1918] sm:p-7"
+      >
+        <div class="flex items-start justify-between gap-6">
+          <div class="min-w-0">
+            <p class="truncate text-[10px] tracking-[0.16em] text-[#8C8881]">《{{ bookTitle }}》 · {{ scope }}</p>
+            <h2 id="reflection-editor-title" class="mt-2 font-serif text-2xl leading-tight">{{ reflection ? '修改札记' : '写下读后札记' }}</h2>
+          </div>
+          <button type="button" class="focus-ring -mr-2 -mt-1 grid size-8 shrink-0 place-items-center rounded text-[#7A7770] hover:text-[#1A1918]" :disabled="saving" aria-label="关闭札记编辑" @click="emit('close')">
+            <X :size="17" aria-hidden="true" />
+          </button>
+        </div>
+        <label class="mt-5 block min-h-0 flex-1">
+          <span class="sr-only">札记内容</span>
+          <textarea
+            ref="textarea"
+            v-model="content"
+            rows="9"
+            class="focus-ring h-full max-h-[50dvh] min-h-[180px] w-full resize-y rounded border border-[#E5E2DC] bg-white/60 p-3.5 font-serif text-[15px] leading-7 outline-none placeholder:text-[#B4B0A8]"
+            placeholder="这一章 / 这本书让你想到了什么？"
+          />
+        </label>
+        <div class="mt-2 flex items-center justify-between text-[11px] text-[#9A968F]">
+          <span>⌘/Ctrl + Enter 保存</span>
+          <span :class="{ 'text-[#8B4940]': content.length > REFLECTION_MAX_LENGTH }">{{ content.length }} / {{ REFLECTION_MAX_LENGTH }}</span>
+        </div>
+        <p v-if="errorMessage" role="alert" class="mt-3 text-xs text-[#8B4940]">{{ errorMessage }}</p>
+        <div class="mt-5 flex justify-end gap-3">
+          <button type="button" class="focus-ring h-10 rounded border border-[#E5E2DC] px-4 text-sm text-[#7A7770] hover:text-[#1A1918]" :disabled="saving" @click="emit('close')">取消</button>
+          <button type="button" class="focus-ring flex h-10 items-center gap-2 rounded bg-[#1A1918] px-5 text-sm text-white disabled:opacity-50" :disabled="!canSave" @click="save">
+            <LoaderCircle v-if="saving" :size="14" class="animate-spin" aria-hidden="true" />
+            保存
+          </button>
+        </div>
+      </section>
+    </div>
+  </Teleport>
+</template>

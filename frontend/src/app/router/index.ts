@@ -19,6 +19,12 @@ export const router = createRouter({
       name: 'session-recovery',
       component: () => import('@/features/auth/SessionRecoveryPage.vue'),
     },
+    {
+      path: '/reflections',
+      name: 'reflections',
+      component: () => import('@/features/reflection/ReflectionsPage.vue'),
+      meta: { requiresAuth: true },
+    },
     // 全部笔记 was folded into each book's detail page.
     { path: '/notes', redirect: '/' },
     {

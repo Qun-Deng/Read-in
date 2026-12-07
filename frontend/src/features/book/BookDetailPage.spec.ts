@@ -8,10 +8,15 @@ import { deleteNote, exportBookNotes, listNotes } from '@/features/note/noteApi'
 import { getProgress } from '@/features/reader/readerApi'
 import { getBook } from './book-api'
 import BookDetailPage from './BookDetailPage.vue'
+import { listReflections } from '@/features/reflection/reflectionApi'
 
 vi.mock('./book-api', () => ({ getBook: vi.fn() }))
 vi.mock('@/features/reader/readerApi', () => ({ getProgress: vi.fn() }))
 vi.mock('@/features/note/noteApi', () => ({ listNotes: vi.fn(), deleteNote: vi.fn(), exportBookNotes: vi.fn() }))
+vi.mock('@/features/reflection/reflectionApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/reflection/reflectionApi')>()),
+  listReflections: vi.fn(),
+}))
 
 const book = { id: 4, title: '夜的图书馆', author: 'Read/In Demo', fileName: 'night.epub', fileSize: 1, status: 'READING' as const, createdAt: '2026-12-06T08:00:00Z' }
 const note = (id: number, cfiRange: string, chapterTitle: string) => ({
@@ -19,16 +24,17 @@ const note = (id: number, cfiRange: string, chapterTitle: string) => ({
   color: 'YELLOW' as const, createdAt: '2026-12-06T08:00:00Z', updatedAt: '2026-12-06T08:00:00Z',
 })
 
-async function mountPage() {
+async function mountPage(path = '/books/4') {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/', component: { template: '<div />' } },
       { path: '/books/:bookId', name: 'book', component: { template: '<div />' } },
       { path: '/read/:bookId', name: 'reader', component: { template: '<div />' } },
+      { path: '/reflections', name: 'reflections', component: { template: '<div />' } },
     ],
   })
-  await router.push('/books/4')
+  await router.push(path)
   return mount(BookDetailPage, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }], router],
@@ -60,8 +66,8 @@ describe('BookDetailPage', () => {
     expect(wrapper.text()).toContain('Read/In Demo')
     expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('42')
     expect(wrapper.text()).toContain('继续阅读')
-    expect(wrapper.text()).toContain('共 3 条')
-    const chapters = wrapper.findAll('section[aria-label]')
+    expect(wrapper.get('[role="tab"][aria-selected="true"]').text().replace(/\s+/g, '')).toBe('划线批注3')
+    const chapters = wrapper.get('section[aria-label="划线批注"]').findAll('section[aria-label]')
     expect(chapters.map((c) => c.attributes('aria-label'))).toEqual(['第一章', '第二章'])
     expect(chapters[0]!.findAll('blockquote').map((q) => q.text())).toEqual(['摘录 1', '摘录 2'])
     expect(listNotes).toHaveBeenCalledWith(4, 1, 100)
@@ -99,5 +105,19 @@ describe('BookDetailPage', () => {
     const wrapper = await mountPage()
     await flushPromises()
     expect(wrapper.text()).toContain('这本书不存在，或已被删除。')
+  })
+
+  it('shows the book reflections on the 读后札记 tab', async () => {
+    vi.mocked(listReflections).mockResolvedValue({
+      records: [{ id: 7, bookId: 4, bookTitle: '夜的图书馆', spineIndex: 2, chapterTitle: '第二章', content: '读完第二章。', createdAt: '2026-12-06T08:00:00Z', updatedAt: '2026-12-06T08:00:00Z' }],
+      page: 1, size: 20, total: 1, pages: 1,
+    })
+    const wrapper = await mountPage('/books/4?tab=reflections')
+    await flushPromises()
+
+    expect(listReflections).toHaveBeenCalledWith({ bookId: 4, page: 1, size: 20 })
+    expect(wrapper.text()).toContain('读完第二章。')
+    expect(wrapper.text()).toContain('写全书札记')
+    expect(wrapper.find('section[aria-label="划线批注"]').exists()).toBe(false)
   })
 })

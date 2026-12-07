@@ -106,7 +106,7 @@ test('renders the editorial bookshelf and sends search, status and paging querie
   await firstBook.click()
   await expect(page).toHaveURL(/\/books\/1$/)
   await expect(page.getByRole('heading', { name: '夜航西飞', level: 1 })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '划线批注' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: /划线批注/, selected: true })).toBeVisible()
   await page.getByRole('link', { name: /开始阅读|继续阅读/ }).click()
   await expect(page).toHaveURL(/\/read\/1$/)
   await expect(page.getByRole('heading', { name: '夜航西飞' })).toBeVisible()

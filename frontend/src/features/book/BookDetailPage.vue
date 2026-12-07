@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowLeft, BookOpen, Download, LoaderCircle, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, BookOpen, Download, Feather, Highlighter, LoaderCircle, PenLine, Trash2 } from 'lucide-vue-next'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/shared/api/api-error'
 import AppShell from '@/shared/components/AppShell.vue'
@@ -11,6 +11,8 @@ import { groupByChapter } from '@/features/note/cfiOrder'
 import NoteCard from '@/features/note/NoteCard.vue'
 import { deleteNote, exportBookNotes, listNotes, type BookNote } from '@/features/note/noteApi'
 import { getProgress } from '@/features/reader/readerApi'
+import ReflectionEditor from '@/features/reflection/ReflectionEditor.vue'
+import ReflectionList from '@/features/reflection/ReflectionList.vue'
 
 import { getBook } from './book-api'
 import type { ReadingStatus } from './types'
@@ -18,9 +20,27 @@ import type { ReadingStatus } from './types'
 const NOTE_PAGE_SIZE = 100
 const statusLabels: Record<ReadingStatus, string> = { UNREAD: '未读', READING: '在读', FINISHED: '已读' }
 
+type DetailTab = 'notes' | 'reflections'
+const tabs = [
+  { value: 'notes', label: '划线批注', icon: Highlighter },
+  { value: 'reflections', label: '读后札记', icon: Feather },
+] as const
+
 const route = useRoute()
+const router = useRouter()
 const queryClient = useQueryClient()
 const bookId = computed(() => Number(route.params.bookId))
+const activeTab = computed<DetailTab>(() => (route.query.tab === 'reflections' ? 'reflections' : 'notes'))
+const writingReflection = ref(false)
+
+function selectTab(tab: DetailTab): void {
+  void router.replace({ query: { ...route.query, tab: tab === 'reflections' ? 'reflections' : undefined } })
+}
+
+async function onReflectionSaved(): Promise<void> {
+  writingReflection.value = false
+  await queryClient.invalidateQueries({ queryKey: ['reflections'] })
+}
 
 const bookQuery = useQuery({
   queryKey: computed(() => ['book', bookId.value]),
@@ -137,11 +157,50 @@ async function confirmDelete(): Promise<void> {
         </div>
       </header>
 
-      <section class="mt-7" aria-labelledby="book-notes-heading">
-        <div class="flex items-end justify-between gap-4">
-          <h2 id="book-notes-heading" class="font-serif text-2xl">划线批注</h2>
-          <span class="text-xs text-[#7A7770]">共 {{ totalNotes }} 条</span>
+      <nav class="mt-6 flex items-center gap-7 border-b border-[#E5E2DC]" role="tablist" aria-label="书籍内容">
+        <button
+          v-for="tab in tabs"
+          :key="tab.value"
+          type="button"
+          role="tab"
+          class="focus-ring relative flex items-center gap-2 pb-3 text-sm"
+          :class="activeTab === tab.value ? 'text-[#1A1918]' : 'text-[#8C8881] hover:text-[#1A1918]'"
+          :aria-selected="activeTab === tab.value"
+          @click="selectTab(tab.value)"
+        >
+          <component :is="tab.icon" :size="15" aria-hidden="true" />
+          {{ tab.label }}
+          <span v-if="tab.value === 'notes' && totalNotes" class="text-[11px] text-[#9A968F]">{{ totalNotes }}</span>
+          <span v-if="activeTab === tab.value" class="absolute inset-x-0 -bottom-px h-px bg-[#1A1918]" aria-hidden="true" />
+        </button>
+      </nav>
+
+      <section v-if="activeTab === 'reflections'" class="mt-6" aria-label="读后札记">
+        <div class="mb-5 flex justify-end">
+          <button type="button" class="focus-ring inline-flex h-9 items-center gap-2 rounded border border-[#E5E2DC] px-4 text-xs text-[#5F5C56] hover:border-[#1A1918] hover:text-[#1A1918]" @click="writingReflection = true">
+            <PenLine :size="14" aria-hidden="true" />
+            写全书札记
+          </button>
         </div>
+        <ReflectionList :book-id="book.id">
+          <template #empty>
+            <div>
+              <p class="font-serif text-xl">还没有为这本书写札记</p>
+              <p class="mt-2 text-xs text-[#8C8881]">读完一章时阅读器会提醒你，也可以随时写下全书的感受。</p>
+            </div>
+          </template>
+        </ReflectionList>
+        <ReflectionEditor
+          v-if="writingReflection"
+          :book-id="book.id"
+          :book-title="book.title"
+          :spine-index="null"
+          @close="writingReflection = false"
+          @saved="onReflectionSaved"
+        />
+      </section>
+
+      <section v-else class="mt-1" aria-label="划线批注">
 
         <p v-if="notice" class="mt-4 text-xs" :class="notice.tone === 'error' ? 'text-[#8B4940]' : 'text-[#4F6B4A]'" role="status">{{ notice.message }}</p>
 

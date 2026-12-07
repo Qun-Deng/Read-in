@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronLeft, ChevronRight, LoaderCircle } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Feather, LoaderCircle, X } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/shared/api/api-error'
@@ -17,6 +17,8 @@ import TocDrawer from './components/TocDrawer.vue'
 import { useProgressSync } from './hooks/useProgressSync'
 import { useReadingTimer } from './hooks/useReadingTimer'
 import { useReaderPreferences } from './useReaderPreferences'
+import ReflectionEditor from '@/features/reflection/ReflectionEditor.vue'
+import { useReflectionPrompts, type ReflectionPrompt } from '@/features/reflection/reflectionPrompts'
 import './engine/highlights.css'
 
 const route = useRoute()
@@ -49,6 +51,9 @@ let bookObjectUrl: string | null = null
 
 const { theme, fontPx, setTheme, setFontPx } = useReaderPreferences()
 const parsePolling = useParsePolling(bookId)
+const reflectionPrompts = useReflectionPrompts(bookId)
+const writingReflection = ref<ReflectionPrompt | null>(null)
+const reflectionSaved = ref(false)
 const progressSync = useProgressSync(bookId)
 const readingTimer = useReadingTimer(bookId, readingActive)
 const parseStatus = computed(() => parsePolling.status.value)
@@ -88,8 +93,10 @@ onMounted(async () => {
     percentage.value = Number(progress?.progressPercent ?? 0)
     const nextEngine = new EpubEngine()
     unsubscribeRelocate = nextEngine.onRelocate((current) => {
+      const previous = location.value
       location.value = current
       if (loading.value) return
+      reflectionPrompts.observe(previous, current)
       percentage.value = current.percentage
       readingTimer.markActivity()
       progressSync.schedule(current.cfi, current.percentage, current.spineIndex)
@@ -130,6 +137,17 @@ onBeforeUnmount(() => {
   if (bookObjectUrl) URL.revokeObjectURL(bookObjectUrl)
   bookObjectUrl = null
 })
+
+function startReflection(): void {
+  writingReflection.value = reflectionPrompts.prompt.value
+  reflectionPrompts.dismiss()
+}
+
+function onReflectionSaved(): void {
+  writingReflection.value = null
+  reflectionSaved.value = true
+  window.setTimeout(() => { reflectionSaved.value = false }, 2500)
+}
 
 function openCompanion() {
   closeHighlightPopover()
@@ -215,7 +233,7 @@ function retry(): void {
 
 <template>
   <main
-    class="flex h-[100dvh] flex-col overflow-hidden transition-colors"
+    class="relative flex h-[100dvh] flex-col overflow-hidden transition-colors"
     :class="theme === 'night' ? 'text-[#E8E4DB]' : 'text-[#1A1918]'"
     :style="{ backgroundColor }"
     :data-reader-theme="theme"
@@ -288,6 +306,33 @@ function retry(): void {
       </button>
     </section>
 
+    <div
+      v-if="reflectionPrompts.prompt.value || reflectionSaved"
+      class="absolute bottom-6 left-1/2 z-30 flex w-[min(92vw,440px)] -translate-x-1/2 items-center gap-3 rounded border px-4 py-3 text-sm shadow-[0_8px_30px_rgba(0,0,0,0.08)]"
+      :class="theme === 'night' ? 'border-[#2C2A28] bg-[#202024] text-[#E8E4DB]' : 'border-[#E5E2DC] bg-[#FCFBF9] text-[#1A1918]'"
+      role="status"
+    >
+      <Feather :size="16" class="shrink-0 text-[#8C8881]" aria-hidden="true" />
+      <template v-if="reflectionPrompts.prompt.value">
+        <p class="min-w-0 flex-1 truncate">
+          {{ reflectionPrompts.prompt.value.kind === 'book' ? '这本书读完了，写下全书札记？' : `读完了「${reflectionPrompts.prompt.value.chapterTitle}」，写几句？` }}
+        </p>
+        <button type="button" class="focus-ring shrink-0 text-xs underline underline-offset-4" @click="startReflection">写札记</button>
+        <button type="button" class="focus-ring grid size-6 shrink-0 place-items-center text-[#8C8881]" aria-label="不写了" @click="reflectionPrompts.dismiss()">
+          <X :size="14" aria-hidden="true" />
+        </button>
+      </template>
+      <p v-else class="flex-1">札记已保存</p>
+    </div>
+    <ReflectionEditor
+      v-if="writingReflection"
+      :book-id="bookId"
+      :book-title="bookTitle"
+      :spine-index="writingReflection.kind === 'book' ? null : writingReflection.spineIndex"
+      :chapter-title="writingReflection.kind === 'book' ? null : writingReflection.chapterTitle"
+      @close="writingReflection = null"
+      @saved="onReflectionSaved"
+    />
     <AiCompanionDrawer
       v-if="companionOpen && location"
       :book-id="bookId"
