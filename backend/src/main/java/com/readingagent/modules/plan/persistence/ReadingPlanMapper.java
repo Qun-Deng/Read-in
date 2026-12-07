@@ -31,10 +31,13 @@ interface ReadingPlanMapper {
     @Select("""
             SELECT user_id FROM reading_plans
             WHERE status = 'ACTIVE'
+              AND user_id > #{afterUserId}
             ORDER BY user_id
             LIMIT #{limit}
             """)
-    List<Long> activeUserIds(@Param("limit") int limit);
+    List<Long> activeUserIds(
+            @Param("afterUserId") long afterUserId,
+            @Param("limit") int limit);
 
     @Update("""
             UPDATE reading_plans SET status = 'SUPERSEDED', updated_at = statement_timestamp()

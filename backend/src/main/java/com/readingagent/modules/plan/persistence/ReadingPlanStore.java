@@ -122,8 +122,8 @@ public class ReadingPlanStore {
         return item;
     }
 
-    public List<Long> activePlanUserIdsForScheduler(int limit) {
-        return plans.activeUserIds(limit);
+    public List<Long> activePlanUserIdsForScheduler(long afterUserId, int limit) {
+        return plans.activeUserIds(afterUserId, limit);
     }
 
     private Long currentUserId() {

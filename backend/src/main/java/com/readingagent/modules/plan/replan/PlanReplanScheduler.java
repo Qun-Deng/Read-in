@@ -3,6 +3,8 @@ package com.readingagent.modules.plan.replan;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.plan.persistence.ReadingPlanStore;
+import java.util.ArrayList;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,6 +23,7 @@ public class PlanReplanScheduler {
     private final ReadingPlanStore store;
     private final PlanReplanService replans;
     private final int batchSize;
+    private long lastUserId;
 
     public PlanReplanScheduler(
             ReadingPlanStore store,
@@ -38,7 +41,7 @@ public class PlanReplanScheduler {
             fixedDelayString = "${plan.replan.schedule.interval-ms:3600000}",
             initialDelayString = "${plan.replan.schedule.initial-delay-ms:60000}")
     public void evaluateActivePlans() {
-        for (Long userId : store.activePlanUserIdsForScheduler(batchSize)) {
+        for (Long userId : nextBatch()) {
             try {
                 UserContext.setUserId(userId);
                 replans.evaluateScheduled();
@@ -52,5 +55,24 @@ public class PlanReplanScheduler {
                 UserContext.clear();
             }
         }
+    }
+
+    private List<Long> nextBatch() {
+        long cursor = lastUserId;
+        List<Long> users = new ArrayList<>(
+                store.activePlanUserIdsForScheduler(cursor, batchSize));
+        if (users.size() < batchSize) {
+            int remaining = batchSize - users.size();
+            List<Long> wrapped = store.activePlanUserIdsForScheduler(0, remaining).stream()
+                    .filter(userId -> userId <= cursor)
+                    .toList();
+            if (!wrapped.isEmpty()) {
+                users.addAll(wrapped);
+            }
+        }
+        if (!users.isEmpty()) {
+            lastUserId = users.getLast();
+        }
+        return users;
     }
 }
