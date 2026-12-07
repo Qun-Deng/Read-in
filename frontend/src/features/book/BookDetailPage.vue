@@ -104,7 +104,7 @@ async function confirmDelete(): Promise<void> {
     <template v-else>
       <header class="mt-5 border-b border-[#E5E2DC] pb-6">
         <div class="flex flex-wrap items-start justify-between gap-6">
-          <div class="min-w-0 flex-1">
+          <div class="min-w-[min(100%,18rem)] flex-1">
             <p class="text-[10px] tracking-[0.2em] text-[#8C8881]">{{ statusLabels[book.status] }}</p>
             <h1 class="mt-2 font-serif text-[28px] leading-tight sm:text-[32px]">{{ book.title }}</h1>
             <p class="mt-2 text-sm text-[#7A7770]">{{ book.author || '作者未录入' }}</p>
