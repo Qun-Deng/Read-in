@@ -114,8 +114,8 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | PUT | `/api/books/{bookId}/progress` | Upsert authenticated EPUB reading progress |
 | GET | `/api/books/{bookId}/progress` | Return the latest authenticated reading progress |
 | POST | `/api/books/{bookId}/sessions` | Append an idempotent authenticated reading session |
-| GET | `/api/reading/stats/summary` | Return authenticated total, today and session statistics |
-| GET | `/api/reading/stats/heatmap?days=30` | Return authenticated daily reading totals |
+| GET | `/api/reading/stats/summary?tz=Asia/Shanghai` | Return authenticated total, today and session statistics; "today" is computed in the reader's IANA `tz` (default `reading.default-zone`) |
+| GET | `/api/reading/stats/heatmap?days=30&tz=Asia/Shanghai` | Return authenticated daily reading totals ending on the reader's local today |
 | GET | `/api/reading/stats/patterns?period=WEEK&date=2026-11-30` | Reading totals by day, book and local start hour |
 | POST | `/api/reading/reviews` | Reflect on a day or week of reading |
 | GET | `/api/profile` | Return the authenticated reader's profile and explicit preferences |
