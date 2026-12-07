@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import type { NavKey } from '@/shared/navigation'
+import type { ShellKey } from '@/shared/navigation'
 
 import AppSidebar from './AppSidebar.vue'
 import MobileNav from './MobileNav.vue'
 
 defineProps<{
-  active: NavKey
+  active: ShellKey
 }>()
 </script>
 

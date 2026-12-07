@@ -189,7 +189,7 @@ async function refreshInferred(): Promise<void> {
     <section class="mt-7 border-b border-[#E5E2DC] pb-8" aria-labelledby="explicit-profile-heading">
       <div class="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 id="explicit-profile-heading" class="font-serif text-2xl">明确偏好</h2>
+          <h3 id="explicit-profile-heading" class="font-serif text-xl">明确偏好</h3>
           <p class="mt-2 text-xs text-[#8C8881]">
             画像版本 {{ profile.version }} · {{ formatProfileDate(profile.updatedAt) }}
           </p>
@@ -264,7 +264,7 @@ async function refreshInferred(): Promise<void> {
     <section class="mt-8" aria-labelledby="inferred-profile-heading">
       <div class="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 id="inferred-profile-heading" class="font-serif text-2xl">推断画像</h2>
+          <h3 id="inferred-profile-heading" class="font-serif text-xl">推断画像</h3>
           <p class="mt-2 text-xs text-[#8C8881]">来自阅读、笔记、书目与已保存回声</p>
         </div>
         <div class="flex flex-wrap items-center gap-4">

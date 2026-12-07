@@ -48,7 +48,7 @@ function mountPage() {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }]],
       stubs: {
-        AppSidebar: true,
+        AppSidebar: true, MobileNav: true,
         RouterLink: { props: ['to'], template: '<a><slot /></a>' },
       },
     },

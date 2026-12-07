@@ -1,7 +1,9 @@
 import type { Component } from 'vue'
-import { BookOpen, ChartColumn, NotebookPen, UserRound, Waves } from 'lucide-vue-next'
+import { BookOpen, CalendarDays, ChartColumn, NotebookPen, Waves } from 'lucide-vue-next'
 
-export type NavKey = 'bookshelf' | 'notes' | 'echoes' | 'stats' | 'profile'
+export type NavKey = 'bookshelf' | 'notes' | 'echoes' | 'stats' | 'plan'
+/** Pages reachable from the shell; settings lives behind the account avatar, not in NAV_ITEMS. */
+export type ShellKey = NavKey | 'settings'
 
 export interface NavItem {
   key: NavKey
@@ -16,5 +18,5 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { key: 'notes', label: '全部笔记', icon: NotebookPen, to: '/notes' },
   { key: 'echoes', label: '跨书回声', icon: Waves, to: '/echoes' },
   { key: 'stats', label: '阅读统计', icon: ChartColumn, to: '/stats' },
-  { key: 'profile', label: '画像与计划', icon: UserRound, to: '/profile' },
+  { key: 'plan', label: '阅读计划', icon: CalendarDays, to: '/plan' },
 ]

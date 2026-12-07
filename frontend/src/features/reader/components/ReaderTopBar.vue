@@ -5,6 +5,7 @@ import { ArrowLeft, ListTree, Minus, Plus, Settings2, Sparkles } from 'lucide-vu
 import type { ParseJobStatus } from '@/features/book/types'
 
 import type { ReaderTheme } from '../engine/EpubEngine'
+import { READER_THEME_OPTIONS } from '../readerThemes'
 
 const props = defineProps<{
   bookTitle: string
@@ -26,11 +27,7 @@ const emit = defineEmits<{
 const settingsOpen = ref(false)
 const settingsRoot = ref<HTMLElement | null>(null)
 
-const themeOptions: { value: ReaderTheme; label: string; color: string }[] = [
-  { value: 'paper', label: '暖白纸', color: '#FCFBF9' },
-  { value: 'antique', label: '复古米', color: '#F3F1EC' },
-  { value: 'night', label: '暗夜墨', color: '#18181B' },
-]
+const themeOptions = READER_THEME_OPTIONS
 
 const parseLabel = {
   PENDING: 'AI 解析中',

@@ -4,9 +4,13 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { apiRequest } from '@/shared/api/http'
-import AgentProfilePage from './AgentProfilePage.vue'
+import SettingsPage from './SettingsPage.vue'
 
 vi.mock('@/shared/api/http', () => ({ apiRequest: vi.fn() }))
+const logout = vi.fn()
+vi.mock('@/features/auth/useAuthSession', () => ({
+  useAuthSession: () => ({ session: { user: { userId: 7, username: 'reader', nickname: '夜读者' } }, logout }),
+}))
 
 async function mountPage() {
   const queryClient = new QueryClient({
@@ -14,23 +18,26 @@ async function mountPage() {
   })
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/profile', name: 'profile', component: { template: '<div />' } }],
+    routes: [{ path: '/settings', name: 'settings', component: { template: '<div />' } }],
   })
-  await router.push('/profile')
+  await router.push('/settings')
   await router.isReady()
-  return mount(AgentProfilePage, {
+  return mount(SettingsPage, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }], router],
       stubs: {
-        AppSidebar: true,
+        AppSidebar: true, MobileNav: true,
         RouterLink: { props: ['to'], template: '<a><slot /></a>' },
       },
     },
   })
 }
 
-describe('AgentProfilePage', () => {
-  beforeEach(() => vi.resetAllMocks())
+describe('SettingsPage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    localStorage.clear()
+  })
 
   it('renders explicit and inferred profile facets', async () => {
     vi.mocked(apiRequest).mockResolvedValue({
@@ -80,26 +87,26 @@ describe('AgentProfilePage', () => {
     expect(wrapper.text()).toContain('12 月 6 日晚间阅读')
   })
 
-  it('loads the plan tab from the route query', async () => {
-    vi.mocked(apiRequest).mockImplementation(async (config) => {
-      if (config.url === '/profile') {
-        return {
-          version: 0,
-          explicitPreferences: [],
-          inferredFacets: [],
-          updatedAt: null,
-        }
-      }
-      if (config.url === '/plans/active') return null
-      throw new Error(`Unexpected request: ${config.method} ${config.url}`)
-    })
-
+  it('shows the account and signs out from settings', async () => {
+    vi.mocked(apiRequest).mockResolvedValue({ version: 0, explicitPreferences: [], inferredFacets: [], updatedAt: null })
     const wrapper = await mountPage()
     await flushPromises()
-    await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('阅读计划'))!.trigger('click')
+
+    expect(wrapper.text()).toContain('夜读者')
+    expect(wrapper.text()).toContain('@reader')
+    await wrapper.findAll('button').find((b) => b.text().includes('退出登录'))!.trigger('click')
+    expect(logout).toHaveBeenCalledOnce()
+  })
+
+  it('edits reader defaults in the same storage the reader uses', async () => {
+    vi.mocked(apiRequest).mockResolvedValue({ version: 0, explicitPreferences: [], inferredFacets: [], updatedAt: null })
+    const wrapper = await mountPage()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('还没有进行中的阅读计划')
-    expect(apiRequest).toHaveBeenCalledWith(expect.objectContaining({ url: '/plans/active' }))
+    await wrapper.get('[aria-label="放大默认字号"]').trigger('click')
+    await wrapper.findAll('[role="radio"]').find((b) => b.text().includes('暗夜墨'))!.trigger('click')
+
+    expect(JSON.parse(localStorage.getItem('readin.reader.preferences')!)).toEqual({ theme: 'night', fontPx: 19 })
+    expect(wrapper.get('[role="radio"][aria-checked="true"]').text()).toContain('暗夜墨')
   })
 })

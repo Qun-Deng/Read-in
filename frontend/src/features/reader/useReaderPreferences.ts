@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 
 import type { ReaderTheme } from './engine/EpubEngine'
+import { READER_FONT_MAX, READER_FONT_MIN } from './readerThemes'
 
 const STORAGE_KEY = 'readin.reader.preferences'
 
@@ -20,7 +21,7 @@ export function useReaderPreferences() {
   }
 
   function setFontPx(value: number): void {
-    fontPx.value = Math.min(22, Math.max(14, Math.round(value)))
+    fontPx.value = Math.min(READER_FONT_MAX, Math.max(READER_FONT_MIN, Math.round(value)))
     persist()
   }
 
@@ -45,7 +46,7 @@ function readPreferences(): Preferences {
       ? parsed.theme
       : 'paper'
     const fontPx = Number.isFinite(parsed.fontPx)
-      ? Math.min(22, Math.max(14, Number(parsed.fontPx)))
+      ? Math.min(READER_FONT_MAX, Math.max(READER_FONT_MIN, Number(parsed.fontPx)))
       : 18
     return { theme, fontPx }
   } catch {

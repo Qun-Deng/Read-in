@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { LogOut } from 'lucide-vue-next'
+import { Settings } from 'lucide-vue-next'
 
 import { useAuthSession } from '@/features/auth/useAuthSession'
-import { NAV_ITEMS, type NavKey } from '@/shared/navigation'
+import { NAV_ITEMS, type ShellKey } from '@/shared/navigation'
 
 defineProps<{
-  active: NavKey
+  active: ShellKey
 }>()
 
-const { session, logout } = useAuthSession()
+const { session } = useAuthSession()
 const displayName = computed(() => session.user?.nickname || session.user?.username || '读者')
 </script>
 
@@ -34,20 +34,20 @@ const displayName = computed(() => session.user?.nickname || session.user?.usern
       </RouterLink>
     </nav>
 
-    <div class="mt-auto border-t border-[#E5E2DC] pt-5">
-      <div class="flex items-center gap-3">
-        <span class="grid size-9 place-items-center rounded-full bg-[#1A1918] text-xs text-[#FCFBF9]">
-          {{ displayName.slice(0, 1).toUpperCase() }}
-        </span>
-        <div class="min-w-0">
-          <p class="truncate text-sm text-[#1A1918]">{{ displayName }}</p>
-          <p class="mt-0.5 truncate text-[11px] text-[#8C8881]">@{{ session.user?.username }}</p>
-        </div>
-      </div>
-      <button type="button" class="focus-ring mt-5 flex items-center gap-2 text-xs text-[#7A7770] transition-colors hover:text-[#1A1918]" @click="logout">
-        <LogOut :size="15" aria-hidden="true" />
-        退出登录
-      </button>
-    </div>
+    <RouterLink
+      to="/settings"
+      class="focus-ring -mx-2 mt-auto flex items-center gap-3 border-t border-[#E5E2DC] px-2 pt-5"
+      :aria-current="active === 'settings' ? 'page' : undefined"
+      aria-label="个人设置"
+    >
+      <span class="grid size-9 shrink-0 place-items-center rounded-full bg-[#1A1918] text-xs text-[#FCFBF9]" aria-hidden="true">
+        {{ displayName.slice(0, 1).toUpperCase() }}
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block truncate text-sm text-[#1A1918]">{{ displayName }}</span>
+        <span class="mt-0.5 block truncate text-[11px]" :class="active === 'settings' ? 'text-[#1A1918]' : 'text-[#8C8881]'">个人设置</span>
+      </span>
+      <Settings :size="15" class="shrink-0" :class="active === 'settings' ? 'text-[#1A1918]' : 'text-[#B4B0A8]'" aria-hidden="true" />
+    </RouterLink>
   </aside>
 </template>
