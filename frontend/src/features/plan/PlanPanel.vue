@@ -6,6 +6,7 @@ import {
   ChartColumn,
   Clock3,
   LoaderCircle,
+  RefreshCw,
   Sparkles,
 } from 'lucide-vue-next'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -16,6 +17,8 @@ import {
   activePlanQuery,
   confirmPlanProposal,
   createInitialPlanProposal,
+  createReplanProposal,
+  getPlan,
   getPlanProposal,
   rejectPlanProposal,
   updatePlanItem,
@@ -53,10 +56,15 @@ const updateError = ref('')
 const notice = ref('')
 const showInitialForm = ref(false)
 const proposal = ref<PlanProposal | null>(null)
-const planAction = ref<'generate' | 'confirm' | 'reject' | 'refresh' | null>(null)
+const planAction = ref<'generate' | 'replan' | 'confirm' | 'reject' | 'refresh' | null>(null)
 const planError = ref('')
+const basePlan = ref<ReadingPlan | null>(null)
+const basePlanLoading = ref(false)
+const basePlanError = ref('')
+const previousPlan = ref<ReadingPlan | null>(null)
 const books = computed(() => booksQuery.data.value?.records ?? [])
 const entries = computed(() => activePlan.value ? entriesFromPlan(activePlan.value) : [])
+const previousEntries = computed(() => previousPlan.value ? entriesFromPlan(previousPlan.value) : [])
 const completedCount = computed(() => activePlan.value?.items.filter(item => item.status === 'COMPLETED').length ?? 0)
 const skippedCount = computed(() => activePlan.value?.items.filter(item => item.status === 'SKIPPED').length ?? 0)
 const errorMessage = computed(() => planErrorMessage(error.value))
@@ -65,9 +73,22 @@ const booksError = computed(() => (
     ? booksQuery.error.value.message
     : booksQuery.isError.value ? '书架暂时无法加载' : ''
 ))
-const bookTitles = computed(() => Object.fromEntries(books.value.map(book => [book.id, book.title])))
+const bookTitles = computed(() => {
+  const titles: Record<number, string> = {}
+  books.value.forEach((book) => {
+    titles[book.id] = book.title
+  })
+  activePlan.value?.items.forEach((item) => {
+    if (item.bookId && item.bookTitle) titles[item.bookId] = item.bookTitle
+  })
+  previousPlan.value?.items.forEach((item) => {
+    if (item.bookId && item.bookTitle) titles[item.bookId] = item.bookTitle
+  })
+  return titles
+})
 const proposalBusy = computed(() => planAction.value !== null)
 let initialRequest: { signature: string; requestId: string } | null = null
+let replanRequestId: string | null = null
 
 async function changeStatus(payload: { itemId: number; status: PlanItemStatus }): Promise<void> {
   if (busyItemId.value !== null) return
@@ -126,14 +147,23 @@ async function generateInitialPlan(value: InitialPlanFormValue): Promise<void> {
 
 async function confirmProposal(): Promise<void> {
   if (!proposal.value || planAction.value) return
+  const currentProposal = proposal.value
   planAction.value = 'confirm'
   planError.value = ''
   try {
-    const confirmed = await confirmPlanProposal(proposal.value.id)
+    const confirmed = await confirmPlanProposal(currentProposal.id)
     queryClient.setQueryData<ReadingPlan | null>(['active-reading-plan'], confirmed)
+    if (currentProposal.kind === 'REPLAN') {
+      previousPlan.value = basePlan.value
+      replanRequestId = null
+      notice.value = `计划已升级至版本 ${confirmed.version}`
+    } else {
+      notice.value = '阅读计划已启用'
+    }
     proposal.value = null
     initialRequest = null
-    notice.value = '阅读计划已启用'
+    basePlan.value = null
+    basePlanError.value = ''
   } catch (cause) {
     planError.value = planErrorMessage(cause)
     if (cause instanceof ApiError && cause.code === 409) await reconcileProposal()
@@ -149,6 +179,7 @@ async function rejectProposal(): Promise<void> {
   try {
     proposal.value = await rejectPlanProposal(proposal.value.id)
     initialRequest = null
+    if (proposal.value.kind === 'REPLAN') replanRequestId = null
   } catch (cause) {
     planError.value = planErrorMessage(cause)
   } finally {
@@ -169,12 +200,17 @@ async function refreshProposal(): Promise<void> {
 
 async function reconcileProposal(): Promise<void> {
   if (!proposal.value) return
+  const currentProposal = proposal.value
   try {
-    const current = await getPlanProposal(proposal.value.id)
+    const current = await getPlanProposal(currentProposal.id)
     proposal.value = current
+    if (current.status !== 'PENDING' && current.kind === 'REPLAN') replanRequestId = null
     if (current.status === 'CONFIRMED') {
       await refetch()
+      if (current.kind === 'REPLAN') previousPlan.value = basePlan.value
       proposal.value = null
+      basePlan.value = null
+      notice.value = current.kind === 'REPLAN' ? '计划调整已启用' : '阅读计划已启用'
     }
   } catch (cause) {
     planError.value = planErrorMessage(cause)
@@ -182,10 +218,44 @@ async function reconcileProposal(): Promise<void> {
 }
 
 function dismissProposal(): void {
+  if (proposal.value?.kind === 'REPLAN') replanRequestId = null
   planError.value = ''
   proposal.value = null
   initialRequest = null
+  basePlan.value = null
+  basePlanError.value = ''
   showInitialForm.value = !activePlan.value
+}
+
+async function evaluatePlan(): Promise<void> {
+  if (!activePlan.value || planAction.value) return
+  planAction.value = 'replan'
+  planError.value = ''
+  basePlan.value = null
+  basePlanError.value = ''
+  replanRequestId ??= crypto.randomUUID()
+  try {
+    const next = await createReplanProposal(replanRequestId)
+    proposal.value = next
+    void loadBasePlan()
+  } catch (cause) {
+    planError.value = planErrorMessage(cause)
+  } finally {
+    planAction.value = null
+  }
+}
+
+async function loadBasePlan(): Promise<void> {
+  if (!proposal.value?.basePlanId || basePlanLoading.value) return
+  basePlanLoading.value = true
+  basePlanError.value = ''
+  try {
+    basePlan.value = await getPlan(proposal.value.basePlanId)
+  } catch (cause) {
+    basePlanError.value = planErrorMessage(cause)
+  } finally {
+    basePlanLoading.value = false
+  }
 }
 </script>
 
@@ -211,12 +281,16 @@ function dismissProposal(): void {
     v-else-if="proposal"
     :proposal="proposal"
     :book-titles="bookTitles"
+    :base-plan="basePlan"
+    :base-plan-loading="basePlanLoading"
+    :base-plan-error="basePlanError"
     :busy="proposalBusy"
     :error="planError"
     @confirm="confirmProposal"
     @reject="rejectProposal"
     @refresh="refreshProposal"
     @dismiss="dismissProposal"
+    @load-base-plan="loadBasePlan"
   />
 
   <InitialPlanForm
@@ -237,10 +311,22 @@ function dismissProposal(): void {
         <h2 id="active-plan-heading" class="mt-3 font-serif text-3xl">当前阅读计划</h2>
         <p class="mt-2 text-xs text-[#7A7770]">{{ formatPlanRange(activePlan.startDate, activePlan.endDate) }}</p>
       </div>
-      <RouterLink to="/stats" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
-        <ChartColumn :size="14" aria-hidden="true" />
-        阅读统计
-      </RouterLink>
+      <div class="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          class="focus-ring inline-flex h-9 items-center gap-2 rounded border border-[#D8D4CC] px-3 text-xs disabled:opacity-60"
+          :disabled="planAction !== null"
+          @click="evaluatePlan"
+        >
+          <LoaderCircle v-if="planAction === 'replan'" class="animate-spin" :size="13" aria-hidden="true" />
+          <RefreshCw v-else :size="13" aria-hidden="true" />
+          立即评估
+        </button>
+        <RouterLink to="/stats" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
+          <ChartColumn :size="14" aria-hidden="true" />
+          阅读统计
+        </RouterLink>
+      </div>
     </div>
 
     <div class="mt-5 grid grid-cols-3 divide-x divide-[#E5E2DC] border-y border-[#E5E2DC] py-4 text-center">
@@ -260,6 +346,7 @@ function dismissProposal(): void {
 
     <p v-if="notice" class="mt-4 border-l-2 border-[#1A1918] pl-3 text-xs text-[#7A7770]" role="status">{{ notice }}</p>
     <p v-if="updateError" class="mt-4 border-l-2 border-[#8B4940] pl-3 text-xs text-[#8B4940]" role="alert">{{ updateError }}</p>
+    <p v-if="planError" class="mt-4 border-l-2 border-[#8B4940] pl-3 text-xs text-[#8B4940]" role="alert">{{ planError }}</p>
 
     <PlanSchedule
       :entries="entries"
@@ -272,6 +359,13 @@ function dismissProposal(): void {
       <span class="inline-flex items-center gap-1.5"><CalendarDays :size="13" aria-hidden="true" /> 按本地日期安排</span>
       <span class="inline-flex items-center gap-1.5"><Clock3 :size="13" aria-hidden="true" /> 时长为估算值</span>
     </footer>
+
+    <details v-if="previousPlan" class="mt-6 border-y border-[#E5E2DC]">
+      <summary class="cursor-pointer py-3 text-xs text-[#7A7770]">查看上一版本 v{{ previousPlan.version }} · 只读</summary>
+      <div class="pb-3">
+        <PlanSchedule :entries="previousEntries" />
+      </div>
+    </details>
   </section>
 
   <section v-else class="mt-7 grid min-h-[440px] place-items-center border-y border-[#E5E2DC] text-center" aria-labelledby="empty-plan-heading">

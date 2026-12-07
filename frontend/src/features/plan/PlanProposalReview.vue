@@ -4,15 +4,18 @@ import {
   AlertTriangle,
   Check,
   Clock3,
+  History,
   LoaderCircle,
   RefreshCw,
   X,
 } from 'lucide-vue-next'
 
-import type { PlanProposal } from './planApi'
+import type { PlanProposal, ReadingPlan, ReplanInput } from './planApi'
 import PlanSchedule from './PlanSchedule.vue'
+import ReplanDiff from './ReplanDiff.vue'
 import {
   entriesFromDraft,
+  entriesFromPlan,
   formatPlanRange,
   INTENSITY_LABELS,
   PROPOSAL_STATUS_LABELS,
@@ -21,10 +24,16 @@ import {
 const props = withDefaults(defineProps<{
   proposal: PlanProposal
   bookTitles?: Record<number, string>
+  basePlan?: ReadingPlan | null
+  basePlanLoading?: boolean
+  basePlanError?: string
   busy?: boolean
   error?: string
 }>(), {
   bookTitles: () => ({}),
+  basePlan: null,
+  basePlanLoading: false,
+  basePlanError: '',
   busy: false,
   error: '',
 })
@@ -33,10 +42,16 @@ const emit = defineEmits<{
   reject: []
   refresh: []
   dismiss: []
+  loadBasePlan: []
 }>()
 
 const now = ref(Date.now())
 const entries = computed(() => entriesFromDraft(props.proposal.draft))
+const baseEntries = computed(() => props.basePlan ? entriesFromPlan(props.basePlan) : [])
+const replan = computed<ReplanInput | null>(() => (
+  props.proposal.kind === 'REPLAN' ? props.proposal.input as ReplanInput : null
+))
+const diff = computed(() => props.proposal.draft.diff)
 const expiresAtMs = computed(() => new Date(props.proposal.expiresAt).getTime())
 const remainingSeconds = computed(() => Math.max(0, Math.ceil((expiresAtMs.value - now.value) / 1000)))
 const locallyExpired = computed(() => (
@@ -110,6 +125,71 @@ onBeforeUnmount(() => window.clearInterval(timer))
       <AlertTriangle class="mt-0.5 shrink-0" :size="14" aria-hidden="true" />
       当前周期未覆盖全部候选内容。
     </div>
+
+    <template v-if="replan">
+      <p v-if="proposal.explanation" class="mt-5 border-l-2 border-[#777168] pl-4 font-serif text-base leading-7 text-[#3D3934]">
+        {{ proposal.explanation }}
+      </p>
+
+      <section class="mt-6" aria-labelledby="replan-evidence-heading">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 id="replan-evidence-heading" class="font-serif text-xl">评估依据</h3>
+          <p class="text-[10px] text-[#8C8881]">{{ replan.evaluationDate }} · 从 {{ replan.rescheduleFromDate }} 起调整</p>
+        </div>
+        <div class="mt-3 grid grid-cols-3 divide-x divide-[#E5E2DC] border-y border-[#E5E2DC] py-3 text-center">
+          <div>
+            <p class="text-[10px] text-[#8C8881]">执行率</p>
+            <p class="mt-1 font-serif text-lg">{{ Math.round(replan.adherenceRatio * 100) }}%</p>
+          </div>
+          <div>
+            <p class="text-[10px] text-[#8C8881]">错过计划日</p>
+            <p class="mt-1 font-serif text-lg">{{ replan.missedPlanDays }}</p>
+          </div>
+          <div>
+            <p class="text-[10px] text-[#8C8881]">保留历史项</p>
+            <p class="mt-1 font-serif text-lg">{{ replan.preservedItemCount }}</p>
+          </div>
+        </div>
+        <div v-if="replan.adjustments.length" class="mt-3">
+          <p v-for="adjustment in replan.adjustments" :key="adjustment.bookId" class="border-b border-[#E5E2DC] py-2 text-xs leading-5 text-[#7A7770]">
+            {{ adjustment.bookTitle }} · 计划 {{ Math.round(adjustment.plannedMinutes) }} 分钟 / 实际 {{ Math.round(adjustment.actualMinutes) }} 分钟 · 未来每日上限 {{ adjustment.futureDailyMinuteCap }} 分钟
+          </p>
+        </div>
+      </section>
+
+      <section v-if="diff" class="mt-6" aria-labelledby="replan-diff-heading">
+        <h3 id="replan-diff-heading" class="font-serif text-xl">计划差异</h3>
+        <div class="mt-3">
+          <ReplanDiff :diff="diff" />
+        </div>
+      </section>
+
+      <section class="mt-6 border-t border-[#E5E2DC] pt-4" aria-labelledby="base-plan-heading">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h3 id="base-plan-heading" class="inline-flex items-center gap-2 font-serif text-xl">
+            <History :size="16" aria-hidden="true" />
+            原计划版本
+          </h3>
+          <button
+            v-if="!basePlan"
+            type="button"
+            class="focus-ring inline-flex h-8 items-center gap-2 border border-[#D8D4CC] px-3 text-xs disabled:opacity-60"
+            :disabled="basePlanLoading"
+            @click="emit('loadBasePlan')"
+          >
+            <LoaderCircle v-if="basePlanLoading" class="animate-spin" :size="12" aria-hidden="true" />
+            查看 v{{ proposal.basePlanVersion }}
+          </button>
+        </div>
+        <p v-if="basePlanError" class="mt-3 text-xs text-[#8B4940]" role="alert">{{ basePlanError }}</p>
+        <details v-if="basePlan" class="mt-3 border-y border-[#E5E2DC]">
+          <summary class="cursor-pointer py-3 text-xs text-[#7A7770]">原计划 v{{ basePlan.version }} · 只读</summary>
+          <div class="pb-3">
+            <PlanSchedule :entries="baseEntries" />
+          </div>
+        </details>
+      </section>
+    </template>
 
     <section v-if="rankedBooks.length" class="mt-6" aria-labelledby="ranked-books-heading">
       <h3 id="ranked-books-heading" class="font-serif text-xl">候选顺序</h3>

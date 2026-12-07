@@ -77,6 +77,64 @@ const proposal: PlanProposal = {
   createdAt: '2026-12-07T08:00:00Z',
 }
 
+const replanProposal: PlanProposal = {
+  ...proposal,
+  id: 12,
+  requestId: 'replan-request',
+  kind: 'REPLAN',
+  basePlanId: 5,
+  basePlanVersion: 1,
+  input: {
+    basePlanId: 5,
+    basePlanVersion: 1,
+    evaluationDate: '2026-12-08',
+    rescheduleFromDate: '2026-12-09',
+    trigger: 'MANUAL',
+    preservedItemCount: 2,
+    adherenceRatio: 0.55,
+    missedPlanDays: 2,
+    adjustments: [{
+      bookId: 7,
+      bookTitle: '窗边的时间',
+      plannedMinutes: 60,
+      actualMinutes: 25,
+      adherenceRatio: 0.42,
+      futureDailyMinuteCap: 14,
+    }],
+    dedupKey: 'dedup-key',
+  },
+  draft: {
+    ...proposal.draft,
+    diff: {
+      basePlanId: 5,
+      basePlanVersion: 1,
+      preservedPastItemCount: 2,
+      addedItemCount: 1,
+      removedItemCount: 0,
+      modifiedItemCount: 0,
+      preservedPastItems: [],
+      changes: [{
+        action: 'ADDED',
+        before: null,
+        after: {
+          bookId: 7,
+          bookTitle: '窗边的时间',
+          scheduledDate: '2026-12-09',
+          startSpineIndex: 2,
+          startChunkIndex: 10,
+          endSpineIndex: 2,
+          endChunkIndex: 14,
+          plannedMinutes: 14,
+          position: 1,
+        },
+      }],
+    },
+  },
+  explanation: '近期执行率偏低，因此未来每日目标已下调。',
+  expiresAt: '2099-12-08T08:30:00Z',
+  createdAt: '2026-12-08T08:00:00Z',
+}
+
 function mountPanel() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -279,5 +337,94 @@ describe('PlanPanel active plan', () => {
     expect(wrapper.text()).toContain('已拒绝')
     await wrapper.findAll('button').find(button => button.text() === '返回计划')!.trigger('click')
     expect(wrapper.text()).toContain('创建阅读计划')
+  })
+
+  it('evaluates a replan, shows its diff and keeps the previous version read-only', async () => {
+    const nextPlan: ReadingPlan = {
+      ...plan,
+      id: 6,
+      version: 2,
+      sourceProposalId: 12,
+      items: [{ ...item, id: 18, startChunkIndex: 10, endChunkIndex: 14, plannedMinutes: 14 }],
+    }
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.method === 'GET' && config.url === '/plans/active') return plan
+      if (config.method === 'POST' && config.url === '/plans/replan-proposals') return replanProposal
+      if (config.method === 'GET' && config.url === '/plans/5') return plan
+      if (config.method === 'POST' && config.url === '/plans/proposals/12/confirm') return nextPlan
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text().includes('立即评估'))!.trigger('click')
+    await flushPromises()
+
+    expect(apiRequest).toHaveBeenCalledWith({
+      method: 'POST',
+      url: '/plans/replan-proposals',
+      data: { requestId: expect.any(String) },
+      timeout: 75_000,
+    })
+    expect(wrapper.text()).toContain('计划调整提案')
+    expect(wrapper.text()).toContain('计划差异')
+    expect(wrapper.text()).toContain('近期执行率偏低')
+    expect(wrapper.text()).toContain('原计划 v1 · 只读')
+
+    await wrapper.findAll('button').find(button => button.text().includes('确认并启用'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('计划已升级至版本 2')
+    expect(wrapper.text()).toContain('查看上一版本 v1 · 只读')
+  })
+
+  it('keeps the replan request id stable after a network interruption', async () => {
+    const requestIds: string[] = []
+    let attempts = 0
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.method === 'GET' && config.url === '/plans/active') return plan
+      if (config.method === 'POST' && config.url === '/plans/replan-proposals') {
+        attempts += 1
+        requestIds.push(config.data.requestId)
+        if (attempts === 1) throw new ApiError('offline', 0)
+        return replanProposal
+      }
+      if (config.method === 'GET' && config.url === '/plans/5') return plan
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    const evaluate = () => wrapper.findAll('button').find(button => button.text().includes('立即评估'))!.trigger('click')
+    await evaluate()
+    await flushPromises()
+    expect(wrapper.text()).toContain('网络连接中断')
+    await evaluate()
+    await flushPromises()
+
+    expect(requestIds).toHaveLength(2)
+    expect(requestIds[1]).toBe(requestIds[0])
+    expect(wrapper.text()).toContain('计划调整提案')
+  })
+
+  it('surfaces a base-version conflict when a replan confirmation becomes stale', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.method === 'GET' && config.url === '/plans/active') return plan
+      if (config.method === 'POST' && config.url === '/plans/replan-proposals') return replanProposal
+      if (config.method === 'GET' && config.url === '/plans/5') return plan
+      if (config.method === 'POST' && config.url === '/plans/proposals/12/confirm') {
+        throw new ApiError('Base plan version is no longer active', 409, 409)
+      }
+      if (config.method === 'GET' && config.url === '/plans/proposals/12') return replanProposal
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text().includes('立即评估'))!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text().includes('确认并启用'))!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('基础计划版本已变化，请重新评估')
   })
 })

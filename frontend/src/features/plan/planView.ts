@@ -158,6 +158,8 @@ export function planErrorMessage(cause: unknown): string {
   if (message.includes('no eligible parsed books')) return '没有可用于计划的已解析书目'
   if (message.includes('deleted book')) return '计划包含已删除的书籍，暂时无法调整'
   if (message.includes('did not produce any future changes')) return '本次评估没有产生需要确认的调整'
+  if (message.includes('base plan version is no longer active')) return '基础计划版本已变化，请重新评估'
+  if (message.includes('plan proposal is no longer pending')) return '提案已失效，请查看最新状态'
   return cause.message || '计划操作失败'
 }
 

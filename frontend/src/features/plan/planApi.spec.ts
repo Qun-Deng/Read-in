@@ -4,6 +4,7 @@ import { apiRequest } from '@/shared/api/http'
 import {
   confirmPlanProposal,
   createInitialPlanProposal,
+  createReplanProposal,
   getActivePlan,
   rejectPlanProposal,
   updatePlanItem,
@@ -46,6 +47,7 @@ it('creates, confirms and rejects proposals with explicit long timeouts', async 
   }
 
   await createInitialPlanProposal(payload)
+  await createReplanProposal('replan-request')
   await confirmPlanProposal(11)
   await rejectPlanProposal(11)
 
@@ -57,10 +59,16 @@ it('creates, confirms and rejects proposals with explicit long timeouts', async 
   })
   expect(apiRequest).toHaveBeenNthCalledWith(2, {
     method: 'POST',
+    url: '/plans/replan-proposals',
+    data: { requestId: 'replan-request' },
+    timeout: 75_000,
+  })
+  expect(apiRequest).toHaveBeenNthCalledWith(3, {
+    method: 'POST',
     url: '/plans/proposals/11/confirm',
     timeout: 30_000,
   })
-  expect(apiRequest).toHaveBeenNthCalledWith(3, {
+  expect(apiRequest).toHaveBeenNthCalledWith(4, {
     method: 'POST',
     url: '/plans/proposals/11/reject',
   })
