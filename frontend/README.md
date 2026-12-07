@@ -25,6 +25,8 @@ npm run test:e2e -- --project=desktop
 - `/notes` searches highlights across all owned books with keyword, semantic-color and book filters, then deep-links back to the exact CFI.
 - Note pages and the reader drawer export a selected book as a UTF-8 Markdown attachment with safe object-URL cleanup.
 - `/stats` shows four KOReader-style metrics and a dependency-free, date-complete 365-day reading heatmap.
+- `/profile` manages explicit reader preferences and displays evidence-backed inferred facets with refresh and retry states.
+- The plan tab creates and confirms initial plans, updates active plan-item status, evaluates manual replans, and renders future-only diffs with read-only prior versions.
 
 Vite proxies `/api` to `http://localhost:8080` and local SeaweedFS URLs through `/storage`. Run the Spring Boot backend and its PostgreSQL/SeaweedFS dependencies
 for real authentication. A stored token does not extend the backend JWT expiration; there is no refresh-token endpoint.
@@ -35,6 +37,8 @@ but does not revoke the stateless token on the server.
 
 Unit tests cover form validation, API contracts, persistence, 401 cleanup, bookshelf rendering/filtering, upload validation and parse polling.
 Browser tests use mocked API responses by default and preserve the desktop visual/marquee checks.
+Set `E2E_PORT` when the default dev port is already occupied, for example
+`$env:E2E_PORT = "5174"; npm run test:e2e`.
 
 For an opt-in real-backend browser smoke test, use a disposable local database and set `AUTH_SMOKE_USER` to a fresh
 username (3-20 characters) before running the desktop tests. It creates that account and checks duplicate registration,

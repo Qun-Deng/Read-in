@@ -48,7 +48,7 @@ const {
 const booksQuery = useQuery({
   queryKey: ['plan-candidate-books'],
   queryFn: () => listBooks({ page: 1, size: 100 }),
-  enabled: computed(() => !isPending.value && activePlan.value === null),
+  enabled: computed(() => !isPending.value && !isError.value && activePlan.value === null),
   staleTime: 30_000,
 })
 const busyItemId = ref<number | null>(null)
@@ -210,6 +210,7 @@ async function reconcileProposal(): Promise<void> {
       if (current.kind === 'REPLAN') previousPlan.value = basePlan.value
       proposal.value = null
       basePlan.value = null
+      planError.value = ''
       notice.value = current.kind === 'REPLAN' ? '计划调整已启用' : '阅读计划已启用'
     }
   } catch (cause) {
@@ -284,7 +285,7 @@ async function loadBasePlan(): Promise<void> {
     :base-plan="basePlan"
     :base-plan-loading="basePlanLoading"
     :base-plan-error="basePlanError"
-    :busy="proposalBusy"
+    :busy-action="planAction"
     :error="planError"
     @confirm="confirmProposal"
     @reject="rejectProposal"

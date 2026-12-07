@@ -1,10 +1,13 @@
 import { defineConfig, devices } from '@playwright/test'
 
+const port = Number(process.env.E2E_PORT ?? 5173)
+const baseURL = `http://127.0.0.1:${port}`
+
 export default defineConfig({
   testDir: './e2e',
   reporter: 'list',
   use: {
-    baseURL: 'http://127.0.0.1:5173',
+    baseURL,
     channel: 'msedge',
     screenshot: 'only-on-failure',
   },
@@ -19,8 +22,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1',
-    url: 'http://127.0.0.1:5173/login',
+    command: `npm run dev -- --host 127.0.0.1 --port ${port}`,
+    url: `${baseURL}/login`,
     reuseExistingServer: true,
     timeout: 60_000,
   },

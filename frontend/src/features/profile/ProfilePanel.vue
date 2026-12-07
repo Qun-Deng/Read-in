@@ -112,7 +112,6 @@ async function savePreference(payload: PreferencePayload): Promise<void> {
       await createPreference(payload)
       notice.value = '偏好已添加'
     }
-    await queryClient.invalidateQueries({ queryKey: ['reader-profile'] })
     await refetch()
     editorOpen.value = false
     editingFacet.value = null

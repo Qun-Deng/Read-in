@@ -27,14 +27,14 @@ const props = withDefaults(defineProps<{
   basePlan?: ReadingPlan | null
   basePlanLoading?: boolean
   basePlanError?: string
-  busy?: boolean
+  busyAction?: string | null
   error?: string
 }>(), {
   bookTitles: () => ({}),
   basePlan: null,
   basePlanLoading: false,
   basePlanError: '',
-  busy: false,
+  busyAction: null,
   error: '',
 })
 const emit = defineEmits<{
@@ -46,6 +46,7 @@ const emit = defineEmits<{
 }>()
 
 const now = ref(Date.now())
+const busy = computed(() => Boolean(props.busyAction))
 const entries = computed(() => entriesFromDraft(props.proposal.draft))
 const baseEntries = computed(() => props.basePlan ? entriesFromPlan(props.basePlan) : [])
 const replan = computed<ReplanInput | null>(() => (
@@ -208,19 +209,19 @@ onBeforeUnmount(() => window.clearInterval(timer))
     <div class="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-[#E5E2DC] pt-5">
       <template v-if="locallyExpired">
         <button type="button" class="focus-ring inline-flex h-9 items-center gap-2 rounded border border-[#D8D4CC] px-4 text-xs disabled:opacity-60" :disabled="busy" @click="emit('refresh')">
-          <LoaderCircle v-if="busy" class="animate-spin" :size="13" aria-hidden="true" />
+          <LoaderCircle v-if="busyAction === 'refresh'" class="animate-spin" :size="13" aria-hidden="true" />
           <RefreshCw v-else :size="13" aria-hidden="true" />
           检查状态
         </button>
       </template>
       <template v-else-if="proposal.status === 'PENDING'">
         <button type="button" class="focus-ring inline-flex h-9 items-center gap-2 px-2 text-xs text-[#7A7770] disabled:opacity-60" :disabled="busy" @click="emit('reject')">
-          <LoaderCircle v-if="busy" class="animate-spin" :size="13" aria-hidden="true" />
+          <LoaderCircle v-if="busyAction === 'reject'" class="animate-spin" :size="13" aria-hidden="true" />
           <X v-else :size="13" aria-hidden="true" />
           拒绝提案
         </button>
         <button type="button" class="focus-ring inline-flex h-9 items-center gap-2 rounded bg-[#1A1918] px-4 text-xs text-white disabled:opacity-60" :disabled="busy" @click="emit('confirm')">
-          <LoaderCircle v-if="busy" class="animate-spin" :size="13" aria-hidden="true" />
+          <LoaderCircle v-if="busyAction === 'confirm'" class="animate-spin" :size="13" aria-hidden="true" />
           <Check v-else :size="13" aria-hidden="true" />
           确认并启用
         </button>
