@@ -4,8 +4,6 @@ import { LoaderCircle } from 'lucide-vue-next'
 import { useQuery } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
-import AppShell from '@/shared/components/AppShell.vue'
-import PageHeader from '@/shared/components/PageHeader.vue'
 import ReadingPatterns from './ReadingPatterns.vue'
 
 import {
@@ -55,8 +53,7 @@ function tooltip(seconds: number, date: string): string {
 </script>
 
 <template>
-  <AppShell active="stats">
-    <PageHeader eyebrow="READING TIME" title="阅读统计" />
+  <div>
 
     <div v-if="summaryQuery.isPending.value || heatmapQuery.isPending.value" class="grid min-h-[520px] place-items-center" role="status">
       <LoaderCircle class="animate-spin text-[#7A7770]" :size="24" aria-hidden="true" />
@@ -180,5 +177,5 @@ function tooltip(seconds: number, date: string): string {
         </div>
       </section>
     </template>
-  </AppShell>
+  </div>
 </template>

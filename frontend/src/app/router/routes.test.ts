@@ -9,8 +9,16 @@ describe('legacy routes', () => {
     expect(router.currentRoute.value.hash).toBe('#preferences')
   })
 
-  it('sends the old plan tab to the plan page', async () => {
+  it('sends the old plan tab and plan page to 阅读进程', async () => {
     await router.push('/profile?tab=plan')
-    expect(router.currentRoute.value.path).toBe('/plan')
+    expect(router.currentRoute.value.fullPath).toBe('/progress')
+    await router.push('/settings')
+    await router.push('/plan')
+    expect(router.currentRoute.value.fullPath).toBe('/progress')
+  })
+
+  it('sends the old stats page to the statistics tab', async () => {
+    await router.push('/stats')
+    expect(router.currentRoute.value.fullPath).toBe('/progress?tab=stats')
   })
 })
