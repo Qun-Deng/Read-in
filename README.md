@@ -138,6 +138,10 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | GET | `/api/notes` | Search the authenticated user's notes across books |
 | PATCH | `/api/notes/{noteId}` | Update an owned note |
 | DELETE | `/api/notes/{noteId}` | Delete an owned note |
+| POST | `/api/books/{bookId}/reflections` | Write a 读后札记 for a chapter (`spineIndex`, reader 1-based) or the whole book (`spineIndex: null`) |
+| GET | `/api/reflections?bookId=&page=1&size=20` | List the user's reflections, newest first, optionally for one book (size ≤ 50) |
+| PATCH | `/api/reflections/{id}` | Rewrite an owned reflection |
+| DELETE | `/api/reflections/{id}` | Delete an owned reflection |
 | GET | `/api/books/{bookId}/parse-status` | Return the authenticated book AI-indexing status |
 | POST | `/api/books/{bookId}/parse-retry` | Retry a failed AI-indexing job for an owned book |
 | POST | `/api/books/{bookId}/chat` | Generate a grounded answer over the owned book index |
