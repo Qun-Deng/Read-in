@@ -24,7 +24,7 @@ async function mountShell(active: (typeof NAV_ITEMS)[number]['key']) {
 
 describe('AppShell', () => {
   it('renders every nav item in both the sidebar and the mobile nav', async () => {
-    const wrapper = await mountShell('stats')
+    const wrapper = await mountShell('progress')
     for (const nav of wrapper.findAll('nav')) {
       expect(nav.findAll('a').map((a) => a.text())).toEqual(NAV_ITEMS.map((item) => item.label))
     }
@@ -33,9 +33,9 @@ describe('AppShell', () => {
   })
 
   it('marks only the active item as the current page', async () => {
-    const wrapper = await mountShell('stats')
+    const wrapper = await mountShell('progress')
     const current = wrapper.findAll('[aria-current="page"]')
     expect(current).toHaveLength(2)
-    for (const link of current) expect(link.text()).toBe('阅读统计')
+    for (const link of current) expect(link.text()).toBe('阅读进程')
   })
 })

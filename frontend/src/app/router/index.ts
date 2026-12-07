@@ -32,17 +32,13 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
-      path: '/stats',
-      name: 'stats',
-      component: () => import('@/features/stats/StatsPage.vue'),
+      path: '/progress',
+      name: 'progress',
+      component: () => import('@/features/progress/ProgressPage.vue'),
       meta: { requiresAuth: true },
     },
-    {
-      path: '/plan',
-      name: 'plan',
-      component: () => import('@/features/plan/PlanPage.vue'),
-      meta: { requiresAuth: true },
-    },
+    { path: '/stats', redirect: { path: '/progress', query: { tab: 'stats' } } },
+    { path: '/plan', redirect: { path: '/progress', query: {} } },
     {
       path: '/settings',
       name: 'settings',
@@ -50,10 +46,10 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
-      // Legacy "画像与计划" page: the profile moved to settings, the plan to its own page.
+      // Legacy "画像与计划" page: the profile moved to settings, the plan to 阅读进程.
       path: '/profile',
       redirect: (to) => (to.query.tab === 'plan'
-        ? { path: '/plan', query: {} }
+        ? { path: '/progress', query: {} }
         : { path: '/settings', query: {}, hash: '#preferences' }),
     },
     {
