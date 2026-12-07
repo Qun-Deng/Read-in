@@ -1,28 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { BookOpen, ChartColumn, LogOut, NotebookPen, UserRound, Waves } from 'lucide-vue-next'
+import { LogOut } from 'lucide-vue-next'
 
 import { useAuthSession } from '@/features/auth/useAuthSession'
+import { NAV_ITEMS, type NavKey } from '@/shared/navigation'
 
-type NavKey = 'bookshelf' | 'notes' | 'echoes' | 'stats' | 'profile'
-
-const props = withDefaults(defineProps<{
+defineProps<{
   active: NavKey
-  statsAvailable?: boolean
-}>(), {
-  statsAvailable: false,
-})
+}>()
 
 const { session, logout } = useAuthSession()
 const displayName = computed(() => session.user?.nickname || session.user?.username || '读者')
-
-const navItems = computed(() => [
-  { key: 'bookshelf' as const, label: '我的书架', icon: BookOpen, to: '/', enabled: true },
-  { key: 'notes' as const, label: '全部笔记', icon: NotebookPen, to: '/notes', enabled: true },
-  { key: 'echoes' as const, label: '跨书回声', icon: Waves, to: '/echoes', enabled: true },
-  { key: 'stats' as const, label: '阅读统计', icon: ChartColumn, to: '/stats', enabled: props.statsAvailable },
-  { key: 'profile' as const, label: '画像与计划', icon: UserRound, to: '/profile', enabled: true },
-])
 </script>
 
 <template>
@@ -33,26 +21,17 @@ const navItems = computed(() => [
     </div>
 
     <nav class="mt-16 space-y-1" aria-label="主导航">
-      <template v-for="item in navItems" :key="item.key">
-        <RouterLink
-          v-if="item.to && item.enabled"
-          :to="item.to"
-          class="focus-ring flex w-full items-center gap-3 border-l-2 py-2.5 pl-3 text-sm"
-          :class="active === item.key ? 'border-[#1A1918] text-[#1A1918]' : 'border-transparent text-[#7A7770] hover:text-[#1A1918]'"
-          :aria-current="active === item.key ? 'page' : undefined"
-        >
-          <component :is="item.icon" :size="17" :stroke-width="1.6" aria-hidden="true" />
-          {{ item.label }}
-        </RouterLink>
-        <span
-          v-else
-          class="flex w-full cursor-not-allowed items-center gap-3 border-l-2 border-transparent py-2.5 pl-3 text-sm text-[#B4B0A8]"
-          aria-disabled="true"
-        >
-          <component :is="item.icon" :size="17" :stroke-width="1.6" aria-hidden="true" />
-          {{ item.label }}
-        </span>
-      </template>
+      <RouterLink
+        v-for="item in NAV_ITEMS"
+        :key="item.key"
+        :to="item.to"
+        class="focus-ring flex w-full items-center gap-3 border-l-2 py-2.5 pl-3 text-sm"
+        :class="active === item.key ? 'border-[#1A1918] text-[#1A1918]' : 'border-transparent text-[#7A7770] hover:text-[#1A1918]'"
+        :aria-current="active === item.key ? 'page' : undefined"
+      >
+        <component :is="item.icon" :size="17" :stroke-width="1.6" aria-hidden="true" />
+        {{ item.label }}
+      </RouterLink>
     </nav>
 
     <div class="mt-auto border-t border-[#E5E2DC] pt-5">

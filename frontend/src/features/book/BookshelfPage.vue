@@ -13,7 +13,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
 import type { PageResult } from '@/shared/types/api'
-import AppSidebar from '@/shared/components/AppSidebar.vue'
+import AppShell from '@/shared/components/AppShell.vue'
 import PageHeader from '@/shared/components/PageHeader.vue'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 
@@ -243,8 +243,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main
-    class="relative flex h-screen w-screen overflow-hidden bg-[#FCFBF9] text-[#1A1918]"
+  <AppShell
+    active="bookshelf"
     @dragenter.prevent="onDragEnter"
     @dragover.prevent
     @dragleave.prevent="onDragLeave"
@@ -259,152 +259,139 @@ onBeforeUnmount(() => {
       @change="onFileSelected"
     />
 
-    <div v-if="dragActive" class="pointer-events-none absolute inset-4 z-40 grid place-items-center border border-[#1A1918]/25 bg-[#FCFBF9]/95" aria-hidden="true">
-      <div class="flex items-center gap-3 text-sm text-[#1A1918]">
-        <Upload :size="18" aria-hidden="true" />
-        松开以上传 EPUB
+    <PageHeader eyebrow="YOUR LIBRARY" title="我的书架">共 {{ total }} 本</PageHeader>
+
+    <section class="mt-5 flex items-center gap-8 border-b border-[#E5E2DC] pb-4" aria-label="书架筛选">
+      <label class="relative min-w-0 max-w-[320px] flex-1">
+        <span class="sr-only">搜索书名</span>
+        <Search class="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-[#8C8881]" :size="17" aria-hidden="true" />
+        <input
+          v-model="searchInput"
+          type="search"
+          class="focus-ring w-full border-0 bg-transparent py-2 pl-7 pr-8 text-sm outline-none placeholder:text-[#8C8881]"
+          placeholder="搜索书名"
+        />
+        <button
+          v-if="searchInput"
+          type="button"
+          class="focus-ring absolute right-0 top-1/2 grid size-7 -translate-y-1/2 place-items-center text-[#8C8881] hover:text-[#1A1918]"
+          aria-label="清除搜索"
+          @click="clearSearch"
+        >
+          <X :size="15" aria-hidden="true" />
+        </button>
+      </label>
+
+      <div class="ml-auto flex shrink-0 items-center gap-6" role="group" aria-label="阅读状态筛选">
+        <button
+          v-for="option in statusOptions"
+          :key="option.value"
+          type="button"
+          class="focus-ring relative pb-1 text-xs transition-colors"
+          :class="statusFilter === option.value ? 'text-[#1A1918]' : 'text-[#8C8881] hover:text-[#1A1918]'"
+          :aria-pressed="statusFilter === option.value"
+          @click="statusFilter = option.value"
+        >
+          {{ option.label }}
+          <span v-if="statusFilter === option.value" class="absolute inset-x-0 -bottom-[17px] h-px bg-[#1A1918]" aria-hidden="true" />
+        </button>
+      </div>
+
+      <button
+        type="button"
+        class="focus-ring flex h-10 shrink-0 items-center gap-2 rounded-md bg-[#1A1918] px-4 text-sm text-white transition-colors hover:bg-[#2C2A28] disabled:opacity-60"
+        :disabled="uploading"
+        @click="openFilePicker"
+      >
+        <LoaderCircle v-if="uploading" :size="15" class="animate-spin" aria-hidden="true" />
+        <Upload v-else :size="15" aria-hidden="true" />
+        {{ uploading ? (uploadProgress > 0 ? `上传中 ${uploadProgress}%` : '上传中') : '上传书籍' }}
+      </button>
+    </section>
+
+    <div
+      v-if="notice"
+      role="status"
+      class="mt-4 flex items-center justify-between border-l-2 py-1 pl-3 text-xs leading-5"
+      :class="notice.tone === 'error' ? 'border-[#8B4940] text-[#8B4940]' : 'border-[#1A1918] text-[#7A7770]'"
+    >
+      <span>{{ notice.message }}</span>
+      <button type="button" class="focus-ring grid size-7 place-items-center hover:text-[#1A1918]" aria-label="关闭提示" @click="notice = null">
+        <X :size="14" aria-hidden="true" />
+      </button>
+    </div>
+
+    <div v-if="booksQuery.isPending.value" class="grid min-h-[430px] place-items-center" role="status" aria-live="polite">
+      <div class="flex items-center gap-3 text-sm text-[#7A7770]">
+        <LoaderCircle class="motion-safe:animate-spin" :size="18" aria-hidden="true" />
+        正在整理书架
       </div>
     </div>
 
-    <AppSidebar active="bookshelf" stats-available />
-
-    <section class="min-w-0 flex-1 overflow-y-auto">
-      <div class="mx-auto max-w-[1120px] px-12 py-8">
-        <PageHeader eyebrow="YOUR LIBRARY" title="我的书架">共 {{ total }} 本</PageHeader>
-
-        <section class="mt-5 flex items-center gap-8 border-b border-[#E5E2DC] pb-4" aria-label="书架筛选">
-          <label class="relative min-w-0 max-w-[320px] flex-1">
-            <span class="sr-only">搜索书名</span>
-            <Search class="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-[#8C8881]" :size="17" aria-hidden="true" />
-            <input
-              v-model="searchInput"
-              type="search"
-              class="focus-ring w-full border-0 bg-transparent py-2 pl-7 pr-8 text-sm outline-none placeholder:text-[#8C8881]"
-              placeholder="搜索书名"
-            />
-            <button
-              v-if="searchInput"
-              type="button"
-              class="focus-ring absolute right-0 top-1/2 grid size-7 -translate-y-1/2 place-items-center text-[#8C8881] hover:text-[#1A1918]"
-              aria-label="清除搜索"
-              @click="clearSearch"
-            >
-              <X :size="15" aria-hidden="true" />
-            </button>
-          </label>
-
-          <div class="ml-auto flex shrink-0 items-center gap-6" role="group" aria-label="阅读状态筛选">
-            <button
-              v-for="option in statusOptions"
-              :key="option.value"
-              type="button"
-              class="focus-ring relative pb-1 text-xs transition-colors"
-              :class="statusFilter === option.value ? 'text-[#1A1918]' : 'text-[#8C8881] hover:text-[#1A1918]'"
-              :aria-pressed="statusFilter === option.value"
-              @click="statusFilter = option.value"
-            >
-              {{ option.label }}
-              <span v-if="statusFilter === option.value" class="absolute inset-x-0 -bottom-[17px] h-px bg-[#1A1918]" aria-hidden="true" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            class="focus-ring flex h-10 shrink-0 items-center gap-2 rounded-md bg-[#1A1918] px-4 text-sm text-white transition-colors hover:bg-[#2C2A28] disabled:opacity-60"
-            :disabled="uploading"
-            @click="openFilePicker"
-          >
-            <LoaderCircle v-if="uploading" :size="15" class="animate-spin" aria-hidden="true" />
-            <Upload v-else :size="15" aria-hidden="true" />
-            {{ uploading ? (uploadProgress > 0 ? `上传中 ${uploadProgress}%` : '上传中') : '上传书籍' }}
-          </button>
-        </section>
-
-        <div
-          v-if="notice"
-          role="status"
-          class="mt-4 flex items-center justify-between border-l-2 py-1 pl-3 text-xs leading-5"
-          :class="notice.tone === 'error' ? 'border-[#8B4940] text-[#8B4940]' : 'border-[#1A1918] text-[#7A7770]'"
-        >
-          <span>{{ notice.message }}</span>
-          <button type="button" class="focus-ring grid size-7 place-items-center hover:text-[#1A1918]" aria-label="关闭提示" @click="notice = null">
-            <X :size="14" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div v-if="booksQuery.isPending.value" class="grid min-h-[430px] place-items-center" role="status" aria-live="polite">
-          <div class="flex items-center gap-3 text-sm text-[#7A7770]">
-            <LoaderCircle class="motion-safe:animate-spin" :size="18" aria-hidden="true" />
-            正在整理书架
-          </div>
-        </div>
-
-        <div v-else-if="booksQuery.isError.value" class="grid min-h-[430px] place-items-center" role="alert">
-          <div class="text-center">
-            <p class="font-serif text-2xl">书架暂时无法加载</p>
-            <p class="mt-3 text-sm text-[#7A7770]">{{ errorMessage }}</p>
-            <button type="button" class="focus-ring mt-6 rounded-md bg-[#1A1918] px-5 py-2.5 text-sm text-white" @click="booksQuery.refetch()">重新加载</button>
-          </div>
-        </div>
-
-        <div v-else-if="books.length === 0 && !filtered" class="grid min-h-[430px] place-items-center text-center" role="status">
-          <div>
-            <BookOpen class="mx-auto text-[#8C8881]" :size="30" :stroke-width="1.2" aria-hidden="true" />
-            <p class="mt-5 font-serif text-2xl">书架还是空的</p>
-            <p class="mt-3 text-sm text-[#7A7770]">你的阅读空间会从这里开始。</p>
-            <button type="button" class="focus-ring mt-6 rounded-md bg-[#1A1918] px-5 py-2.5 text-sm text-white" @click="openFilePicker">
-              上传第一本书
-            </button>
-          </div>
-        </div>
-
-        <div v-else-if="books.length === 0" class="grid min-h-[430px] place-items-center text-center" role="status">
-          <div>
-            <p class="font-serif text-2xl">没有找到匹配的书</p>
-            <button type="button" class="focus-ring mt-4 text-sm text-[#7A7770] underline underline-offset-4 hover:text-[#1A1918]" @click="searchInput = ''; statusFilter = 'ALL'">清除筛选</button>
-          </div>
-        </div>
-
-        <template v-else>
-          <div
-            class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-            :class="{ 'opacity-70': booksQuery.isFetching.value }"
-            :aria-busy="booksQuery.isFetching.value"
-          >
-            <BookCard
-              v-for="book in books"
-              :key="book.id"
-              :book="book"
-              :updating="updatingBookId === book.id"
-              @update-status="changeStatus(book, $event)"
-              @delete="requestDelete(book)"
-            />
-          </div>
-
-          <nav v-if="totalPages > 1" class="mt-8 flex items-center justify-center gap-2 border-t border-[#E5E2DC] pt-6" aria-label="书架分页">
-            <button type="button" class="focus-ring grid size-9 place-items-center text-[#7A7770] disabled:opacity-30" :disabled="page <= 1" aria-label="上一页" @click="previousPage">
-              <ChevronLeft :size="17" aria-hidden="true" />
-            </button>
-            <template v-for="(item, index) in paginationItems" :key="`${item}-${index}`">
-              <span v-if="item === 'ellipsis'" class="grid size-9 place-items-center text-xs text-[#8C8881]" aria-hidden="true">…</span>
-              <button
-                v-else
-                type="button"
-                class="focus-ring grid size-9 place-items-center text-xs"
-                :class="page === item ? 'bg-[#1A1918] text-white' : 'text-[#7A7770] hover:text-[#1A1918]'"
-                :aria-current="page === item ? 'page' : undefined"
-                @click="page = item"
-              >
-                {{ item }}
-              </button>
-            </template>
-            <button type="button" class="focus-ring grid size-9 place-items-center text-[#7A7770] disabled:opacity-30" :disabled="page >= totalPages" aria-label="下一页" @click="nextPage">
-              <ChevronRight :size="17" aria-hidden="true" />
-            </button>
-          </nav>
-        </template>
+    <div v-else-if="booksQuery.isError.value" class="grid min-h-[430px] place-items-center" role="alert">
+      <div class="text-center">
+        <p class="font-serif text-2xl">书架暂时无法加载</p>
+        <p class="mt-3 text-sm text-[#7A7770]">{{ errorMessage }}</p>
+        <button type="button" class="focus-ring mt-6 rounded-md bg-[#1A1918] px-5 py-2.5 text-sm text-white" @click="booksQuery.refetch()">重新加载</button>
       </div>
-    </section>
+    </div>
+
+    <div v-else-if="books.length === 0 && !filtered" class="grid min-h-[430px] place-items-center text-center" role="status">
+      <div>
+        <BookOpen class="mx-auto text-[#8C8881]" :size="30" :stroke-width="1.2" aria-hidden="true" />
+        <p class="mt-5 font-serif text-2xl">书架还是空的</p>
+        <p class="mt-3 text-sm text-[#7A7770]">你的阅读空间会从这里开始。</p>
+        <button type="button" class="focus-ring mt-6 rounded-md bg-[#1A1918] px-5 py-2.5 text-sm text-white" @click="openFilePicker">
+          上传第一本书
+        </button>
+      </div>
+    </div>
+
+    <div v-else-if="books.length === 0" class="grid min-h-[430px] place-items-center text-center" role="status">
+      <div>
+        <p class="font-serif text-2xl">没有找到匹配的书</p>
+        <button type="button" class="focus-ring mt-4 text-sm text-[#7A7770] underline underline-offset-4 hover:text-[#1A1918]" @click="searchInput = ''; statusFilter = 'ALL'">清除筛选</button>
+      </div>
+    </div>
+
+    <template v-else>
+      <div
+        class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+        :class="{ 'opacity-70': booksQuery.isFetching.value }"
+        :aria-busy="booksQuery.isFetching.value"
+      >
+        <BookCard
+          v-for="book in books"
+          :key="book.id"
+          :book="book"
+          :updating="updatingBookId === book.id"
+          @update-status="changeStatus(book, $event)"
+          @delete="requestDelete(book)"
+        />
+      </div>
+
+      <nav v-if="totalPages > 1" class="mt-8 flex items-center justify-center gap-2 border-t border-[#E5E2DC] pt-6" aria-label="书架分页">
+        <button type="button" class="focus-ring grid size-9 place-items-center text-[#7A7770] disabled:opacity-30" :disabled="page <= 1" aria-label="上一页" @click="previousPage">
+          <ChevronLeft :size="17" aria-hidden="true" />
+        </button>
+        <template v-for="(item, index) in paginationItems" :key="`${item}-${index}`">
+          <span v-if="item === 'ellipsis'" class="grid size-9 place-items-center text-xs text-[#8C8881]" aria-hidden="true">…</span>
+          <button
+            v-else
+            type="button"
+            class="focus-ring grid size-9 place-items-center text-xs"
+            :class="page === item ? 'bg-[#1A1918] text-white' : 'text-[#7A7770] hover:text-[#1A1918]'"
+            :aria-current="page === item ? 'page' : undefined"
+            @click="page = item"
+          >
+            {{ item }}
+          </button>
+        </template>
+        <button type="button" class="focus-ring grid size-9 place-items-center text-[#7A7770] disabled:opacity-30" :disabled="page >= totalPages" aria-label="下一页" @click="nextPage">
+          <ChevronRight :size="17" aria-hidden="true" />
+        </button>
+      </nav>
+    </template>
 
     <ConfirmModal
       :open="Boolean(deleteTarget)"
@@ -416,5 +403,13 @@ onBeforeUnmount(() => {
       @cancel="cancelDelete"
       @confirm="confirmDelete"
     />
-  </main>
+    <template #overlay>
+      <div v-if="dragActive" class="pointer-events-none absolute inset-4 z-40 grid place-items-center border border-[#1A1918]/25 bg-[#FCFBF9]/95" aria-hidden="true">
+        <div class="flex items-center gap-3 text-sm text-[#1A1918]">
+          <Upload :size="18" aria-hidden="true" />
+          松开以上传 EPUB
+        </div>
+      </div>
+    </template>
+  </AppShell>
 </template>

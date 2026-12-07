@@ -43,3 +43,11 @@ button:disabled { cursor: not-allowed; }
   outline: 2px solid #1A1918;
   outline-offset: 3px;
 }
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
