@@ -1,7 +1,13 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { apiRequest } from '@/shared/api/http'
-import { getActivePlan, updatePlanItem } from './planApi'
+import {
+  confirmPlanProposal,
+  createInitialPlanProposal,
+  getActivePlan,
+  rejectPlanProposal,
+  updatePlanItem,
+} from './planApi'
 
 vi.mock('@/shared/api/http', () => ({ apiRequest: vi.fn() }))
 beforeEach(() => vi.resetAllMocks())
@@ -26,5 +32,36 @@ it('updates only the plan item status', async () => {
     method: 'PATCH',
     url: '/plan-items/3',
     data: { status: 'COMPLETED' },
+  })
+})
+
+it('creates, confirms and rejects proposals with explicit long timeouts', async () => {
+  vi.mocked(apiRequest).mockResolvedValue({})
+  const payload = {
+    requestId: 'request-id',
+    startDate: '2026-12-07',
+    days: 7,
+    dailyMinutes: 20,
+    selectedBookIds: [8],
+  }
+
+  await createInitialPlanProposal(payload)
+  await confirmPlanProposal(11)
+  await rejectPlanProposal(11)
+
+  expect(apiRequest).toHaveBeenNthCalledWith(1, {
+    method: 'POST',
+    url: '/plans/proposals',
+    data: payload,
+    timeout: 60_000,
+  })
+  expect(apiRequest).toHaveBeenNthCalledWith(2, {
+    method: 'POST',
+    url: '/plans/proposals/11/confirm',
+    timeout: 30_000,
+  })
+  expect(apiRequest).toHaveBeenNthCalledWith(3, {
+    method: 'POST',
+    url: '/plans/proposals/11/reject',
   })
 })

@@ -48,6 +48,13 @@ export interface ScheduleDay {
   entries: ScheduleEntry[]
 }
 
+export interface InitialPlanFormValue {
+  startDate: string
+  days: number
+  dailyMinutes: number
+  selectedBookIds: number[]
+}
+
 export function parsePlanDate(value: string): Date {
   const [year, month, day] = value.split('-').map(Number)
   return new Date(year, month - 1, day)

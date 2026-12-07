@@ -74,8 +74,9 @@ function selectTab(tab: ProfileTab): void {
           </button>
         </nav>
 
-        <ProfilePanel v-if="activeTab === 'profile'" />
-        <PlanPanel v-else />
+        <KeepAlive>
+          <component :is="activeTab === 'profile' ? ProfilePanel : PlanPanel" />
+        </KeepAlive>
       </div>
     </section>
   </main>

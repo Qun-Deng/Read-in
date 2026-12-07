@@ -6,22 +6,32 @@ import {
   ChartColumn,
   Clock3,
   LoaderCircle,
+  Sparkles,
 } from 'lucide-vue-next'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 
+import { listBooks } from '@/features/book/book-api'
+import { ApiError } from '@/shared/api/api-error'
 import {
   activePlanQuery,
+  confirmPlanProposal,
+  createInitialPlanProposal,
+  getPlanProposal,
+  rejectPlanProposal,
   updatePlanItem,
-  type PlanItem,
   type PlanItemStatus,
+  type PlanProposal,
   type ReadingPlan,
 } from './planApi'
+import InitialPlanForm from './InitialPlanForm.vue'
 import PlanSchedule from './PlanSchedule.vue'
+import PlanProposalReview from './PlanProposalReview.vue'
 import {
   entriesFromPlan,
   formatPlanRange,
   planErrorMessage,
   replacePlanItem,
+  type InitialPlanFormValue,
 } from './planView'
 
 const queryClient = useQueryClient()
@@ -32,13 +42,32 @@ const {
   isPending,
   refetch,
 } = useQuery(activePlanQuery())
+const booksQuery = useQuery({
+  queryKey: ['plan-candidate-books'],
+  queryFn: () => listBooks({ page: 1, size: 100 }),
+  enabled: computed(() => !isPending.value && activePlan.value === null),
+  staleTime: 30_000,
+})
 const busyItemId = ref<number | null>(null)
 const updateError = ref('')
 const notice = ref('')
+const showInitialForm = ref(false)
+const proposal = ref<PlanProposal | null>(null)
+const planAction = ref<'generate' | 'confirm' | 'reject' | 'refresh' | null>(null)
+const planError = ref('')
+const books = computed(() => booksQuery.data.value?.records ?? [])
 const entries = computed(() => activePlan.value ? entriesFromPlan(activePlan.value) : [])
 const completedCount = computed(() => activePlan.value?.items.filter(item => item.status === 'COMPLETED').length ?? 0)
 const skippedCount = computed(() => activePlan.value?.items.filter(item => item.status === 'SKIPPED').length ?? 0)
 const errorMessage = computed(() => planErrorMessage(error.value))
+const booksError = computed(() => (
+  booksQuery.error.value instanceof ApiError
+    ? booksQuery.error.value.message
+    : booksQuery.isError.value ? '书架暂时无法加载' : ''
+))
+const bookTitles = computed(() => Object.fromEntries(books.value.map(book => [book.id, book.title])))
+const proposalBusy = computed(() => planAction.value !== null)
+let initialRequest: { signature: string; requestId: string } | null = null
 
 async function changeStatus(payload: { itemId: number; status: PlanItemStatus }): Promise<void> {
   if (busyItemId.value !== null) return
@@ -49,7 +78,7 @@ async function changeStatus(payload: { itemId: number; status: PlanItemStatus })
     const updated = await updatePlanItem(payload.itemId, payload.status)
     queryClient.setQueryData<ReadingPlan | null>(
       ['active-reading-plan'],
-      current => current ? replacePlanItem(current, updated as PlanItem) : current,
+      current => current ? replacePlanItem(current, updated) : current,
     )
     notice.value = '计划项状态已更新'
   } catch (cause) {
@@ -57,6 +86,106 @@ async function changeStatus(payload: { itemId: number; status: PlanItemStatus })
   } finally {
     busyItemId.value = null
   }
+}
+
+function openInitialForm(): void {
+  planError.value = ''
+  updateError.value = ''
+  showInitialForm.value = true
+}
+
+function closeInitialForm(): void {
+  if (planAction.value) return
+  planError.value = ''
+  showInitialForm.value = false
+}
+
+async function generateInitialPlan(value: InitialPlanFormValue): Promise<void> {
+  if (planAction.value) return
+  const signature = JSON.stringify(value)
+  if (!initialRequest || initialRequest.signature !== signature) {
+    initialRequest = {
+      signature,
+      requestId: crypto.randomUUID(),
+    }
+  }
+  planAction.value = 'generate'
+  planError.value = ''
+  try {
+    proposal.value = await createInitialPlanProposal({
+      requestId: initialRequest.requestId,
+      ...value,
+    })
+    showInitialForm.value = false
+  } catch (cause) {
+    planError.value = planErrorMessage(cause)
+  } finally {
+    planAction.value = null
+  }
+}
+
+async function confirmProposal(): Promise<void> {
+  if (!proposal.value || planAction.value) return
+  planAction.value = 'confirm'
+  planError.value = ''
+  try {
+    const confirmed = await confirmPlanProposal(proposal.value.id)
+    queryClient.setQueryData<ReadingPlan | null>(['active-reading-plan'], confirmed)
+    proposal.value = null
+    initialRequest = null
+    notice.value = '阅读计划已启用'
+  } catch (cause) {
+    planError.value = planErrorMessage(cause)
+    if (cause instanceof ApiError && cause.code === 409) await reconcileProposal()
+  } finally {
+    planAction.value = null
+  }
+}
+
+async function rejectProposal(): Promise<void> {
+  if (!proposal.value || planAction.value) return
+  planAction.value = 'reject'
+  planError.value = ''
+  try {
+    proposal.value = await rejectPlanProposal(proposal.value.id)
+    initialRequest = null
+  } catch (cause) {
+    planError.value = planErrorMessage(cause)
+  } finally {
+    planAction.value = null
+  }
+}
+
+async function refreshProposal(): Promise<void> {
+  if (!proposal.value || planAction.value) return
+  planAction.value = 'refresh'
+  planError.value = ''
+  try {
+    await reconcileProposal()
+  } finally {
+    planAction.value = null
+  }
+}
+
+async function reconcileProposal(): Promise<void> {
+  if (!proposal.value) return
+  try {
+    const current = await getPlanProposal(proposal.value.id)
+    proposal.value = current
+    if (current.status === 'CONFIRMED') {
+      await refetch()
+      proposal.value = null
+    }
+  } catch (cause) {
+    planError.value = planErrorMessage(cause)
+  }
+}
+
+function dismissProposal(): void {
+  planError.value = ''
+  proposal.value = null
+  initialRequest = null
+  showInitialForm.value = !activePlan.value
 }
 </script>
 
@@ -77,6 +206,29 @@ async function changeStatus(payload: { itemId: number; status: PlanItemStatus })
       </button>
     </div>
   </div>
+
+  <PlanProposalReview
+    v-else-if="proposal"
+    :proposal="proposal"
+    :book-titles="bookTitles"
+    :busy="proposalBusy"
+    :error="planError"
+    @confirm="confirmProposal"
+    @reject="rejectProposal"
+    @refresh="refreshProposal"
+    @dismiss="dismissProposal"
+  />
+
+  <InitialPlanForm
+    v-else-if="showInitialForm && !activePlan"
+    :books="books"
+    :books-loading="booksQuery.isPending.value"
+    :books-error="booksError"
+    :busy="proposalBusy"
+    :server-error="planError"
+    @generate="generateInitialPlan"
+    @cancel="closeInitialForm"
+  />
 
   <section v-else-if="activePlan" class="mt-7" aria-labelledby="active-plan-heading">
     <div class="flex flex-wrap items-end justify-between gap-4 border-b border-[#E5E2DC] pb-6">
@@ -127,10 +279,16 @@ async function changeStatus(payload: { itemId: number; status: PlanItemStatus })
       <CalendarDays class="mx-auto text-[#9A968F]" :size="32" :stroke-width="1.2" aria-hidden="true" />
       <h2 id="empty-plan-heading" class="mt-5 font-serif text-2xl">还没有进行中的阅读计划</h2>
       <p class="mt-3 text-sm text-[#7A7770]">先在书架中准备至少一本已解析的书籍。</p>
-      <RouterLink to="/" class="focus-ring mt-6 inline-flex items-center gap-2 rounded bg-[#1A1918] px-5 py-2.5 text-sm text-white">
-        前往书架
-        <ArrowRight :size="15" aria-hidden="true" />
-      </RouterLink>
+      <div class="mt-6 flex flex-wrap items-center justify-center gap-4">
+        <button type="button" class="focus-ring inline-flex items-center gap-2 rounded bg-[#1A1918] px-5 py-2.5 text-sm text-white" @click="openInitialForm">
+          <Sparkles :size="15" aria-hidden="true" />
+          生成计划
+        </button>
+        <RouterLink to="/" class="focus-ring inline-flex items-center gap-1 text-sm text-[#7A7770] underline underline-offset-4">
+          前往书架
+          <ArrowRight :size="14" aria-hidden="true" />
+        </RouterLink>
+      </div>
     </div>
   </section>
 </template>
