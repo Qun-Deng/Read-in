@@ -36,6 +36,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -91,6 +92,19 @@ class GroundedChatControllerIntegrationTest {
                 .andReturn();
         long sessionId = json.readTree(first.getResponse().getContentAsByteArray())
                 .path("data").path("sessionId").asLong();
+
+        mvc.perform(get("/api/books/{bookId}/chat/sessions", bookId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(sessionId))
+                .andExpect(jsonPath("$.data[0].preview").value("question"))
+                .andExpect(jsonPath("$.data[0].questionCount").value(1));
+        mvc.perform(get("/api/books/{bookId}/chat/sessions/{sessionId}", bookId, sessionId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.messages.length()").value(2))
+                .andExpect(jsonPath("$.data.messages[1].citations[0].label").value("C1"))
+                .andExpect(jsonPath("$.data.messages[1].citations[0].spineIndex").value(1));
 
         mvc.perform(post("/api/books/{bookId}/chat", bookId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token())

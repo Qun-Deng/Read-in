@@ -16,7 +16,11 @@ import com.readingagent.modules.chat.model.dto.ChatQuestionRequest;
 import com.readingagent.modules.chat.model.entity.ChatMessage;
 import com.readingagent.modules.chat.model.entity.ChatMessageCitation;
 import com.readingagent.modules.chat.model.entity.ChatSession;
+import com.readingagent.modules.chat.model.vo.ChatCitationVO;
+import com.readingagent.modules.chat.model.vo.ChatConversationVO;
+import com.readingagent.modules.chat.model.vo.ChatMessageDetailVO;
 import com.readingagent.modules.chat.model.vo.ChatMessageVO;
+import com.readingagent.modules.chat.model.vo.ChatSessionSummaryVO;
 import com.readingagent.modules.chat.model.vo.ChatTurnVO;
 import com.readingagent.modules.chat.service.ChatSessionService;
 import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
@@ -217,6 +221,53 @@ public class ChatSessionServiceImpl implements ChatSessionService {
                 .stream().map(ChatMessageVO::from).toList();
     }
 
+    @Override
+    public List<ChatSessionSummaryVO> listSessions(Long bookId) {
+        Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+        return sessionMapper.summaries(userId, bookId).stream()
+                .map(row -> new ChatSessionSummaryVO(
+                        row.id(), row.preview(), row.questionCount(),
+                        row.createdAt(), row.updatedAt()))
+                .toList();
+    }
+
+    @Override
+    public ChatConversationVO getConversation(Long bookId, Long sessionId) {
+        Long userId = currentUserId();
+        ChatSession session = requireOwnedSession(userId, bookId, sessionId);
+        List<ChatMessage> messages = messageMapper.selectList(
+                        Wrappers.<ChatMessage>lambdaQuery()
+                                .eq(ChatMessage::getUserId, userId)
+                                .eq(ChatMessage::getSessionId, sessionId)
+                                .orderByDesc(ChatMessage::getCreatedAt)
+                                .orderByDesc(ChatMessage::getId)
+                                .last("LIMIT 100"))
+                .reversed();
+        Map<Long, List<ChatCitationVO>> citations = citationsForMessages(
+                userId, messages.stream()
+                        .filter(message -> ChatRole.ASSISTANT.name().equals(message.getRole()))
+                        .map(ChatMessage::getId)
+                        .toList());
+        return new ChatConversationVO(
+                session.getId(),
+                session.getBookId(),
+                session.getCreatedAt(),
+                session.getUpdatedAt(),
+                messages.stream()
+                        .map(message -> new ChatMessageDetailVO(
+                                message.getId(),
+                                message.getRequestId(),
+                                message.getRole(),
+                                message.getContent(),
+                                message.getStatus(),
+                                message.getReviewSpineIndex(),
+                                message.getMaxChunkIndex(),
+                                message.getCreatedAt(),
+                                citations.getOrDefault(message.getId(), List.of())))
+                        .toList());
+    }
+
     private ChatSession createSession(Long userId, Long bookId) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         ChatSession session = new ChatSession();
@@ -305,6 +356,43 @@ public class ChatSessionServiceImpl implements ChatSessionService {
         Map<String, Long> saved = new LinkedHashMap<>();
         rows.forEach(row -> saved.put(row.getCitationLabel(), row.getChunkId()));
         return saved;
+    }
+
+    private Map<Long, List<ChatCitationVO>> citationsForMessages(
+            Long userId, List<Long> messageIds) {
+        if (messageIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ChatMessageCitation> rows = citationMapper.selectList(
+                Wrappers.<ChatMessageCitation>lambdaQuery()
+                        .eq(ChatMessageCitation::getUserId, userId)
+                        .in(ChatMessageCitation::getMessageId, messageIds)
+                        .orderByAsc(ChatMessageCitation::getCitationLabel));
+        if (rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, BookChunk> chunks = chunkMapper.selectList(
+                        Wrappers.<BookChunk>lambdaQuery()
+                                .eq(BookChunk::getUserId, userId)
+                                .in(BookChunk::getId, rows.stream()
+                                        .map(ChatMessageCitation::getChunkId)
+                                        .distinct()
+                                        .toList()))
+                .stream().collect(Collectors.toMap(BookChunk::getId, Function.identity()));
+        return rows.stream()
+                .filter(row -> chunks.containsKey(row.getChunkId()))
+                .collect(Collectors.groupingBy(
+                        ChatMessageCitation::getMessageId,
+                        LinkedHashMap::new,
+                        Collectors.mapping(row -> {
+                            BookChunk chunk = chunks.get(row.getChunkId());
+                            return ChatCitationVO.from(new ContextCitation(
+                                    row.getCitationLabel(),
+                                    chunk.getId(),
+                                    chunk.getBookId(),
+                                    chunk.getContent(),
+                                    anchor(chunk)));
+                        }, Collectors.toList())));
     }
 
     private void touchSession(Long userId, Long sessionId, OffsetDateTime now) {

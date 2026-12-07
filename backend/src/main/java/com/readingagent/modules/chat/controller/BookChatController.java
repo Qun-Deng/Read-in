@@ -3,11 +3,16 @@ package com.readingagent.modules.chat.controller;
 import com.readingagent.common.result.Result;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.chat.model.dto.ChatQuestionRequest;
+import com.readingagent.modules.chat.model.vo.ChatConversationVO;
+import com.readingagent.modules.chat.model.vo.ChatSessionSummaryVO;
 import com.readingagent.modules.chat.model.vo.GroundedAnswerVO;
+import com.readingagent.modules.chat.service.ChatSessionService;
 import com.readingagent.modules.chat.service.GroundedChatService;
 import com.readingagent.modules.chat.service.GroundedChatStreamService;
 import jakarta.validation.Valid;
+import java.util.List;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -20,12 +25,27 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class BookChatController {
     private final GroundedChatService groundedChatService;
     private final GroundedChatStreamService streamService;
+    private final ChatSessionService chatSessions;
 
     public BookChatController(
             GroundedChatService groundedChatService,
-            GroundedChatStreamService streamService) {
+            GroundedChatStreamService streamService,
+            ChatSessionService chatSessions) {
         this.groundedChatService = groundedChatService;
         this.streamService = streamService;
+        this.chatSessions = chatSessions;
+    }
+
+    @GetMapping("/sessions")
+    public Result<List<ChatSessionSummaryVO>> sessions(@PathVariable Long bookId) {
+        return Result.success(chatSessions.listSessions(bookId));
+    }
+
+    @GetMapping("/sessions/{sessionId}")
+    public Result<ChatConversationVO> conversation(
+            @PathVariable Long bookId,
+            @PathVariable Long sessionId) {
+        return Result.success(chatSessions.getConversation(bookId, sessionId));
     }
 
     @PostMapping
