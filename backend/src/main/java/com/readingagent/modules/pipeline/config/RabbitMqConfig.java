@@ -92,6 +92,31 @@ public class RabbitMqConfig {
     }
 
     @Bean
+    public Queue knowledgeQueue() {
+        return QueueBuilder.durable(RabbitMqNames.KNOWLEDGE_QUEUE)
+                .deadLetterExchange(RabbitMqNames.ECHO_DEAD_LETTER_EXCHANGE)
+                .deadLetterRoutingKey(RabbitMqNames.KNOWLEDGE_DEAD_LETTER_ROUTING_KEY)
+                .build();
+    }
+
+    @Bean
+    public Binding knowledgeBinding(Queue knowledgeQueue, DirectExchange echoExchange) {
+        return BindingBuilder.bind(knowledgeQueue).to(echoExchange).with(RabbitMqNames.KNOWLEDGE_ROUTING_KEY);
+    }
+
+    @Bean
+    public Queue knowledgeDeadLetterQueue() {
+        return QueueBuilder.durable(RabbitMqNames.KNOWLEDGE_DEAD_LETTER_QUEUE).build();
+    }
+
+    @Bean
+    public Binding knowledgeDeadLetterBinding(Queue knowledgeDeadLetterQueue, DirectExchange echoDeadLetterExchange) {
+        return BindingBuilder.bind(knowledgeDeadLetterQueue)
+                .to(echoDeadLetterExchange)
+                .with(RabbitMqNames.KNOWLEDGE_DEAD_LETTER_ROUTING_KEY);
+    }
+
+    @Bean
     public MessageConverter rabbitMessageConverter() {
         return new Jackson2JsonMessageConverter();
     }

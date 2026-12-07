@@ -6,6 +6,7 @@ import com.readingagent.common.result.PageResult;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.entity.Book;
+import com.readingagent.modules.graph.index.KnowledgeSourceRegistry;
 import com.readingagent.modules.reflection.mapper.ReflectionMapper;
 import com.readingagent.modules.reflection.model.dto.CreateReflectionRequest;
 import com.readingagent.modules.reflection.model.dto.UpdateReflectionRequest;
@@ -23,10 +24,13 @@ public class ReflectionServiceImpl implements ReflectionService {
 
     private final ReflectionMapper reflectionMapper;
     private final BookMapper bookMapper;
+    private final KnowledgeSourceRegistry knowledgeSources;
 
-    public ReflectionServiceImpl(ReflectionMapper reflectionMapper, BookMapper bookMapper) {
+    public ReflectionServiceImpl(
+            ReflectionMapper reflectionMapper, BookMapper bookMapper, KnowledgeSourceRegistry knowledgeSources) {
         this.reflectionMapper = reflectionMapper;
         this.bookMapper = bookMapper;
+        this.knowledgeSources = knowledgeSources;
     }
 
     @Override
@@ -44,6 +48,7 @@ public class ReflectionServiceImpl implements ReflectionService {
         reflection.setCreatedAt(now);
         reflection.setUpdatedAt(now);
         reflectionMapper.insert(reflection);
+        knowledgeSources.reflectionSaved(userId, bookId, reflection.getId());
         return reflectionMapper.findOwned(userId, reflection.getId());
     }
 
@@ -77,7 +82,9 @@ public class ReflectionServiceImpl implements ReflectionService {
         if (updated == 0) {
             throw notFound();
         }
-        return reflectionMapper.findOwned(userId, reflectionId);
+        ReflectionVO saved = reflectionMapper.findOwned(userId, reflectionId);
+        knowledgeSources.reflectionSaved(userId, saved.bookId(), reflectionId);
+        return saved;
     }
 
     @Override

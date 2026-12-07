@@ -26,10 +26,15 @@ public class NoteCreatedEchoProducer {
     }
 
     public void publish(NoteCreatedEvent event) {
-        CorrelationData correlation = new CorrelationData(event.eventKey());
+        publish(RabbitMqNames.ECHO_ROUTING_KEY, event.eventKey(), event);
+    }
+
+    /** Publishes any domain event on the events exchange and waits for the broker confirm. */
+    public void publish(String routingKey, String eventKey, Object event) {
+        CorrelationData correlation = new CorrelationData(eventKey);
         rabbitTemplate.convertAndSend(
                 RabbitMqNames.ECHO_EXCHANGE,
-                RabbitMqNames.ECHO_ROUTING_KEY,
+                routingKey,
                 event,
                 correlation);
         try {

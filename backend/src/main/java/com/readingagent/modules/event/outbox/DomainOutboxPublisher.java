@@ -2,7 +2,9 @@ package com.readingagent.modules.event.outbox;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.modules.echo.messaging.NoteCreatedEchoProducer;
+import com.readingagent.modules.graph.index.KnowledgeSourceSavedEvent;
 import com.readingagent.modules.note.event.NoteCreatedEvent;
+import com.readingagent.modules.pipeline.config.RabbitMqNames;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -34,8 +36,7 @@ public class DomainOutboxPublisher {
         for (DomainOutboxEvent event : events) {
             OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
             try {
-                NoteCreatedEvent payload = noteCreatedPayload(event);
-                echoProducer.publish(payload);
+                dispatch(event);
                 outboxMapper.markPublished(event.getId(), now);
             } catch (Exception exception) {
                 int attempts = event.getAttempts() + 1;
@@ -47,11 +48,16 @@ public class DomainOutboxPublisher {
         }
     }
 
-    private NoteCreatedEvent noteCreatedPayload(DomainOutboxEvent event) throws Exception {
-        if (!NoteCreatedEvent.EVENT_TYPE.equals(event.getEventType())) {
-            throw new IllegalArgumentException("Unsupported domain event type");
+    private void dispatch(DomainOutboxEvent event) throws Exception {
+        switch (event.getEventType()) {
+            case NoteCreatedEvent.EVENT_TYPE ->
+                    echoProducer.publish(objectMapper.readValue(event.getPayload(), NoteCreatedEvent.class));
+            case KnowledgeSourceSavedEvent.EVENT_TYPE -> echoProducer.publish(
+                    RabbitMqNames.KNOWLEDGE_ROUTING_KEY,
+                    event.getEventKey(),
+                    objectMapper.readValue(event.getPayload(), KnowledgeSourceSavedEvent.class));
+            default -> throw new IllegalArgumentException("Unsupported domain event type");
         }
-        return objectMapper.readValue(event.getPayload(), NoteCreatedEvent.class);
     }
 
     private String errorMessage(Exception exception) {
