@@ -8,6 +8,7 @@ import { ApiError } from '@/shared/api/api-error'
 import type { BookNote } from '@/features/note/noteApi'
 import { deleteNote, updateNote } from '@/features/note/noteApi'
 import { HIGHLIGHT_OPTIONS } from '@/features/note/highlightOptions'
+import NoteLinks from '@/features/graph/NoteLinks.vue'
 import type { HighlightColor } from '../engine/EpubEngine'
 
 const props = defineProps<{
@@ -18,6 +19,7 @@ const emit = defineEmits<{
   close: []
   updated: [note: BookNote]
   deleted: [noteId: number]
+  jump: [cfi: string]
 }>()
 
 const noteContent = ref(props.note.noteContent ?? '')
@@ -116,6 +118,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
         placeholder="写下你的想法"
       />
       <p v-if="errorMessage" role="alert" class="mt-2 text-xs text-[#8B4940]">{{ errorMessage }}</p>
+
+      <NoteLinks :note-id="note.id" :book-id="note.bookId" @jump="emit('jump', $event); emit('close')" />
 
       <div class="mt-5 flex items-center justify-between">
         <button type="button" class="focus-ring flex items-center gap-1.5 text-xs text-[#8B4940]" @click="deleteOpen = true">
