@@ -400,7 +400,7 @@ async function loadBasePlan(): Promise<void> {
           <Sparkles :size="15" aria-hidden="true" />
           生成计划
         </button>
-        <RouterLink to="/" class="focus-ring inline-flex items-center gap-1 text-sm text-[#7A7770] underline underline-offset-4">
+        <RouterLink to="/books" class="focus-ring inline-flex items-center gap-1 text-sm text-[#7A7770] underline underline-offset-4">
           前往书架
           <ArrowRight :size="14" aria-hidden="true" />
         </RouterLink>

@@ -223,7 +223,7 @@ async function exitReader(): Promise<void> {
     progressSync.flush(),
     readingTimer.flush(true),
   ])
-  await router.push('/')
+  await router.push('/books')
 }
 
 function changeTheme(value: ReaderTheme): void {

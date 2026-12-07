@@ -87,7 +87,7 @@ test('renders the editorial bookshelf and sends search, status and paging querie
     })
   })
 
-  await page.goto('/')
+  await page.goto('/books')
   await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
   await expect(page.getByRole('heading', { name: '夜航西飞' })).toBeVisible()
   await expect(page.getByText('柏瑞尔·马卡姆')).toBeVisible()
@@ -142,7 +142,7 @@ test('shows a quiet empty state without inventing book data', async ({ page, isM
     json: { code: 200, data: { records: [], page: 1, size: 10, total: 0, pages: 0 } },
   }))
 
-  await page.goto('/')
+  await page.goto('/books')
   await expect(page.getByText('书架还是空的')).toBeVisible()
   await expect(page.getByText('共 0 本')).toBeVisible()
   await expect(page.getByRole('navigation', { name: '书架分页' })).toHaveCount(0)
@@ -207,7 +207,7 @@ test('uploads, updates and confirms deletion of a book', async ({ page, isMobile
     })
   })
 
-  await page.goto('/')
+  await page.goto('/books')
   await expect(page.getByRole('heading', { name: '夜航西飞' })).toBeVisible()
   const chooserPromise = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: '上传书籍', exact: true }).click()

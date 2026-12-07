@@ -6,6 +6,12 @@ export const router = createRouter({
     {
       path: '/',
       name: 'home',
+      component: () => import('@/features/home/HomePage.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/books',
+      name: 'bookshelf',
       component: () => import('@/features/book/BookshelfPage.vue'),
       meta: { requiresAuth: true },
     },
@@ -26,7 +32,7 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     // 全部笔记 was folded into each book's detail page.
-    { path: '/notes', redirect: '/' },
+    { path: '/notes', redirect: '/books' },
     {
       path: '/graph',
       name: 'graph',

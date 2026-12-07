@@ -24,7 +24,7 @@ describe('legacy routes', () => {
 
   it('sends the retired notes page to the bookshelf', async () => {
     await router.push('/notes')
-    expect(router.currentRoute.value.fullPath).toBe('/')
+    expect(router.currentRoute.value.fullPath).toBe('/books')
   })
 
   it('sends the retired echoes page to 互文图谱', async () => {
