@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { apiRequest } from '@/shared/api/http'
@@ -7,13 +8,19 @@ import AgentProfilePage from './AgentProfilePage.vue'
 
 vi.mock('@/shared/api/http', () => ({ apiRequest: vi.fn() }))
 
-function mountPage() {
+async function mountPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/profile', name: 'profile', component: { template: '<div />' } }],
+  })
+  await router.push('/profile')
+  await router.isReady()
   return mount(AgentProfilePage, {
     global: {
-      plugins: [[VueQueryPlugin, { queryClient }]],
+      plugins: [[VueQueryPlugin, { queryClient }], router],
       stubs: {
         AppSidebar: true,
         RouterLink: { props: ['to'], template: '<a><slot /></a>' },
@@ -64,12 +71,35 @@ describe('AgentProfilePage', () => {
       }],
     })
 
-    const wrapper = mountPage()
+    const wrapper = await mountPage()
     await flushPromises()
 
     expect(wrapper.text()).toContain('社会议题')
     expect(wrapper.text()).toContain('你最近更常在晚间集中阅读。')
     expect(wrapper.text()).toContain('置信度 82%')
     expect(wrapper.text()).toContain('12 月 6 日晚间阅读')
+  })
+
+  it('loads the plan tab from the route query', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.url === '/profile') {
+        return {
+          version: 0,
+          explicitPreferences: [],
+          inferredFacets: [],
+          updatedAt: null,
+        }
+      }
+      if (config.url === '/plans/active') return null
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+    })
+
+    const wrapper = await mountPage()
+    await flushPromises()
+    await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('阅读计划'))!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('还没有进行中的阅读计划')
+    expect(apiRequest).toHaveBeenCalledWith(expect.objectContaining({ url: '/plans/active' }))
   })
 })
