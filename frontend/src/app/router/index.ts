@@ -38,10 +38,23 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
-      path: '/profile',
-      name: 'profile',
-      component: () => import('@/features/profile/AgentProfilePage.vue'),
+      path: '/plan',
+      name: 'plan',
+      component: () => import('@/features/plan/PlanPage.vue'),
       meta: { requiresAuth: true },
+    },
+    {
+      path: '/settings',
+      name: 'settings',
+      component: () => import('@/features/settings/SettingsPage.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      // Legacy "画像与计划" page: the profile moved to settings, the plan to its own page.
+      path: '/profile',
+      redirect: (to) => (to.query.tab === 'plan'
+        ? { path: '/plan', query: {} }
+        : { path: '/settings', query: {}, hash: '#preferences' }),
     },
     {
       path: '/read/:bookId',
