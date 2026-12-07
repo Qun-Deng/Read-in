@@ -40,6 +40,8 @@ Unit tests cover form validation, API contracts, persistence, 401 cleanup, books
 Browser tests use mocked API responses by default and preserve the desktop visual/marquee checks.
 Set `E2E_PORT` when the default dev port is already occupied, for example
 `$env:E2E_PORT = "5174"; npm run test:e2e`.
+The browser is Edge on Windows and Playwright's bundled Chromium elsewhere (`npx playwright install chromium` once);
+set `PW_CHANNEL` (for example `chrome` or `msedge`) to override. CI runs the mocked suite on every PR.
 
 For an opt-in real-backend browser smoke test, use a disposable local database and set `AUTH_SMOKE_USER` to a fresh
 username (3-20 characters) before running the desktop tests. It creates that account and checks duplicate registration,
