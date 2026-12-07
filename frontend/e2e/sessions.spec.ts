@@ -1,5 +1,20 @@
 import { expect, test } from '@playwright/test'
 
+const emptyHome = {
+  continueReading: [],
+  rhythm: { todaySeconds: 0, weekSeconds: 0, activeDaysThisWeek: 0, streakDays: 0 },
+  counts: { books: 0, notes: 0, reflections: 0, concepts: 0, links: 0 },
+  recentNotes: [],
+  latestReflection: null,
+  topConcepts: [],
+  linksThisWeek: 0,
+}
+
+async function mockEmptyHome(page: import('@playwright/test').Page): Promise<void> {
+  await page.route('**/api/home**', (route) => route.fulfill({ json: { code: 200, data: emptyHome } }))
+  await page.route('**/api/plans/active', (route) => route.fulfill({ json: { code: 200, data: null } }))
+}
+
 const key = 'readin.auth.token'
 const user = { userId: 7, username: 'reader', nickname: 'Reader' }
 const loginResponse = { ...user, token: 'test-jwt' }
@@ -57,22 +72,23 @@ for (const remember of [false, true]) {
     await page.route('**/api/books**', (route) => route.fulfill({
       json: { code: 200, data: { records: [], page: 1, size: 10, total: 0, pages: 0 } },
     }))
+    await mockEmptyHome(page)
     await page.goto('/')
     await expect(page).toHaveURL(/\/login$/)
     await page.getByPlaceholder('用户名', { exact: true }).fill('reader')
     await page.getByPlaceholder('密码', { exact: true }).fill('secret123')
     await page.getByRole('checkbox', { name: '保持登录' }).setChecked(remember)
     await page.getByRole('button', { name: '登录', exact: true }).click()
-    await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '仪表盘' })).toBeVisible()
     expect(await page.evaluate((key) => [localStorage.getItem(key), sessionStorage.getItem(key)], key))
       .toEqual(remember ? ['test-jwt', null] : [null, 'test-jwt'])
     await page.reload()
-    await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '仪表盘' })).toBeVisible()
     expect(meRequests).toBe(1)
     await page.goto('/login')
     await expect(page).toHaveURL(/\/$/)
-    await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
-    await page.screenshot({ path: testInfo.outputPath('bookshelf.png') })
+    await expect(page.getByTestId('home-welcome')).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('home-empty.png') })
     await page.getByRole('link', { name: '个人设置' }).click()
     await page.getByRole('button', { name: '退出登录' }).click()
     await expect(page).toHaveURL(/\/login$/)
@@ -111,11 +127,12 @@ test('preserves a valid token through an outage and retries restoration', async 
   await page.route('**/api/books**', (route) => route.fulfill({
     json: { code: 200, data: { records: [], page: 1, size: 10, total: 0, pages: 0 } },
   }))
+  await mockEmptyHome(page)
   await page.goto('/')
   await expect(page.getByRole('heading', { name: '连接暂时中断' })).toBeVisible()
   expect(await page.evaluate((key) => sessionStorage.getItem(key), key)).toBe('test-jwt')
   await page.getByRole('button', { name: '重试', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
+  await expect(page.getByTestId('home-welcome')).toBeVisible()
   expect(requests).toBe(2)
 })
 
@@ -138,10 +155,10 @@ test('registers and logs in against the local backend', async ({ page }) => {
   await expect(page.getByRole('alert')).toHaveText('用户名或密码错误')
   await page.getByPlaceholder('密码', { exact: true }).fill('Smoke-password-42')
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
-  await expect(page.getByText('书架还是空的')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '仪表盘' })).toBeVisible()
+  await expect(page.getByText('书桌还空着')).toBeVisible()
   await page.reload()
-  await expect(page.getByRole('heading', { name: '我的书架' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '仪表盘' })).toBeVisible()
   await page.getByRole('link', { name: '个人设置' }).click()
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page).toHaveURL(/\/login$/)

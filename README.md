@@ -148,6 +148,7 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | POST | `/api/books/{bookId}/chat/stream` | Stream a grounded answer as authenticated SSE events |
 | GET | `/api/books/{bookId}/chat/sessions` | List the authenticated user's recent conversations for one owned book |
 | GET | `/api/books/{bookId}/chat/sessions/{sessionId}` | Return one owned conversation with messages and citations |
+| GET | `/api/home?tz=Asia/Shanghai` | 仪表盘 summary: books to continue, reading rhythm (today, last 7 days, streak) in the reader's zone, counts, latest notes and reflection, top concepts, new relations this week |
 | GET | `/api/graph?bookId=&concepts=40` | 互文图谱: without `bookId`, books, the concepts they share and book-to-book relation counts; with `bookId`, that book's notes, reflections, concepts and relations (far ends included). `concepts` is 1–120 |
 | GET | `/api/notes/{noteId}/links` | Relations of one owned note, seen from that note |
 | DELETE | `/api/graph/links/{linkId}` | Remove a relation; the same pair is not suggested again |

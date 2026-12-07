@@ -109,7 +109,7 @@ async function confirmDelete(): Promise<void> {
 
 <template>
   <AppShell active="bookshelf">
-    <RouterLink to="/" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
+    <RouterLink to="/books" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
       <ArrowLeft :size="14" aria-hidden="true" /> 我的书架
     </RouterLink>
 
@@ -120,7 +120,7 @@ async function confirmDelete(): Promise<void> {
     <div v-else-if="bookQuery.isError.value || !book" class="grid min-h-[420px] place-items-center text-center" role="alert">
       <div>
         <p class="font-serif text-2xl">{{ bookError }}</p>
-        <RouterLink to="/" class="focus-ring mt-5 inline-block text-sm text-[#7A7770] underline underline-offset-4">回到书架</RouterLink>
+        <RouterLink to="/books" class="focus-ring mt-5 inline-block text-sm text-[#7A7770] underline underline-offset-4">回到书架</RouterLink>
       </div>
     </div>
 

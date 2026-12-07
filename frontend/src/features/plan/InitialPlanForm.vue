@@ -134,7 +134,7 @@ function submit(): void {
       <div v-else-if="!candidates.length" class="mt-4 border-y border-[#E5E2DC] py-8 text-center">
         <BookOpen class="mx-auto text-[#9A968F]" :size="26" :stroke-width="1.2" aria-hidden="true" />
         <p class="mt-3 text-sm text-[#7A7770]">书架上还没有在读或未读书籍</p>
-        <RouterLink to="/" class="focus-ring mt-3 inline-block text-xs underline underline-offset-4">前往书架</RouterLink>
+        <RouterLink to="/books" class="focus-ring mt-3 inline-block text-xs underline underline-offset-4">前往书架</RouterLink>
       </div>
       <div v-else class="mt-4 border-t border-[#E5E2DC]">
         <div v-if="readingBooks.length" class="border-b border-[#E5E2DC] py-4">
