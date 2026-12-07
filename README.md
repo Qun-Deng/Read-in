@@ -18,6 +18,7 @@ docker compose up -d --wait
 $env:JWT_SECRET = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $env:OPENAI_API_KEY = "<your-api-key>"
 $env:OPENAI_BASE_URL = "https://api.openai.com"
+$env:CHAT_MODEL = "gpt-4o-mini"
 $env:EMBEDDING_MODEL = "text-embedding-3-small"
 $env:CHAT_STREAM_TIMEOUT_MS = "90000"
 cd backend
