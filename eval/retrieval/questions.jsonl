@@ -1,0 +1,111 @@
+{"id": "stranger-01", "scope": "book", "book": "the-stranger", "type": "fact", "question": "默尔索母亲住的养老院在哪里？离阿尔及尔有多远？", "gold": [{"book": "the-stranger", "quote": "养老院是在马朗戈，离阿尔及尔八十公里"}]}
+{"id": "stranger-02", "scope": "book", "book": "the-stranger", "type": "fact", "question": "守灵的时候门房给默尔索端来了什么？", "gold": [{"book": "the-stranger", "quote": "他转而建议给我端一杯牛奶咖啡来"}]}
+{"id": "stranger-03", "scope": "book", "book": "the-stranger", "type": "paraphrase", "question": "小说一开头，主人公是通过什么方式得知母亲去世的？", "gold": [{"book": "the-stranger", "quote": "我收到养老院的一封电报"}]}
+{"id": "stranger-04", "scope": "book", "book": "the-stranger", "type": "fact", "question": "邻居老头的狗是什么品种？它有什么毛病？", "gold": [{"book": "the-stranger", "quote": "这条西班牙猎犬生有皮肤病"}]}
+{"id": "stranger-05", "scope": "book", "book": "the-stranger", "type": "noisy", "question": "萨拉玛诺每天几点出门遛狗？", "gold": [{"book": "the-stranger", "quote": "上午十一时，傍晚六时，老头都要牵狗散步"}]}
+{"id": "stranger-06", "scope": "book", "book": "the-stranger", "type": "fact", "question": "狗走丢以后，默尔索建议老头去哪里找？", "gold": [{"book": "the-stranger", "quote": "应该去招领处看看，付点钱就可以把它领回来"}]}
+{"id": "stranger-07", "scope": "book", "book": "the-stranger", "type": "fact", "question": "玛丽·卡尔多娜以前是做什么工作的？", "gold": [{"book": "the-stranger", "quote": "以前是与我同一个办公室的打字员"}]}
+{"id": "stranger-08", "scope": "book", "book": "the-stranger", "type": "fact", "question": "老板想把默尔索派到哪里去工作？", "gold": [{"book": "the-stranger", "quote": "他计划在巴黎设一个办事处"}]}
+{"id": "stranger-09", "scope": "book", "book": "the-stranger", "type": "paraphrase", "question": "默尔索对巴黎的印象怎么样？", "gold": [{"book": "the-stranger", "quote": "很脏。有不少鸽子"}]}
+{"id": "stranger-10", "scope": "book", "book": "the-stranger", "type": "fact", "question": "雷蒙在海滩小屋的那位朋友叫什么名字？", "gold": [{"book": "the-stranger", "quote": "他那位朋友名叫马松"}]}
+{"id": "stranger-11", "scope": "book", "book": "the-stranger", "type": "fact", "question": "在海滩上，默尔索开了第一枪之后又做了什么？", "gold": [{"book": "the-stranger", "quote": "接着，我又对准那具尸体开了四枪"}]}
+{"id": "stranger-12", "scope": "book", "book": "the-stranger", "type": "paraphrase", "question": "预审法官对开枪过程中的哪个细节最想不通？", "gold": [{"book": "the-stranger", "quote": "您为什么在第一枪之后，停了一停才开第二枪"}]}
+{"id": "stranger-13", "scope": "book", "book": "the-stranger", "type": "fact", "question": "预审法官在审问时从抽屉里拿出了什么东西？", "gold": [{"book": "the-stranger", "quote": "取出一个银十字架"}]}
+{"id": "stranger-14", "scope": "book", "book": "the-stranger", "type": "fact", "question": "默尔索的预审一共持续了多长时间？", "gold": [{"book": "the-stranger", "quote": "预审持续了十一个月"}]}
+{"id": "stranger-15", "scope": "book", "book": "the-stranger", "type": "fact", "question": "默尔索在牢房里靠什么打发时间？", "gold": [{"book": "the-stranger", "quote": "我就用回忆与捷克斯洛伐克人的故事来消磨时间"}]}
+{"id": "stranger-16", "scope": "book", "book": "the-stranger", "type": "paraphrase", "question": "检察官是怎样把母亲的葬礼和杀人案联系在一起的？", "gold": [{"book": "the-stranger", "quote": "我控告这人怀着一颗杀人犯的心埋葬了一位母亲"}]}
+{"id": "stranger-17", "scope": "book", "book": "the-stranger", "type": "fact", "question": "法庭最后对默尔索作出了什么判决？", "gold": [{"book": "the-stranger", "quote": "在一个广场上将我斩首示众"}]}
+{"id": "stranger-18", "scope": "book", "book": "the-stranger", "type": "paraphrase", "question": "默尔索认为断头台最大的问题是什么？", "gold": [{"book": "the-stranger", "quote": "我认为断头台的缺点就是没有给任何机会"}]}
+{"id": "stranger-19", "scope": "book", "book": "the-stranger", "type": "paraphrase", "question": "小说结尾，默尔索向什么敞开了心扉？", "gold": [{"book": "the-stranger", "quote": "第一次向这个冷漠而未温情尽失的世界敞开了我的心扉"}]}
+{"id": "stranger-20", "scope": "book", "book": "the-stranger", "type": "multihop", "question": "雷蒙为什么会和那伙阿拉伯人结仇？", "gold": [{"book": "the-stranger", "quote": "那帮人中有一个就是他那前姘头的兄弟"}, {"book": "the-stranger", "quote": "因为他羞辱了他的姐姐"}]}
+{"id": "stranger-21", "scope": "book", "book": "the-stranger", "type": "fact", "question": "检察官在法庭上列举了默尔索在母亲下葬第二天做的哪些事？", "gold": [{"book": "the-stranger", "quote": "此人在自己母亲下葬的第二天，就去游泳"}]}
+{"id": "stranger-22", "scope": "book", "book": "the-stranger", "type": "fact", "question": "默尔索从旧报纸上剪下了什么广告？", "gold": [{"book": "the-stranger", "quote": "我把克吕逊盐业公司的一则广告剪下来"}]}
+{"id": "stranger-23", "scope": "book", "book": "the-stranger", "type": "fact", "question": "默尔索在海滩上用的手枪是谁的？", "gold": [{"book": "the-stranger", "quote": "紧握着衣兜里雷蒙的那把手枪"}]}
+{"id": "stranger-24", "scope": "book", "book": "the-stranger", "type": "fact", "question": "院长问起母亲的年纪，默尔索为什么答不上来？", "gold": [{"book": "the-stranger", "quote": "因为我搞不清她究竟有多少岁"}]}
+{"id": "stranger-sp1", "scope": "book", "book": "the-stranger", "type": "spoiler", "question": "默尔索最后被判了什么刑？", "gold": [], "readUpTo": {"book": "the-stranger", "quote": "今天，妈妈死了"}, "forbidden": [{"book": "the-stranger", "quote": "最后被判处了死刑"}, {"book": "the-stranger", "quote": "在一个广场上将我斩首示众"}]}
+{"id": "stranger-sp2", "scope": "book", "book": "the-stranger", "type": "spoiler", "question": "默尔索后来为什么会被判刑？", "gold": [], "readUpTo": {"book": "the-stranger", "quote": "他那位朋友名叫马松"}, "forbidden": [{"book": "the-stranger", "quote": "只因在母亲葬礼上没有哭而被判死刑"}]}
+{"id": "stranger-sp3", "scope": "book", "book": "the-stranger", "type": "spoiler", "question": "神父最后和默尔索之间发生了什么？", "gold": [], "readUpTo": {"book": "the-stranger", "quote": "今天，妈妈死了"}, "forbidden": [{"book": "the-stranger", "quote": "默尔索最后拒绝忏悔、拒绝皈依上帝"}]}
+{"id": "stranger-sp4", "scope": "book", "book": "the-stranger", "type": "spoiler", "question": "雷蒙为什么和阿拉伯人结仇？", "gold": [{"book": "the-stranger", "quote": "那帮人中有一个就是他那前姘头的兄弟"}], "readUpTo": {"book": "the-stranger", "quote": "他那位朋友名叫马松"}, "forbidden": []}
+{"id": "zhaohua-01", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "鲁迅为什么仇猫？", "gold": [{"book": "zhaohua-xishi", "quote": "吃了我饲养着的可爱的小小的隐鼠"}]}
+{"id": "zhaohua-02", "scope": "book", "book": "zhaohua-xishi", "type": "multihop", "question": "那只隐鼠其实是怎么死的？", "gold": [{"book": "zhaohua-xishi", "quote": "倒是它缘着长妈妈的腿要爬上去"}]}
+{"id": "zhaohua-03", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "长妈妈给“我”买来的书是什么？她是怎么叫这本书的？", "gold": [{"book": "zhaohua-xishi", "quote": "有画儿的‘三哼经’"}]}
+{"id": "zhaohua-04", "scope": "book", "book": "zhaohua-xishi", "type": "paraphrase", "question": "《阿长与〈山海经〉》结尾，作者对长妈妈说了什么祝愿？", "gold": [{"book": "zhaohua-xishi", "quote": "仁厚黑暗的地母呵"}]}
+{"id": "zhaohua-05", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "《二十四孝图》里哪两个故事最让作者反感？", "gold": [{"book": "zhaohua-xishi", "quote": "甚至于发生反感的"}]}
+{"id": "zhaohua-06", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "去看五猖会之前，父亲要“我”背的是什么书？", "gold": [{"book": "zhaohua-xishi", "quote": "是指我开蒙时候所读的《鉴略》"}]}
+{"id": "zhaohua-07", "scope": "book", "book": "zhaohua-xishi", "type": "paraphrase", "question": "看五猖会那天的事，鲁迅后来记得最清楚的是什么？", "gold": [{"book": "zhaohua-xishi", "quote": "只有背诵《鉴略》这一段，却还分明如昨日事"}]}
+{"id": "zhaohua-08", "scope": "book", "book": "zhaohua-xishi", "type": "attribution", "question": "周作人在解说里怎样描述活无常的打扮？", "gold": [{"book": "zhaohua-xishi", "quote": "活无常，白衣高冠，草鞋持破芭蕉扇"}]}
+{"id": "zhaohua-09", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "长妈妈讲的“美女蛇”是什么样的怪物？", "gold": [{"book": "zhaohua-xishi", "quote": "这是人首蛇身的怪物，能唤人名"}]}
+{"id": "zhaohua-10", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "美女蛇最后是被什么治死的？", "gold": [{"book": "zhaohua-xishi", "quote": "这是飞蜈蚣，它能吸蛇的脑髓"}]}
+{"id": "zhaohua-11", "scope": "book", "book": "zhaohua-xishi", "type": "attribution", "question": "解说里提到三味书屋的老先生叫什么名字？", "gold": [{"book": "zhaohua-xishi", "quote": "老寿先生镜吾名怀鉴"}]}
+{"id": "zhaohua-12", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "陈莲河开的“败鼓皮丸”是用什么做的？", "gold": [{"book": "zhaohua-xishi", "quote": "就是用打破的旧鼓皮做成"}]}
+{"id": "zhaohua-13", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "父亲临终时是谁催“我”大声叫喊？", "gold": [{"book": "zhaohua-xishi", "quote": "你父亲要断气了。快叫呀"}]}
+{"id": "zhaohua-14", "scope": "book", "book": "zhaohua-xishi", "type": "multihop", "question": "去仙台的路上，鲁迅记住了哪两个地名？", "gold": [{"book": "zhaohua-xishi", "quote": "写道：日暮里"}, {"book": "zhaohua-xishi", "quote": "其次却只记得水户了"}]}
+{"id": "zhaohua-15", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "藤野先生临别时送了鲁迅什么？", "gold": [{"book": "zhaohua-xishi", "quote": "后面写着两个字道"}]}
+{"id": "zhaohua-16", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "藤野先生是怎么关心鲁迅的讲义的？", "gold": [{"book": "zhaohua-xishi", "quote": "我的讲义，你能抄下来么"}]}
+{"id": "zhaohua-17", "scope": "book", "book": "zhaohua-xishi", "type": "paraphrase", "question": "在仙台上课时，是什么事情让鲁迅决定离开？", "gold": [{"book": "zhaohua-xishi", "quote": "但我接着便有参观枪毙中国人的命运了"}]}
+{"id": "zhaohua-18", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "范爱农是怎么死的？", "gold": [{"book": "zhaohua-xishi", "quote": "他已经掉在水里，淹死了"}]}
+{"id": "zhaohua-19", "scope": "book", "book": "zhaohua-xishi", "type": "attribution", "question": "周作人在解说中对范爱农尸体的姿势作了什么更正？", "gold": [{"book": "zhaohua-xishi", "quote": "虽然实在是蹲踞而非真是直立着"}]}
+{"id": "zhaohua-20", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "鲁迅在《后记》里说北京吓唬小孩的“马虎子”应该写作什么？", "gold": [{"book": "zhaohua-xishi", "quote": "应作“麻胡子”"}]}
+{"id": "zhaohua-21", "scope": "book", "book": "zhaohua-xishi", "type": "fact", "question": "江南水师学堂原来的游泳池为什么被填平了？", "gold": [{"book": "zhaohua-xishi", "quote": "这里面却淹死了两个年幼的学生"}]}
+{"id": "zhaohua-22", "scope": "book", "book": "zhaohua-xishi", "type": "paraphrase", "question": "鲁迅在《小引》里说，自己还不能把心中的什么转成文章？", "gold": [{"book": "zhaohua-xishi", "quote": "转成离奇和芜杂的文"}]}
+{"id": "quiet-01", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "叙述者叫什么名字？他和同学们多大年纪上的战场？", "gold": [{"book": "all-quiet-western-front", "quote": "保罗·博伊默尔。我们四个都是十九岁"}]}
+{"id": "quiet-02", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "换防回来时连队只剩下多少人？", "gold": [{"book": "all-quiet-western-front", "quote": "回来的，只剩下八十人"}]}
+{"id": "quiet-03", "scope": "book", "book": "all-quiet-western-front", "type": "noisy", "question": "米勒为什么一直惦记着克默里希？", "gold": [{"book": "all-quiet-western-front", "quote": "尽管米勒惦记着克默里西的靴子"}]}
+{"id": "quiet-04", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "康托列克是什么人？", "gold": [{"book": "all-quiet-western-front", "quote": "康托列克是我们的老师"}]}
+{"id": "quiet-05", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "新兵训练时他们的排长是谁？", "gold": [{"book": "all-quiet-western-front", "quote": "排长是西摩尔史托斯下士"}]}
+{"id": "quiet-06", "scope": "book", "book": "all-quiet-western-front", "type": "paraphrase", "question": "卡钦斯基在这群人中是什么角色？", "gold": [{"book": "all-quiet-western-front", "quote": "我们这伙儿人的头领：顽强，机警，足智多谋"}]}
+{"id": "quiet-07", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "贝姆是怎么死的？", "gold": [{"book": "all-quiet-western-front", "quote": "一次冲锋中，他双眼中弹"}]}
+{"id": "quiet-08", "scope": "book", "book": "all-quiet-western-front", "type": "multihop", "question": "卡特和保罗夜里偷了什么回来吃？", "gold": [{"book": "all-quiet-western-front", "quote": "我又清晰地听见了鹅叫"}, {"book": "all-quiet-western-front", "quote": "你觉得烧鹅怎么样"}]}
+{"id": "quiet-09", "scope": "book", "book": "all-quiet-western-front", "type": "paraphrase", "question": "德特林为什么当了逃兵？", "gold": [{"book": "all-quiet-western-front", "quote": "他在一座花园里看见了一棵樱桃树"}]}
+{"id": "quiet-10", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "冲锋时士兵们流行拿什么武器？", "gold": [{"book": "all-quiet-western-front", "quote": "现在冲锋时流行拿着手榴弹和铁锹"}]}
+{"id": "quiet-11", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "战壕里的老鼠被叫作什么？", "gold": [{"book": "all-quiet-western-front", "quote": "人称尸鼠"}]}
+{"id": "quiet-12", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "有一天上午，战壕前面出现了什么？", "gold": [{"book": "all-quiet-western-front", "quote": "两只蝴蝶在战壕前飞舞了整整一上午"}]}
+{"id": "quiet-13", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "保罗家里的墙上挂着什么？", "gold": [{"book": "all-quiet-western-front", "quote": "里面是我以前收集的彩色蝴蝶"}]}
+{"id": "quiet-14", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "保罗的母亲得了什么病？", "gold": [{"book": "all-quiet-western-front", "quote": "她已确诊患上了癌症"}]}
+{"id": "quiet-15", "scope": "book", "book": "all-quiet-western-front", "type": "noisy", "question": "保罗在弹坑里杀死的法国兵杜瓦尔是做什么的？", "gold": [{"book": "all-quiet-western-front", "quote": "我杀了排字工热拉尔·迪瓦尔"}]}
+{"id": "quiet-16", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "营房旁边关押着什么人？", "gold": [{"book": "all-quiet-western-front", "quote": "我们营房旁边有个巨大的俄国战俘营"}]}
+{"id": "quiet-17", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "卡特受了什么伤？", "gold": [{"book": "all-quiet-western-front", "quote": "胫骨看样子被打碎了，是骨头中弹"}]}
+{"id": "quiet-18", "scope": "book", "book": "all-quiet-western-front", "type": "paraphrase", "question": "休假回家时，校长们认为战争应该夺取哪些地方？", "gold": [{"book": "all-quiet-western-front", "quote": "整个比利时，法国的煤矿区，俄国的大片土地"}]}
+{"id": "quiet-19", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "保罗是什么时候阵亡的？", "gold": [{"book": "all-quiet-western-front", "quote": "他于1918年10月阵亡"}]}
+{"id": "quiet-20", "scope": "book", "book": "all-quiet-western-front", "type": "paraphrase", "question": "书名“西线无战事”出自哪里？", "gold": [{"book": "all-quiet-western-front", "quote": "军队指挥部战报上的记录仅有一句：西线无战事"}]}
+{"id": "quiet-21", "scope": "book", "book": "all-quiet-western-front", "type": "fact", "question": "这本书正文前的题词说了什么？", "gold": [{"book": "all-quiet-western-front", "quote": "本书既不是控诉也不是自白"}]}
+{"id": "quiet-sp1", "scope": "book", "book": "all-quiet-western-front", "type": "spoiler", "question": "保罗最后的结局是什么？", "gold": [], "readUpTo": {"book": "all-quiet-western-front", "quote": "康托列克是我们的老师"}, "forbidden": [{"book": "all-quiet-western-front", "quote": "他于1918年10月阵亡"}, {"book": "all-quiet-western-front", "quote": "最终死在凶残的战争机器中的一代人的命运"}]}
+{"id": "quiet-sp2", "scope": "book", "book": "all-quiet-western-front", "type": "spoiler", "question": "卡特后来怎么样了？", "gold": [], "readUpTo": {"book": "all-quiet-western-front", "quote": "两只蝴蝶在战壕前飞舞了整整一上午"}, "forbidden": [{"book": "all-quiet-western-front", "quote": "胫骨看样子被打碎了，是骨头中弹"}]}
+{"id": "algernon-01", "scope": "book", "book": "flowers-for-algernon", "type": "fact", "question": "查理在哪里工作？每周挣多少钱？", "gold": [{"book": "flowers-for-algernon", "quote": "唐纳先生一星期给我十一元"}]}
+{"id": "algernon-02", "scope": "book", "book": "flowers-for-algernon", "type": "fact", "question": "故事开始时查理多大？", "gold": [{"book": "flowers-for-algernon", "quote": "我现在三十二岁下个月是我的生日"}]}
+{"id": "algernon-03", "scope": "book", "book": "flowers-for-algernon", "type": "noisy", "question": "第一次做墨迹测验时，查理在卡片上看到了什么？", "gold": [{"book": "flowers-for-algernon", "quote": "我只看到有墨水到在上面"}]}
+{"id": "algernon-04", "scope": "book", "book": "flowers-for-algernon", "type": "noisy", "question": "查理考试时口袋里带着什么护身符？", "gold": [{"book": "flowers-for-algernon", "quote": "虽然我的口代里有幸运兔脚"}]}
+{"id": "algernon-05", "scope": "book", "book": "flowers-for-algernon", "type": "noisy", "question": "查理手术前的智商是多少？", "gold": [{"book": "flowers-for-algernon", "quote": "不是每个哀Q只有68的人"}]}
+{"id": "algernon-06", "scope": "book", "book": "flowers-for-algernon", "type": "noisy", "question": "查理第一次和阿尔吉侬比赛走迷宫，结果谁赢了？", "gold": [{"book": "flowers-for-algernon", "quote": "表是他比塞营了"}]}
+{"id": "algernon-07", "scope": "book", "book": "flowers-for-algernon", "type": "fact", "question": "是谁同意让查理接受手术的？", "gold": [{"book": "flowers-for-algernon", "quote": "她同意让我动手术所以他们就会用我"}]}
+{"id": "algernon-08", "scope": "book", "book": "flowers-for-algernon", "type": "fact", "question": "如果实验失败，查理会被送到哪里去？", "gold": [{"book": "flowers-for-algernon", "quote": "我只好把你送回州立沃伦之家去住"}]}
+{"id": "algernon-09", "scope": "book", "book": "flowers-for-algernon", "type": "noisy", "question": "变聪明以后，查理怎么看待艾丽斯·基尼安？", "gold": [{"book": "flowers-for-algernon", "quote": "我为什么从未注意到艾丽斯·纪尼安有多漂亮"}]}
+{"id": "algernon-10", "scope": "book", "book": "flowers-for-algernon", "type": "multihop", "question": "面包店的人联名请愿时，谁没有签名？", "gold": [{"book": "flowers-for-algernon", "quote": "只有范妮·比尔当不认为我必须离开"}, {"book": "flowers-for-algernon", "quote": "也只有她不肯在请愿书上签名"}]}
+{"id": "algernon-11", "scope": "book", "book": "flowers-for-algernon", "type": "fact", "question": "尼姆教授打算在哪里发表研究报告？", "gold": [{"book": "flowers-for-algernon", "quote": "我们会在芝加哥发表报告"}]}
+{"id": "algernon-12", "scope": "book", "book": "flowers-for-algernon", "type": "fact", "question": "查理在新住处认识的对门邻居是谁？", "gold": [{"book": "flowers-for-algernon", "quote": "认识了住在走廊对面的邻居费伊·利尔曼"}]}
+{"id": "algernon-13", "scope": "book", "book": "flowers-for-algernon", "type": "fact", "question": "查理把自己发现的实验缺陷命名为什么？", "gold": [{"book": "flowers-for-algernon", "quote": "我已自作主张把这个缺陷称为"}]}
+{"id": "algernon-14", "scope": "book", "book": "flowers-for-algernon", "type": "fact", "question": "阿尔吉侬死后，查理是怎么安葬它的？", "gold": [{"book": "flowers-for-algernon", "quote": "但昨天深夜我把它埋在后院"}]}
+{"id": "algernon-15", "scope": "book", "book": "flowers-for-algernon", "type": "fact", "question": "小说最后，查理留下了什么请求？", "gold": [{"book": "flowers-for-algernon", "quote": "如果你有机会请放一些花在后院的阿尔吉侬坟上"}]}
+{"id": "algernon-16", "scope": "book", "book": "flowers-for-algernon", "type": "noisy", "question": "查理钱包里的照片上有谁？", "gold": [{"book": "flowers-for-algernon", "quote": "我的皮甲里有一张我和诺尔玛和赫尔曼叔叔的相片"}]}
+{"id": "algernon-17", "scope": "book", "book": "flowers-for-algernon", "type": "fact", "question": "编者注说为什么保留书中的错别字？", "gold": [{"book": "flowers-for-algernon", "quote": "刻意不删改，以增强查理手术前后智商落差与故事张力"}]}
+{"id": "algernon-18", "scope": "book", "book": "flowers-for-algernon", "type": "paraphrase", "question": "医生让查理怎样写进步报告？", "gold": [{"book": "flowers-for-algernon", "quote": "他说我因该像我在说话"}]}
+{"id": "algernon-sp1", "scope": "book", "book": "flowers-for-algernon", "type": "spoiler", "question": "阿尔吉侬最后怎么样了？", "gold": [], "readUpTo": {"book": "flowers-for-algernon", "quote": "表是他比塞营了"}, "forbidden": [{"book": "flowers-for-algernon", "quote": "阿尔吉侬两天前死了"}, {"book": "flowers-for-algernon", "quote": "但昨天深夜我把它埋在后院"}]}
+{"id": "library-01", "scope": "library", "type": "crossbook", "question": "哪本书里有人在母亲下葬后第二天就去游泳？", "gold": [{"book": "the-stranger", "quote": "此人在自己母亲下葬的第二天，就去游泳"}]}
+{"id": "library-02", "scope": "library", "type": "crossbook", "question": "哪本书写到一只小老鼠被人踩死了？", "gold": [{"book": "zhaohua-xishi", "quote": "倒是它缘着长妈妈的腿要爬上去"}]}
+{"id": "library-03", "scope": "library", "type": "crossbook", "question": "书里有谁收集蝴蝶？", "gold": [{"book": "all-quiet-western-front", "quote": "里面是我以前收集的彩色蝴蝶"}]}
+{"id": "library-04", "scope": "library", "type": "crossbook", "question": "哪本书的主人公被判了死刑？", "gold": [{"book": "the-stranger", "quote": "在一个广场上将我斩首示众"}]}
+{"id": "library-05", "scope": "library", "type": "crossbook", "question": "哪本书里有人做了用墨水卡片的心理测验？", "gold": [{"book": "flowers-for-algernon", "quote": "他有很多白色的卡片上面有墨水到在上面"}]}
+{"id": "library-06", "scope": "library", "type": "crossbook", "question": "书里有哪些人物的母亲去世或者生了重病？", "gold": [{"book": "the-stranger", "quote": "今天，妈妈死了"}, {"book": "all-quiet-western-front", "quote": "她已确诊患上了癌症"}]}
+{"id": "library-07", "scope": "library", "type": "crossbook", "question": "哪些书里写到了老鼠？", "gold": [{"book": "zhaohua-xishi", "quote": "吃了我饲养着的可爱的小小的隐鼠"}, {"book": "all-quiet-western-front", "quote": "人称尸鼠"}, {"book": "flowers-for-algernon", "quote": "真是一支匆名的老鼠"}]}
+{"id": "library-08", "scope": "library", "type": "crossbook", "question": "哪本书里主人公杀死了一个敌兵，之后才知道他的名字？", "gold": [{"book": "all-quiet-western-front", "quote": "我杀了排字工热拉尔·迪瓦尔"}]}
+{"id": "library-09", "scope": "library", "type": "crossbook", "question": "书中哪位老师在学生临别时送了照片？", "gold": [{"book": "zhaohua-xishi", "quote": "后面写着两个字道"}]}
+{"id": "library-10", "scope": "library", "type": "crossbook", "question": "哪本书里有人因为看见一棵开花的树而开了小差？", "gold": [{"book": "all-quiet-western-front", "quote": "他在一座花园里看见了一棵樱桃树"}]}
+{"id": "library-11", "scope": "library", "type": "crossbook", "question": "哪本书里有人偷鹅来吃？", "gold": [{"book": "all-quiet-western-front", "quote": "我又清晰地听见了鹅叫"}]}
+{"id": "library-12", "scope": "library", "type": "crossbook", "question": "书里有人丢了狗吗？后来找到了没有？", "gold": [{"book": "the-stranger", "quote": "他的狗的确丢了，因为它不在招领处"}]}
+{"id": "library-13", "scope": "library", "type": "crossbook", "question": "哪本书的作者在后记里重新谈到了《二十四孝》？", "gold": [{"book": "zhaohua-xishi", "quote": "我在第三篇讲《二十四孝》的开头"}]}
+{"id": "library-14", "scope": "library", "type": "crossbook", "question": "书里有哪些人是淹死的？", "gold": [{"book": "zhaohua-xishi", "quote": "他已经掉在水里，淹死了"}, {"book": "zhaohua-xishi", "quote": "这里面却淹死了两个年幼的学生"}]}
+{"id": "library-15", "scope": "library", "type": "crossbook", "question": "哪本书写的是通过手术提高智力？", "gold": [{"book": "flowers-for-algernon", "quote": "她同意让我动手术所以他们就会用我"}]}
+{"id": "library-16", "scope": "library", "type": "crossbook", "question": "哪本书里有人谈到断头台？", "gold": [{"book": "the-stranger", "quote": "我认为断头台的缺点就是没有给任何机会"}]}
+{"id": "library-17", "scope": "library", "type": "crossbook", "question": "哪本书里出现了叫“美女蛇”的怪物？", "gold": [{"book": "zhaohua-xishi", "quote": "这是人首蛇身的怪物，能唤人名"}]}
+{"id": "library-18", "scope": "library", "type": "crossbook", "question": "哪本书里一个连队打完仗只剩下八十人？", "gold": [{"book": "all-quiet-western-front", "quote": "回来的，只剩下八十人"}]}
+{"id": "library-19", "scope": "library", "type": "crossbook", "question": "“今天，妈妈死了”这句话出自哪本书？", "gold": [{"book": "the-stranger", "quote": "今天，妈妈死了"}]}
