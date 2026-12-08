@@ -54,7 +54,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers
 class RetrievalEvaluationTest {
     static final int MAX_K = 10;
-    private static final int EMBEDDING_BATCH = 50;
     private static final SecretKey JWT_KEY = Jwts.SIG.HS256.key().build();
 
     @Container
@@ -93,6 +92,7 @@ class RetrievalEvaluationTest {
     @Autowired RagRetrievalService bookRetrieval;
     @Autowired CrossBookChunkSearchTool libraryRetrieval;
     @Value("${pipeline.embedding.pipeline-version}") String pipelineVersion;
+    @Value("${pipeline.embedding.batch-size}") int embeddingBatch;
 
     @AfterEach
     void clearUser() {
@@ -155,8 +155,8 @@ class RetrievalEvaluationTest {
             parsed = parser.parse(input);
         }
         List<IndexedChunk> indexed = new ArrayList<>(parsed.size());
-        for (int start = 0; start < parsed.size(); start += EMBEDDING_BATCH) {
-            List<ParsedChunk> batch = parsed.subList(start, Math.min(start + EMBEDDING_BATCH, parsed.size()));
+        for (int start = 0; start < parsed.size(); start += embeddingBatch) {
+            List<ParsedChunk> batch = parsed.subList(start, Math.min(start + embeddingBatch, parsed.size()));
             List<float[]> vectors = embeddings.embed(batch.stream().map(ParsedChunk::content).toList());
             for (int i = 0; i < batch.size(); i++) {
                 indexed.add(new IndexedChunk(batch.get(i), vectors.get(i)));
