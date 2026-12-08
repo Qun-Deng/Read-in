@@ -82,7 +82,7 @@ public class RagRetrievalService {
         }
 
         String normalizedQuery = query.trim();
-        List<float[]> vectors = modelClient.embed(List.of(normalizedQuery));
+        List<float[]> vectors = modelClient.embed(List.of(EmbeddingClient.queryText(modelClient, normalizedQuery)));
         if (vectors.size() != 1 || vectors.getFirst().length != VECTOR_DIMENSIONS) {
             throw new IllegalStateException("Expected one 1536-dimensional query embedding");
         }

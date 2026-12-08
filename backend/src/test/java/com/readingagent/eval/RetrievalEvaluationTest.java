@@ -76,10 +76,10 @@ class RetrievalEvaluationTest {
             if ("hash".equals(mode)) {
                 return new EvalEmbeddingClients.Hashing(dimensions);
             }
-            String key = System.getenv("OPENAI_API_KEY");
-            if (key == null || key.isBlank()) {
-                throw new IllegalStateException("OPENAI_API_KEY is not set. Set it (and OPENAI_BASE_URL / "
-                        + "EMBEDDING_MODEL if needed), or pass -Deval.embeddings=hash for an offline smoke run.");
+            if (blank(System.getenv("EMBEDDING_BASE_URL")) && blank(System.getenv("OPENAI_API_KEY"))) {
+                throw new IllegalStateException("No embedding endpoint: set EMBEDDING_BASE_URL (a local server, "
+                        + "see eval/README.md) or OPENAI_API_KEY, or pass -Deval.embeddings=hash for an offline "
+                        + "smoke run.");
             }
             return new EvalEmbeddingClients.Caching(production.getObject(), evalRoot().resolve(".cache/embeddings"));
         }
@@ -244,6 +244,10 @@ class RetrievalEvaluationTest {
     private static Integer lastChunkContaining(List<IndexedText> chunks, String quote) {
         return chunks.stream().filter(chunk -> chunk.contains(quote))
                 .mapToInt(IndexedText::chunkIndex).max().orElseThrow();
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
     }
 
     static Path evalRoot() {

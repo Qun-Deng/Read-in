@@ -38,6 +38,10 @@ spring:
       api-key: ${OPENAI_API_KEY:local-not-configured}
       base-url: ${OPENAI_BASE_URL:https://api.openai.com}
       embedding:
+        # Embeddings may come from a different endpoint than chat (e.g. chat on DeepSeek, which has
+        # no embedding API, and embeddings from a local text-embeddings-inference server).
+        base-url: ${EMBEDDING_BASE_URL:${OPENAI_BASE_URL:https://api.openai.com}}
+        api-key: ${EMBEDDING_API_KEY:${OPENAI_API_KEY:local-not-configured}}
         options:
           model: ${EMBEDDING_MODEL:text-embedding-3-small}
       chat:
@@ -55,6 +59,8 @@ pipeline:
     expected-dimensions: ${EMBEDDING_DIMENSIONS:1536}
     batch-size: ${EMBEDDING_BATCH_SIZE:20}
     model: ${EMBEDDING_MODEL:text-embedding-3-small}
+    query-instruction: ${EMBEDDING_QUERY_INSTRUCTION:}
+    zero-pad: ${EMBEDDING_ZERO_PAD:false}
     pipeline-version: ${PIPELINE_VERSION:v1}
 
 chat:

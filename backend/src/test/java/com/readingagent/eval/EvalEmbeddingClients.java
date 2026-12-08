@@ -96,6 +96,11 @@ final class EvalEmbeddingClients {
             return delegate.dimensions();
         }
 
+        @Override
+        public String queryInstruction() {
+            return delegate.queryInstruction();
+        }
+
         private String key(String text) {
             try {
                 byte[] digest = MessageDigest.getInstance("SHA-256")

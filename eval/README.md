@@ -40,17 +40,23 @@ each file's SHA-256, because the labels are exact quotes from these editions.
 
 ## Running
 
-From `backend/`, with Docker running:
+From `backend/`, with Docker running and an embedding endpoint configured as for the application
+(see "Models" in the main README). The committed reports use the local model:
 
 ```bash
-OPENAI_API_KEY=... ./mvnw test -Peval -Deval.label=baseline
+docker compose --profile local-models up -d embeddings
+export EMBEDDING_BASE_URL=http://127.0.0.1:8081 EMBEDDING_API_KEY=local \
+       EMBEDDING_MODEL=BAAI/bge-base-zh-v1.5 EMBEDDING_ZERO_PAD=true \
+       EMBEDDING_QUERY_INSTRUCTION='为这个句子生成表示以用于检索相关文章：'
+./mvnw test -Peval -Deval.label=baseline
 ```
 
-`OPENAI_BASE_URL` and `EMBEDDING_MODEL` are honoured as in the application. Embeddings are cached in
-`eval/.cache/` (ignored by git), so re-running after a retrieval change only embeds new text.
+With OpenAI embeddings, set `OPENAI_API_KEY` instead. Embeddings are cached in `eval/.cache/`
+(ignored by git) by model and text, so re-running after a retrieval change only embeds new text. The
+first run embeds all four books (about 40 minutes for the local model on two CPU cores).
 
-Without a key, `-Deval.embeddings=hash` runs the whole harness with a local hashed n-gram embedding.
-That checks the labels and the plumbing; its numbers are not the production model's.
+Without any endpoint, `-Deval.embeddings=hash` runs the whole harness with a local hashed n-gram
+embedding. That checks the labels and the plumbing; its numbers are not a real model's.
 
 Reports go to `eval/results/retrieval-<label>.md` and `.json`; they contain metrics and question ids
 only, no book text.

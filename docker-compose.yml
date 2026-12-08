@@ -72,6 +72,10 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com}
       CHAT_MODEL: ${CHAT_MODEL:-gpt-4o-mini}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_QUERY_INSTRUCTION: ${EMBEDDING_QUERY_INSTRUCTION:-}
+      EMBEDDING_ZERO_PAD: ${EMBEDDING_ZERO_PAD:-false}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     depends_on:
@@ -93,7 +97,26 @@ services:
       - backend
     restart: unless-stopped
 
+  # Local embedding model for setups without an embedding API (e.g. chat on DeepSeek).
+  # docker compose --profile local-models up -d embeddings; see README "Local embeddings".
+  embeddings:
+    profiles: ["local-models"]
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.8
+    command: ["--model-id", "${LOCAL_EMBEDDING_MODEL:-BAAI/bge-base-zh-v1.5}", "--auto-truncate",
+              "--max-client-batch-size", "64"]
+    ports:
+      - "127.0.0.1:${EMBEDDINGS_PORT:-8081}:80"
+    volumes:
+      - model_cache:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+
 volumes:
+  model_cache:
   postgres_data:
   seaweedfs_data:
   rabbitmq_data:
