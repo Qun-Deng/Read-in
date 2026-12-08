@@ -1,0 +1,12 @@
+{
+  "books": [
+    {"id": "the-stranger", "file": "the-stranger-zh.epub", "title": "局外人", "edition": "上海译文出版社，柳鸣九 译",
+     "sha256": "bb760a2417cdbe9d158f80b61e8bfcf35636ff046bfee783151b289476bf5559"},
+    {"id": "zhaohua-xishi", "file": "zhaohua-xishi-zh.epub", "title": "朝花夕拾（典藏对照本）", "edition": "中华书局，含周作人解说",
+     "sha256": "b7e83ed8e2e85474467a6ee0cb370a9eff25b52750652c11ed2e3e759741d1bf"},
+    {"id": "all-quiet-western-front", "file": "all-quiet-western-front-zh.epub", "title": "西线无战事", "edition": "上海文艺出版社，姜乙 译",
+     "sha256": "43855ea03af87c44d39c8a5f25155a2c343b20053fb658760b753be8518e55f8"},
+    {"id": "flowers-for-algernon", "file": "flowers-for-algernon-zh.epub", "title": "献给阿尔吉侬的花束", "edition": "广西师范大学出版社",
+     "sha256": "ae67d1b42ff6af9f8d3c66ce31528aa674f15f03ae962352e69da64ca6fedb4e"}
+  ]
+}

@@ -46,7 +46,7 @@ public class CrossBookChunkSearchTool
         }
         EmbeddingClient client = embeddingClient
                 .orElseThrow(() -> new BusinessException(503, "Embedding model is not configured"));
-        List<float[]> vectors = client.embed(List.of(query));
+        List<float[]> vectors = client.embed(List.of(EmbeddingClient.queryText(client, query)));
         if (vectors.size() != 1 || vectors.getFirst().length != VECTOR_DIMENSIONS) {
             throw new IllegalStateException("Expected one 1536-dimensional Echo embedding");
         }

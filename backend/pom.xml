@@ -33,6 +33,8 @@
 		<testcontainers.version>1.21.4</testcontainers.version>
 		<aws-sdk.version>2.46.7</aws-sdk.version>
 		<jsoup.version>1.21.1</jsoup.version>
+		<test.groups></test.groups>
+		<test.excludedGroups>eval</test.excludedGroups>
 		<spring-ai.version>1.0.0</spring-ai.version>
 	</properties>
 	<dependencyManagement>
@@ -206,7 +208,26 @@
 					</execution>
 				</executions>
 			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<groups>${test.groups}</groups>
+					<excludedGroups>${test.excludedGroups}</excludedGroups>
+				</configuration>
+			</plugin>
 		</plugins>
 	</build>
+
+	<profiles>
+		<!-- Retrieval evaluation over the local books in ../eval: ./mvnw test -Peval -->
+		<profile>
+			<id>eval</id>
+			<properties>
+				<test.groups>eval</test.groups>
+				<test.excludedGroups></test.excludedGroups>
+			</properties>
+		</profile>
+	</profiles>
 
 </project>

@@ -84,6 +84,34 @@ The Compose defaults are for local development only and expose PostgreSQL only o
 Override `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` as needed.
 Set matching environment variables in the shell that starts Compose and Spring Boot. A Compose `.env` file is not automatically loaded by Spring Boot.
 
+## Models
+
+Chat and embeddings use OpenAI-compatible APIs and can come from different providers.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CHAT_MODEL` | OpenAI, `gpt-4o-mini` | Chat model |
+| `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY` | the chat endpoint and key | Embedding endpoint, if different |
+| `EMBEDDING_MODEL` | `text-embedding-3-small` | Embedding model; books are indexed per model |
+| `EMBEDDING_QUERY_INSTRUCTION` | empty | Prefix for search queries, for models trained with one (BGE) |
+| `EMBEDDING_ZERO_PAD` | `false` | Zero-pad vectors shorter than the 1536-dimension column (cosine similarity is unchanged) |
+
+### Local embeddings (e.g. chat on DeepSeek)
+
+DeepSeek has no embedding API. Run a local embedding model with the `local-models` Compose profile
+([text-embeddings-inference](https://github.com/huggingface/text-embeddings-inference), CPU):
+
+```bash
+docker compose --profile local-models up -d embeddings   # BAAI/bge-base-zh-v1.5 on 127.0.0.1:8081
+export OPENAI_API_KEY=<deepseek-key> OPENAI_BASE_URL=https://api.deepseek.com CHAT_MODEL=deepseek-chat
+export EMBEDDING_BASE_URL=http://127.0.0.1:8081 EMBEDDING_API_KEY=local
+export EMBEDDING_MODEL=BAAI/bge-base-zh-v1.5 EMBEDDING_ZERO_PAD=true
+export EMBEDDING_QUERY_INSTRUCTION='为这个句子生成表示以用于检索相关文章：'
+```
+
+Inside the `full` Compose profile, use `EMBEDDING_BASE_URL=http://embeddings`. On two CPU cores the model
+embeds about one 500-character passage every two seconds, so a 100,000-character book takes about eight minutes to index.
+
 ## Object Storage
 
 SeaweedFS provides the local S3 API at `http://localhost:8333` and persists data in the `seaweedfs_data` volume.
@@ -267,6 +295,8 @@ relations, and ignored ones as removed relations; the old `/api/echoes` endpoint
 `cross_book_echoes` is kept read-only for now.
 
 ## Tests
+
+Retrieval quality is measured separately from the test suite; see [`eval/README.md`](eval/README.md).
 
 With Docker running, execute from `backend`:
 

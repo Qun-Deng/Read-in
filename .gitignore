@@ -8,3 +8,7 @@
 *.log
 .DS_Store
 infra/demo/.generated/
+
+# Evaluation: copyrighted books stay local; embedding cache is regenerable
+eval/books/
+eval/.cache/
