@@ -1,0 +1,68 @@
+# Retrieval evaluation
+
+A fixed question set over four Chinese books, run against the real EPUB parser, index writer and
+retrieval services, so every retrieval change can be measured before and after.
+
+## Books
+
+The books are copyrighted editions and are **not** in the repository. Put your own copies in
+`eval/books/` (ignored by git) under the file names in [`books.json`](books.json). The runner checks
+each file's SHA-256, because the labels are exact quotes from these editions.
+
+| Book | Edition | What it tests |
+|---|---|---|
+| 局外人 | 上海译文出版社，柳鸣九 译 | Two parts with repeated chapter titles; a critical essay before chapter 1 that reveals the ending |
+| 朝花夕拾（典藏对照本） | 中华书局 | Lu Xun's essays alternating with Zhou Zuoren's longer commentary |
+| 西线无战事 | 上海文艺出版社，姜乙 译 | Flat table of contents; a translator's afterword after the ending |
+| 献给阿尔吉侬的花束 | 广西师范大学出版社 | Deliberate misspellings in the narrator's early reports |
+
+## Questions
+
+[`retrieval/questions.jsonl`](retrieval/questions.jsonl), one question per line:
+
+```json
+{"id": "stranger-05", "scope": "book", "book": "the-stranger", "type": "noisy",
+ "question": "萨拉玛诺每天几点出门遛狗？",
+ "gold": [{"book": "the-stranger", "quote": "上午十一时，傍晚六时，老头都要牵狗散步"}]}
+```
+
+- `scope`: `book` searches one book (the reading chat's path, `RagRetrievalService`);
+  `library` searches every book (the assistant's path, `CrossBookChunkSearchTool`).
+- `gold`: short exact quotes that answer the question. A result counts as a hit when a returned chunk
+  contains a quote (compared after NFKC normalization with whitespace removed). Quotes, not chunk ids,
+  so the labels survive changes to parsing and chunking. The runner fails if a quote is not inside a
+  single chunk.
+- `readUpTo` and `forbidden` (type `spoiler`): the reader has read up to the chunk containing
+  `readUpTo`; any returned chunk containing a `forbidden` quote is a spoiler leak.
+- Types: `fact`, `paraphrase` (the question's wording differs from the text), `noisy` (misspelled names
+  or text), `multihop` (two quotes needed), `attribution` (commentary rather than the essay),
+  `crossbook`, `spoiler`.
+
+## Running
+
+From `backend/`, with Docker running:
+
+```bash
+OPENAI_API_KEY=... ./mvnw test -Peval -Deval.label=baseline
+```
+
+`OPENAI_BASE_URL` and `EMBEDDING_MODEL` are honoured as in the application. Embeddings are cached in
+`eval/.cache/` (ignored by git), so re-running after a retrieval change only embeds new text.
+
+Without a key, `-Deval.embeddings=hash` runs the whole harness with a local hashed n-gram embedding.
+That checks the labels and the plumbing; its numbers are not the production model's.
+
+Reports go to `eval/results/retrieval-<label>.md` and `.json`; they contain metrics and question ids
+only, no book text.
+
+## Metrics
+
+For each question the runner requests k = 1…10 matches and records the smallest k whose results
+contain a gold quote.
+
+- **Hit@k**: a gold quote is among the results for k matches.
+- **Recall@k**: the share of a question's gold quotes found (differs from Hit@k only for multi-quote questions).
+- **MRR@10**: mean of 1 / first-hit k.
+- **Context chars@5**: characters handed to the model at k = 5, including neighbouring chunks the book
+  path adds. Report it next to recall: larger chunks raise recall simply by returning more text.
+- **Leak rate**: the share of spoiler questions whose results contain a forbidden passage.
