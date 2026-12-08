@@ -5,16 +5,18 @@ import java.util.Arrays;
 import java.util.List;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.stereotype.Service;
 
 /**
  * Embeddings from any OpenAI-compatible endpoint (OpenAI, or a local text-embeddings-inference server).
  * With zero-pad enabled, a model with fewer dimensions than the vector column is padded with zeros,
  * which leaves every cosine similarity unchanged.
+ *
+ * <p>Registered unconditionally: the OpenAI starter always provides an EmbeddingModel, and a
+ * {@code @ConditionalOnBean} on a scanned component is evaluated before auto-configuration, so it
+ * never saw that model and left the application without an embedding client.
  */
 @Service
-@ConditionalOnBean(EmbeddingModel.class)
 public class SpringAiEmbeddingClient implements EmbeddingClient {
     private final EmbeddingModel embeddingModel;
     private final String modelName;
