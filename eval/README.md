@@ -61,6 +61,10 @@ embedding. That checks the labels and the plumbing; its numbers are not a real m
 Reports go to `eval/results/retrieval-<label>.md` and `.json`; they contain metrics and question ids
 only, no book text.
 
+## Recorded baseline
+
+The [baseline report](results/retrieval-baseline.md) and its [per-question results](results/retrieval-baseline.json) were generated at commit `526b702`. The run used the local `BAAI/bge-base-zh-v1.5` model, the query instruction and zero-padding shown above, and `EMBEDDING_BATCH_SIZE=12` to fit the local CPU server's request timeout.
+
 ## Metrics
 
 For each question the runner requests k = 1…10 matches and records the smallest k whose results
