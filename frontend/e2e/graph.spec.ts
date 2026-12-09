@@ -63,8 +63,8 @@ test('explores 互文图谱 and a book graph, and removes a relation', async ({ 
   })
 
   await page.goto('/echoes')
-  await expect(page).toHaveURL(/\/graph$/)
-  await expect(page.getByRole('heading', { name: '互文图谱', level: 1 })).toBeVisible()
+  await expect(page).toHaveURL(/\/progress\?tab=graph$/)
+  await expect(page.getByRole('tab', { name: '互文图谱', selected: true })).toBeVisible()
   await expect(page.getByTestId('graph-pending')).toContainText('3 条')
   await expect(page.getByRole('img', { name: '互文图谱：2 本书，3 个概念' })).toBeVisible()
   await expect(page.getByTestId('graph-canvas').locator('canvas').first()).toBeAttached()
@@ -90,4 +90,6 @@ test('explores 互文图谱 and a book graph, and removes a relation', async ({ 
   await detail.getByRole('button', { name: '移除关联' }).click()
   await page.getByRole('dialog').getByRole('button', { name: '移除', exact: true }).click()
   await expect.poll(() => removed).toEqual(['/graph/links/31'])
+  await page.getByRole('link', { name: '查看全书架图谱' }).click()
+  await expect(page.getByRole('img', { name: '互文图谱：2 本书，3 个概念' })).toBeVisible()
 })

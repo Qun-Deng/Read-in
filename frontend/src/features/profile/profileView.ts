@@ -55,6 +55,6 @@ export function evidenceTarget(evidence: ProfileEvidence): RouteLocationRaw | nu
   }
   if (evidence.type === 'READING_SESSION') return { name: 'progress', query: { tab: 'stats' } }
   if (evidence.type === 'NOTE') return evidence.bookId ? { name: 'book', params: { bookId: evidence.bookId } } : null
-  if (evidence.type === 'SAVED_ECHO') return { name: 'graph' }
+  if (evidence.type === 'SAVED_ECHO') return { name: 'progress', query: { tab: 'graph' } }
   return null
 }

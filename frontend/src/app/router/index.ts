@@ -33,19 +33,17 @@ export const router = createRouter({
     },
     {
       path: '/reflections',
-      name: 'reflections',
-      component: () => import('@/features/reflection/ReflectionsPage.vue'),
-      meta: { requiresAuth: true },
+      redirect: ({ query }) => typeof query.bookId === 'string' && /^[1-9]\d*$/.test(query.bookId)
+        ? { name: 'book', params: { bookId: query.bookId }, query: { tab: 'reflections' } }
+        : { name: 'bookshelf', query: {} },
     },
     // 全部笔记 was folded into each book's detail page.
     { path: '/notes', redirect: '/books' },
     {
       path: '/graph',
-      name: 'graph',
-      component: () => import('@/features/graph/GraphPage.vue'),
-      meta: { requiresAuth: true },
+      alias: '/echoes',
+      redirect: { name: 'progress', query: { tab: 'graph' } },
     },
-    { path: '/echoes', redirect: { name: 'graph', query: {} } },
     {
       path: '/progress',
       name: 'progress',

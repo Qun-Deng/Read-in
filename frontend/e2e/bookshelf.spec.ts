@@ -94,7 +94,7 @@ test('renders the editorial bookshelf and sends search, status and paging querie
   await expect(page.getByText('2.3 MB')).toBeVisible()
   await expect(page.getByText('共 12 本')).toBeVisible()
   const nav = page.getByRole('navigation', { name: '主导航' })
-  for (const label of ['我的书架', '互文图谱', '阅读进程']) {
+  for (const label of ['我的书架', '阅读进程']) {
     await expect(nav.getByText(label, { exact: true })).toBeVisible()
   }
   expect(queries[0]?.get('page')).toBe('1')
