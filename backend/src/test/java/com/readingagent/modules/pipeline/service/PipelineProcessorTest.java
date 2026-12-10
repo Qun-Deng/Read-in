@@ -1,6 +1,9 @@
 package com.readingagent.modules.pipeline.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.readingagent.common.storage.FileStorageService;
+import com.readingagent.common.storage.StorageException;
+import com.readingagent.common.storage.StorageObjectNotFoundException;
 import com.readingagent.common.storage.StoredObject;
 import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.entity.Book;
@@ -18,6 +21,12 @@ import java.io.ByteArrayInputStream;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.retry.context.RetryContextSupport;
+import org.springframework.retry.support.RetrySynchronizationManager;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -119,8 +128,92 @@ class PipelineProcessorTest {
         verify(indexWriter, never()).replaceChunks(any(), any(), any(), any());
     }
 
+    @Test
+    void skipsWhenAtomicCasClaimFails() {
+        when(jobMapper.selectById(30L)).thenReturn(job);
+        when(bookMapper.selectOne(any())).thenReturn(book);
+        when(jobMapper.update(isNull(), any())).thenReturn(0);
+
+        processor.process(new BookParseMessage(10L, 20L, 30L));
+
+        verify(storage, never()).download(any());
+        verify(parser, never()).parse(any());
+        verify(indexWriter, never()).replaceChunks(any(), any(), any(), any());
+    }
+
+    @Test
+    void marksJobFailedWithoutRethrowingWhenStorageObjectIsMissing() {
+        when(jobMapper.selectById(30L)).thenReturn(job);
+        when(jobMapper.update(isNull(), any())).thenReturn(1);
+        when(bookMapper.selectOne(any())).thenReturn(book);
+        when(storage.download(book.getObjectKey()))
+                .thenThrow(new StorageObjectNotFoundException("books/20/book.epub", null));
+
+        processor.process(new BookParseMessage(10L, 20L, 30L));
+
+        verify(jobMapper, atLeast(2)).update(isNull(), any());
+        verify(indexWriter, never()).replaceChunks(any(), any(), any(), any());
+    }
+
+    @Test
+    void resetsJobToPendingAndRethrowsTransientFailureWhileRetriesRemain() {
+        when(jobMapper.selectById(30L)).thenReturn(job);
+        when(jobMapper.update(isNull(), any())).thenReturn(1);
+        when(bookMapper.selectOne(any())).thenReturn(book);
+        when(storage.download(book.getObjectKey()))
+                .thenThrow(new StorageException("S3 temporarily unavailable", new RuntimeException()));
+
+        TestRetryContext context = new TestRetryContext(0);
+        RetrySynchronizationManager.register(context);
+        try {
+            assertThatThrownBy(() -> processor.process(new BookParseMessage(10L, 20L, 30L)))
+                    .isInstanceOf(StorageException.class);
+        } finally {
+            RetrySynchronizationManager.clear();
+        }
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<UpdateWrapper<ParseJob>> captor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(jobMapper, atLeast(2)).update(isNull(), captor.capture());
+        assertThat(captor.getValue().getParamNameValuePairs().values()).contains(ParseJobStatus.PENDING.name());
+        verify(indexWriter, never()).replaceChunks(any(), any(), any(), any());
+    }
+
+    @Test
+    void marksJobFailedAndRethrowsTransientFailureOnFinalAttempt() {
+        when(jobMapper.selectById(30L)).thenReturn(job);
+        when(jobMapper.update(isNull(), any())).thenReturn(1);
+        when(bookMapper.selectOne(any())).thenReturn(book);
+        when(storage.download(book.getObjectKey()))
+                .thenThrow(new StorageException("S3 outage", new RuntimeException()));
+
+        TestRetryContext context = new TestRetryContext(2);
+        RetrySynchronizationManager.register(context);
+        try {
+            assertThatThrownBy(() -> processor.process(new BookParseMessage(10L, 20L, 30L)))
+                    .isInstanceOf(StorageException.class);
+        } finally {
+            RetrySynchronizationManager.clear();
+        }
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<UpdateWrapper<ParseJob>> captor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(jobMapper, atLeast(2)).update(isNull(), captor.capture());
+        assertThat(captor.getValue().getParamNameValuePairs().values()).contains(ParseJobStatus.FAILED.name());
+        verify(indexWriter, never()).replaceChunks(any(), any(), any(), any());
+    }
+
     private ParsedChunk chunk(int index, String text) {
         SourceAnchor anchor = new SourceAnchor("Chapter", 1, index, text);
         return new ParsedChunk(index, "Chapter", text, anchor);
+    }
+
+    private static final class TestRetryContext extends RetryContextSupport {
+        TestRetryContext(int retryCount) {
+            super(null);
+            for (int i = 0; i < retryCount; i++) {
+                registerThrowable(new RuntimeException("attempt " + i));
+            }
+        }
     }
 }
