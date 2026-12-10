@@ -270,8 +270,9 @@ public class GraphCommunityService {
                      AND m1.concept_id < m2.concept_id
                 WHERE m1.user_id = :userId
                 GROUP BY m1.concept_id, m2.concept_id
-                """, params, rs -> edges.add(new WeightedEdge(
-                rs.getLong("c1"), rs.getLong("c2"), rs.getDouble("w"))));
+                """, params, rs -> {
+            edges.add(new WeightedEdge(rs.getLong("c1"), rs.getLong("c2"), rs.getDouble("w")));
+        });
 
         // 2. Same-book co-occurrence (normalized by sqrt(book concept count) to prevent hairball collapse).
         jdbc.query("""
@@ -290,8 +291,9 @@ public class GraphCommunityService {
                 JOIN book_concepts bc2 ON bc2.book_id = bc1.book_id AND bc1.concept_id < bc2.concept_id
                 JOIN book_sizes bs ON bs.book_id = bc1.book_id
                 GROUP BY bc1.concept_id, bc2.concept_id
-                """, params, rs -> edges.add(new WeightedEdge(
-                rs.getLong("c1"), rs.getLong("c2"), rs.getDouble("w"))));
+                """, params, rs -> {
+            edges.add(new WeightedEdge(rs.getLong("c1"), rs.getLong("c2"), rs.getDouble("w")));
+        });
 
         // 3. Cross-note knowledge_links bridges (COMPLEMENT / CONTRAST / EXTENDS).
         jdbc.query("""
@@ -306,8 +308,9 @@ public class GraphCommunityService {
                 WHERE l.user_id = :userId AND l.removed_at IS NULL AND l.target_type = 'NOTE'
                   AND m1.concept_id <> m2.concept_id
                 GROUP BY 1, 2
-                """, params, rs -> edges.add(new WeightedEdge(
-                rs.getLong("c1"), rs.getLong("c2"), rs.getDouble("w"))));
+                """, params, rs -> {
+            edges.add(new WeightedEdge(rs.getLong("c1"), rs.getLong("c2"), rs.getDouble("w")));
+        });
 
         // 4. Concept embedding cosine affinity when concept vectors exist.
         jdbc.query("""
@@ -318,8 +321,9 @@ public class GraphCommunityService {
                   AND c1.embedding IS NOT NULL
                   AND c2.embedding IS NOT NULL
                   AND (1.0 - (c1.embedding <=> c2.embedding)) >= :minSim
-                """, params, rs -> edges.add(new WeightedEdge(
-                rs.getLong("c1"), rs.getLong("c2"), rs.getDouble("w"))));
+                """, params, rs -> {
+            edges.add(new WeightedEdge(rs.getLong("c1"), rs.getLong("c2"), rs.getDouble("w")));
+        });
 
         return edges;
     }
