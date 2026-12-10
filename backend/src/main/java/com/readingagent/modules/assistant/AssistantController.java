@@ -2,6 +2,7 @@ package com.readingagent.modules.assistant;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.result.Result;
+import com.readingagent.common.security.AiRateLimiter;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.graph.AgentMetricsVO;
 import com.readingagent.modules.agent.graph.AgentRunVO;
@@ -15,6 +16,8 @@ import jakarta.validation.Valid;
 import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,16 +36,20 @@ public class AssistantController {
     private final AssistantStreamService streamService;
     private final AssistantConversationStore store;
     private final AgentTraceQueryService traceQueryService;
+    private final Optional<AiRateLimiter> rateLimiter;
     private final ZoneId defaultZone;
 
+    @Autowired
     public AssistantController(
             AssistantStreamService streamService,
             AssistantConversationStore store,
             AgentTraceQueryService traceQueryService,
+            Optional<AiRateLimiter> rateLimiter,
             @Value("${reading.default-zone:Asia/Shanghai}") String defaultZone) {
         this.streamService = streamService;
         this.store = store;
         this.traceQueryService = traceQueryService;
+        this.rateLimiter = rateLimiter == null ? Optional.empty() : rateLimiter;
         this.defaultZone = ZoneId.of(defaultZone);
     }
 
@@ -50,7 +57,21 @@ public class AssistantController {
     public SseEmitter stream(
             @Valid @RequestBody AssistantQuestionRequest request,
             @RequestParam(required = false) String tz) {
-        return streamService.start(UserContext.getUserId(), request, zone(tz));
+        Long userId = UserContext.getUserId();
+        ZoneId resolvedZone = zone(tz);
+        AiRateLimiter.StreamPermit permit = rateLimiter
+                .map(limiter -> limiter.acquireStream(userId))
+                .orElseGet(AiRateLimiter.StreamPermit::noop);
+        try {
+            SseEmitter emitter = streamService.start(userId, request, resolvedZone);
+            emitter.onCompletion(permit::close);
+            emitter.onTimeout(permit::close);
+            emitter.onError(ignored -> permit.close());
+            return emitter;
+        } catch (RuntimeException exception) {
+            permit.close();
+            throw exception;
+        }
     }
 
     @GetMapping("/sessions")

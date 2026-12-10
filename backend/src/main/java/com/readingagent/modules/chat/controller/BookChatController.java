@@ -1,6 +1,7 @@
 package com.readingagent.modules.chat.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.common.security.AiRateLimiter;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.chat.model.dto.ChatQuestionRequest;
 import com.readingagent.modules.chat.model.vo.ChatConversationVO;
@@ -11,6 +12,8 @@ import com.readingagent.modules.chat.service.GroundedChatService;
 import com.readingagent.modules.chat.service.GroundedChatStreamService;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,14 +29,25 @@ public class BookChatController {
     private final GroundedChatService groundedChatService;
     private final GroundedChatStreamService streamService;
     private final ChatSessionService chatSessions;
+    private final Optional<AiRateLimiter> rateLimiter;
 
     public BookChatController(
             GroundedChatService groundedChatService,
             GroundedChatStreamService streamService,
             ChatSessionService chatSessions) {
+        this(groundedChatService, streamService, chatSessions, Optional.empty());
+    }
+
+    @Autowired
+    public BookChatController(
+            GroundedChatService groundedChatService,
+            GroundedChatStreamService streamService,
+            ChatSessionService chatSessions,
+            Optional<AiRateLimiter> rateLimiter) {
         this.groundedChatService = groundedChatService;
         this.streamService = streamService;
         this.chatSessions = chatSessions;
+        this.rateLimiter = rateLimiter == null ? Optional.empty() : rateLimiter;
     }
 
     @GetMapping("/sessions")
@@ -52,6 +66,7 @@ public class BookChatController {
     public Result<GroundedAnswerVO> ask(
             @PathVariable Long bookId,
             @Valid @RequestBody ChatQuestionRequest request) {
+        rateLimiter.ifPresent(limiter -> limiter.checkRequest(UserContext.getUserId()));
         return Result.success(groundedChatService.ask(bookId, request));
     }
 
@@ -59,6 +74,19 @@ public class BookChatController {
     public SseEmitter stream(
             @PathVariable Long bookId,
             @Valid @RequestBody ChatQuestionRequest request) {
-        return streamService.start(UserContext.getUserId(), bookId, request);
+        Long userId = UserContext.getUserId();
+        AiRateLimiter.StreamPermit permit = rateLimiter
+                .map(limiter -> limiter.acquireStream(userId))
+                .orElseGet(AiRateLimiter.StreamPermit::noop);
+        try {
+            SseEmitter emitter = streamService.start(userId, bookId, request);
+            emitter.onCompletion(permit::close);
+            emitter.onTimeout(permit::close);
+            emitter.onError(ignored -> permit.close());
+            return emitter;
+        } catch (RuntimeException exception) {
+            permit.close();
+            throw exception;
+        }
     }
 }

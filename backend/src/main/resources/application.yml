@@ -132,6 +132,12 @@ memory:
     enabled: ${MEMORY_CONSOLIDATION_ENABLED:true}
     timeout-ms: ${MEMORY_CONSOLIDATION_TIMEOUT_MS:15000}
 
+ai:
+  rate-limit:
+    enabled: ${AI_RATE_LIMIT_ENABLED:true}
+    max-requests-per-minute: ${AI_RATE_LIMIT_MAX_PER_MINUTE:20}
+    max-concurrent-streams: ${AI_RATE_LIMIT_MAX_CONCURRENT_STREAMS:3}
+
 plan:
   proposal:
     ttl-minutes: ${PLAN_PROPOSAL_TTL_MINUTES:30}
