@@ -129,6 +129,7 @@ class GroundedChatStreamServiceImplTest {
         assertThat(emitter.completed).isTrue();
         assertThat(emitter.payloads).anyMatch(value -> value.contains("error"));
         assertThat(emitter.payloads).anyMatch(value -> value.contains("code=502"));
+        verify(chatSessions).failTurn(eq(20L), eq(request.requestId()), eq("model failed"));
         verify(chatSessions, never()).completeTurn(eq(20L), eq(request.requestId()), eq("anything"),
                 anyList());
     }
@@ -144,6 +145,7 @@ class GroundedChatStreamServiceImplTest {
         assertThat(emitter.completed).isTrue();
         assertThat(emitter.payloads).anyMatch(value -> value.contains("event:error"));
         assertThat(emitter.payloads).anyMatch(value -> value.contains("code=504"));
+        verify(chatSessions).failTurn(eq(20L), eq(request.requestId()), eq("Language model request timed out"));
     }
 
     @Test
@@ -155,6 +157,7 @@ class GroundedChatStreamServiceImplTest {
 
         assertThat(emitter.completed).isTrue();
         assertThat(emitter.payloads).anyMatch(value -> value.contains("code=502"));
+        verify(chatSessions).failTurn(eq(20L), eq(request.requestId()), eq("Answer did not include valid citations"));
         verify(chatSessions, never()).completeTurn(eq(20L), eq(request.requestId()),
                 eq("No citation"), anyList());
     }
@@ -188,6 +191,7 @@ class GroundedChatStreamServiceImplTest {
         emitter.disconnect();
 
         assertThat(cancelled).isTrue();
+        verify(chatSessions).failTurn(eq(20L), eq(request.requestId()), eq("Chat stream cancelled"));
         verify(chatSessions, never()).completeTurn(eq(20L), eq(request.requestId()), eq(""),
                 anyList());
     }
