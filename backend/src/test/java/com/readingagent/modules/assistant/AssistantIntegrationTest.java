@@ -114,10 +114,24 @@ class AssistantIntegrationTest {
 
         UUID requestId = UUID.randomUUID();
         String body = ask(reader, null, requestId, "我读的书里怎么写孤独？");
-        assertThat(body).contains("event:meta", "event:context", "event:token", "event:done");
-        // Tokens stream as generated; the final answer drops the invented [N9].
+        assertThat(body).contains("event:meta", "event:step", "event:context", "event:token", "event:done");
+        // Live citation filtering drops invented [N9] both in streamed tokens and in the final answer.
+        assertThat(body).doesNotContain("[N9]");
         String done = body.substring(body.indexOf("event:done"));
         assertThat(done).contains("\"answer\":\"两本书都写到了孤独[N1]，你的札记也提到了[R1]。\"").doesNotContain("N9");
+
+        // Verify StateGraph execution trace is persisted in agent_runs & agent_run_steps.
+        Map<String, Object> runRow = jdbc.queryForMap(
+                "SELECT id, status, mode, tool_calls, evidence_count FROM agent_runs WHERE user_id = ? AND request_id = ?",
+                reader.id(), requestId);
+        assertThat(runRow.get("status")).isEqualTo("COMPLETED");
+        assertThat(runRow.get("mode")).isEqualTo("IDEA_SYNTHESIS");
+        assertThat(((Number) runRow.get("tool_calls")).intValue()).isEqualTo(3);
+        assertThat(((Number) runRow.get("evidence_count")).intValue()).isEqualTo(2);
+        Integer stepCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM agent_run_steps WHERE run_id = ? AND user_id = ?",
+                Integer.class, ((Number) runRow.get("id")).longValue(), reader.id());
+        assertThat(stepCount).isGreaterThanOrEqualTo(5);
 
         ArgumentCaptor<AssistantContext> context = ArgumentCaptor.forClass(AssistantContext.class);
         verify(generator).stream(anyString(), anyList(), context.capture());
@@ -248,6 +262,43 @@ class AssistantIntegrationTest {
         assertThat(context.getValue().profileGuidance()).contains("Explicit preferences override inferred");
         assertThat(context.getValue().episodicMemories())
                 .anyMatch(item -> item.contains("荒诞感来自对意义的主动追问"));
+    }
+
+    @Test
+    void respectsExplicitCognitiveModeAndRecordsItInAgentRunTrace() throws Exception {
+        AuthenticatedUser reader = registerAndLogin("asst_mode_" + shortId());
+        when(planner.plan(anyString(), anyList())).thenReturn(new AssistantPlan(List.of(), false));
+        when(generator.stream(anyString(), anyList(), any())).thenReturn(Flux.just("你觉得孤独是一种被动处境还是主动选择？"));
+
+        UUID requestId = UUID.randomUUID();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("requestId", requestId);
+        payload.put("question", "聊聊孤独");
+        payload.put("mode", "SOCRATIC_DIALOGUE");
+        var pending = mvc.perform(post("/api/assistant/stream").param("tz", "Asia/Shanghai")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(reader))
+                        .accept(MediaType.TEXT_EVENT_STREAM)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(payload)))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        pending.getAsyncResult(10_000);
+        String body = mvc.perform(asyncDispatch(pending))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat(body).contains("\"mode\":\"SOCRATIC_DIALOGUE\"", "\"modeLabel\":\"思辨追问\"", "event:done");
+        ArgumentCaptor<AssistantContext> context = ArgumentCaptor.forClass(AssistantContext.class);
+        verify(generator).stream(anyString(), anyList(), context.capture());
+        assertThat(context.getValue().mode())
+                .isEqualTo(com.readingagent.modules.assistant.model.AssistantMode.SOCRATIC_DIALOGUE);
+
+        String savedMode = jdbc.queryForObject(
+                "SELECT mode FROM agent_runs WHERE user_id = ? AND request_id = ?",
+                String.class, reader.id(), requestId);
+        assertThat(savedMode).isEqualTo("SOCRATIC_DIALOGUE");
     }
 
     private String ask(AuthenticatedUser user, Long sessionId, UUID requestId, String question) throws Exception {
