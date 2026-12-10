@@ -90,6 +90,10 @@ plan:
     schedule:
       enabled: false
 
+memory:
+  consolidation:
+    enabled: false
+
 jwt:
   # Base64-encoded random key of at least 32 bytes; no production fallback.
   secret: ${JWT_SECRET}

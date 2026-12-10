@@ -7,12 +7,16 @@ import com.readingagent.modules.assistant.agent.AssistantSkill;
 import com.readingagent.modules.assistant.agent.CitationFilter;
 import com.readingagent.modules.assistant.model.AssistantContext;
 import com.readingagent.modules.assistant.model.AssistantQuestionRequest;
+import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.assistant.model.vo.AssistantActionVO;
 import com.readingagent.modules.assistant.model.vo.AssistantAnswerVO;
 import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
+import com.readingagent.modules.memory.service.MemoryService;
 import com.readingagent.modules.plan.model.dto.CreateReplanProposalRequest;
 import com.readingagent.modules.plan.replan.PlanReplanService;
+import com.readingagent.modules.profile.advisor.UserProfileAdvisor;
+import com.readingagent.modules.profile.advisor.UserProfileContext;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -20,6 +24,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeoutException;
@@ -27,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -47,6 +53,8 @@ public class AssistantStreamService {
     private final AssistantSkill skill;
     private final AssistantAnswerGenerator generator;
     private final PlanReplanService replans;
+    private final Optional<UserProfileAdvisor> profileAdvisor;
+    private final Optional<MemoryService> memoryService;
     private final Executor executor;
     private final long timeoutMs;
 
@@ -55,12 +63,27 @@ public class AssistantStreamService {
             AssistantSkill skill,
             AssistantAnswerGenerator generator,
             PlanReplanService replans,
+            Executor executor,
+            long timeoutMs) {
+        this(store, skill, generator, replans, Optional.empty(), Optional.empty(), executor, timeoutMs);
+    }
+
+    @Autowired
+    public AssistantStreamService(
+            AssistantConversationStore store,
+            AssistantSkill skill,
+            AssistantAnswerGenerator generator,
+            PlanReplanService replans,
+            Optional<UserProfileAdvisor> profileAdvisor,
+            Optional<MemoryService> memoryService,
             @Qualifier("chatStreamExecutor") Executor executor,
             @Value("${chat.stream.timeout-ms:90000}") long timeoutMs) {
         this.store = store;
         this.skill = skill;
         this.generator = generator;
         this.replans = replans;
+        this.profileAdvisor = profileAdvisor == null ? Optional.empty() : profileAdvisor;
+        this.memoryService = memoryService == null ? Optional.empty() : memoryService;
         this.executor = executor;
         this.timeoutMs = timeoutMs;
     }
@@ -102,7 +125,20 @@ public class AssistantStreamService {
             if (gathered.proposeReplan()) {
                 proposeReplan(turn, facts, actions);
             }
-            AssistantContext context = new AssistantContext(gathered.context().evidence(), List.copyOf(facts));
+            UserProfileContext profileContext = loadProfileSafe();
+            String profileRef = profileContext != null && !profileContext.includedFacets().isEmpty()
+                    ? profileContext.referenceData() : null;
+            String profileGuidance = profileRef != null ? profileContext.systemGuidance() : null;
+            MemoryService.MemorySnapshot memory = memoryService
+                    .map(service -> service.loadForTurn(userId, turn.sessionId(), request.question()))
+                    .orElse(MemoryService.MemorySnapshot.empty());
+            AssistantContext context = new AssistantContext(
+                    gathered.context().evidence(),
+                    List.copyOf(facts),
+                    profileRef,
+                    profileGuidance,
+                    memory.rollingSummary(),
+                    memory.episodicMemories());
             stream.send("context", Map.of("toolCalls", gathered.toolCalls(), "evidence", context.evidence().size()));
             if (stream.cancelled()) {
                 store.fail(userId, turn, "Client disconnected");
@@ -121,7 +157,7 @@ public class AssistantStreamService {
                                 store.fail(userId, turn, error.getClass().getSimpleName());
                                 stream.fail(error);
                             }),
-                            () -> asUser(userId, () -> finish(userId, turn, context, raw.toString(), actions, stream)));
+                            () -> asUser(userId, () -> finish(userId, turn, request.question(), context, raw.toString(), actions, stream)));
             stream.subscription(subscription);
         } catch (Throwable exception) {
             store.fail(userId, turn, exception.getClass().getSimpleName());
@@ -141,8 +177,20 @@ public class AssistantStreamService {
         }
     }
 
-    private void finish(long userId, AssistantConversationStore.Turn turn, AssistantContext context, String raw,
-                        List<AssistantActionVO> actions, Stream stream) {
+    private UserProfileContext loadProfileSafe() {
+        if (profileAdvisor.isEmpty()) {
+            return null;
+        }
+        try {
+            return profileAdvisor.get().advise();
+        } catch (RuntimeException exception) {
+            log.warn("Unable to load reader profile for assistant: {}", exception.getMessage());
+            return null;
+        }
+    }
+
+    private void finish(long userId, AssistantConversationStore.Turn turn, String question, AssistantContext context,
+                        String raw, List<AssistantActionVO> actions, Stream stream) {
         if (stream.cancelled()) {
             store.fail(userId, turn, "Client disconnected");
             return;
@@ -155,6 +203,20 @@ public class AssistantStreamService {
             store.complete(userId, turn, filtered.text(), filtered.cited(), actions);
             stream.done(new AssistantAnswerVO(turn.sessionId(), turn.requestId(), filtered.text(),
                     filtered.cited().stream().map(AssistantCitationVO::from).toList(), actions));
+            memoryService.ifPresent(service -> {
+                List<Long> bookIds = context.evidence().stream()
+                        .map(EvidenceItem::bookId)
+                        .filter(id -> id != null && id > 0)
+                        .distinct()
+                        .toList();
+                List<String> bookTitles = context.evidence().stream()
+                        .map(EvidenceItem::bookTitle)
+                        .filter(title -> title != null && !title.isBlank())
+                        .distinct()
+                        .toList();
+                service.scheduleConsolidation(userId, turn.sessionId(), HISTORY_MESSAGES,
+                        question, filtered.text(), bookIds, bookTitles);
+            });
         } catch (Throwable exception) {
             store.fail(userId, turn, exception.getClass().getSimpleName());
             stream.fail(exception);
