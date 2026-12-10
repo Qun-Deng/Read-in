@@ -88,6 +88,22 @@ async function loadConversation(id: number | null): Promise<void> {
 
 watch(sessionId, (id) => { if (!streaming.value) void loadConversation(id) }, { immediate: true })
 
+watch(
+  () => [route.query.prompt, route.query.mode] as const,
+  ([promptParam, modeParam]) => {
+    if (typeof promptParam === 'string' && promptParam.trim() && !question.value.trim()) {
+      question.value = promptParam.trim()
+    }
+    if (
+      typeof modeParam === 'string'
+      && ASSISTANT_MODE_OPTIONS.some((option) => option.value === modeParam)
+    ) {
+      selectedMode.value = modeParam as AssistantMode
+    }
+  },
+  { immediate: true },
+)
+
 async function scrollToEnd(): Promise<void> {
   await nextTick()
   scroller.value?.scrollTo({ top: scroller.value.scrollHeight })

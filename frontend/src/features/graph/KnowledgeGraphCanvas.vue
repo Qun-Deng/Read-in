@@ -2,11 +2,12 @@
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Core, ElementDefinition, StylesheetJson } from 'cytoscape'
 
-import type { GraphNode, KnowledgeGraph } from './graphApi'
+import { communityColor, type GraphNode, type KnowledgeGraph } from './graphApi'
 
 const props = defineProps<{
   graph: KnowledgeGraph
   selectedId: string | null
+  activeCommunityId?: number | null
   label: string
 }>()
 
@@ -45,7 +46,7 @@ const style: StylesheetJson = [
   },
   {
     selector: 'node[type = "CONCEPT"]',
-    style: { shape: 'ellipse', width: 'data(size)', height: 'data(size)', 'background-color': '#B8894A', 'font-size': 12 },
+    style: { shape: 'ellipse', width: 'data(size)', height: 'data(size)', 'background-color': 'data(color)', 'font-size': 12 },
   },
   {
     selector: 'node[type = "NOTE"]',
@@ -83,8 +84,18 @@ function nodeSize(node: GraphNode): number {
 }
 
 function elements(graph: KnowledgeGraph): ElementDefinition[] {
+  const colorByCommunity = new Map<number, string>(
+    (graph.communities ?? []).map((community) => [community.id, communityColor(community.communityIndex)]),
+  )
   const nodes = graph.nodes.map((node) => ({
-    data: { id: node.id, label: node.label, type: node.type, size: nodeSize(node) },
+    data: {
+      id: node.id,
+      label: node.label,
+      type: node.type,
+      size: nodeSize(node),
+      color: node.communityId != null ? (colorByCommunity.get(node.communityId) ?? '#B8894A') : '#B8894A',
+      ...(node.communityId != null ? { communityId: node.communityId } : {}),
+    },
   }))
   const known = new Set(graph.nodes.map((node) => node.id))
   const edges = graph.edges
@@ -102,18 +113,26 @@ function elements(graph: KnowledgeGraph): ElementDefinition[] {
   return [...nodes, ...edges]
 }
 
-function applySelection(id: string | null): void {
+function applySelection(id: string | null, communityId: number | null = props.activeCommunityId ?? null): void {
   const core = cy.value
   if (!core) return
   core.elements().removeClass('faded selected')
-  if (!id) return
-  const target = core.getElementById(id)
-  if (target.empty()) return
-  target.addClass('selected')
-  const keep = target.isNode()
-    ? target.closedNeighborhood()
-    : core.collection().union(target).union(core.$id(id).connectedNodes())
-  core.elements().not(keep).addClass('faded')
+  if (id) {
+    const target = core.getElementById(id)
+    if (target.empty()) return
+    target.addClass('selected')
+    const keep = target.isNode()
+      ? target.closedNeighborhood()
+      : core.collection().union(target).union(core.$id(id).connectedNodes())
+    core.elements().not(keep).addClass('faded')
+    return
+  }
+  if (communityId !== null) {
+    const members = core.nodes().filter((node) => node.data('communityId') === communityId)
+    if (members.empty()) return
+    const keep = members.closedNeighborhood()
+    core.elements().not(keep).addClass('faded')
+  }
 }
 
 function layout(): void {
@@ -161,12 +180,16 @@ watch(() => props.graph, (graph) => {
 })
 
 watch(() => props.selectedId, (id) => {
-  applySelection(id)
+  applySelection(id, props.activeCommunityId ?? null)
   const core = cy.value
   if (id && core) {
     const element = core.getElementById(id)
     if (element.nonempty() && element.isNode()) core.animate({ center: { eles: element } }, { duration: 250 })
   }
+})
+
+watch(() => props.activeCommunityId, (communityId) => {
+  applySelection(props.selectedId, communityId ?? null)
 })
 
 function fit(): void {

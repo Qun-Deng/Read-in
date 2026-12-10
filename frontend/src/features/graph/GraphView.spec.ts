@@ -3,13 +3,14 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getGraph, removeLink, type GraphNode, type KnowledgeGraph } from './graphApi'
+import { getGraph, rebuildGraphCommunities, removeLink, type GraphNode, type KnowledgeGraph } from './graphApi'
 import GraphView from './GraphView.vue'
 
 vi.mock('./graphApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./graphApi')>()),
   getGraph: vi.fn(),
   removeLink: vi.fn(),
+  rebuildGraphCommunities: vi.fn(),
 }))
 
 const node = (id: string, type: GraphNode['type'], label: string, weight = 1, extra: Partial<GraphNode> = {}): GraphNode => ({
@@ -39,6 +40,7 @@ async function mountView(bookId?: number) {
       { path: '/', component: { template: '<div />' } },
       { path: '/reader/:bookId', name: 'reader', component: { template: '<div />' } },
       { path: '/books/:bookId', name: 'book', component: { template: '<div />' } },
+      { path: '/assistant', name: 'assistant', component: { template: '<div />' } },
     ],
   })
   await router.push('/')
@@ -108,5 +110,38 @@ describe('GraphView', () => {
     vi.mocked(getGraph).mockResolvedValue({ nodes: [], edges: [], truncated: false, pendingSources: 0 })
     const wrapper = await mountView()
     expect(wrapper.get('[data-testid="graph-empty"]').text()).toContain('图谱还是一片空白')
+  })
+
+  it('displays GraphRAG theme communities, rebuilds them and links into assistant synthesis', async () => {
+    vi.mocked(getGraph).mockResolvedValue({
+      ...graph,
+      nodes: [
+        node('concept:1', 'CONCEPT', '自由意志', 3, { bookId: null, bookTitle: null, chapterTitle: null, cfi: null, communityId: 101 }),
+        node('concept:2', 'CONCEPT', '记忆', 1, { bookId: null, bookTitle: null, chapterTitle: null, cfi: null, communityId: 101 }),
+      ],
+      communities: [
+        {
+          id: 101, communityIndex: 0, title: '自由意志 · 记忆',
+          summary: '两本书围绕选择与记忆交织出存在主题。',
+          conceptCount: 2, bookCount: 2, modularityScore: 0.45,
+          concepts: ['自由意志', '记忆'], bookTitles: ['夜的图书馆', '局外人'],
+        },
+      ],
+    })
+    vi.mocked(rebuildGraphCommunities).mockResolvedValue([])
+
+    const wrapper = await mountView()
+    const pills = wrapper.get('[data-testid="graph-communities"]')
+    expect(pills.text()).toContain('自由意志 · 记忆')
+
+    await pills.findAll('button')[1]!.trigger('click')
+    const detail = wrapper.get('[data-testid="graph-community-detail"]')
+    expect(detail.text()).toContain('两本书围绕选择与记忆交织出存在主题。')
+    expect(detail.get('[data-testid="graph-community-ask"]').attributes('href')).toContain('/assistant?mode=IDEA_SYNTHESIS')
+
+    await wrapper.get('[data-testid="graph-rebuild-communities"]').trigger('click')
+    await flushPromises()
+    expect(rebuildGraphCommunities).toHaveBeenCalledTimes(1)
+    expect(getGraph).toHaveBeenCalledTimes(2)
   })
 })

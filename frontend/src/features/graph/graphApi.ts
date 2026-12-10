@@ -17,6 +17,19 @@ export interface GraphNode {
   cfi: string | null
   spineIndex: number | null
   weight: number
+  communityId?: number | null
+}
+
+export interface GraphCommunity {
+  id: number
+  communityIndex: number
+  title: string
+  summary: string
+  conceptCount: number
+  bookCount: number
+  modularityScore: number
+  concepts: string[]
+  bookTitles: string[]
 }
 
 export interface GraphEdge {
@@ -36,6 +49,7 @@ export interface KnowledgeGraph {
   edges: GraphEdge[]
   truncated: boolean
   pendingSources: number
+  communities?: GraphCommunity[]
 }
 
 export interface RelatedLink {
@@ -61,8 +75,38 @@ export const NODE_TYPE_LABELS: Record<GraphNodeType, string> = {
   PASSAGE: '原文',
 }
 
+export const COMMUNITY_PALETTE = [
+  '#B8894A',
+  '#5F7F6A',
+  '#4F6D8B',
+  '#9B5146',
+  '#7A5C7E',
+  '#7B7D4E',
+] as const
+
+export function communityColor(communityIndex: number): string {
+  const safe = Math.abs(Math.trunc(communityIndex))
+  return COMMUNITY_PALETTE[safe % COMMUNITY_PALETTE.length]!
+}
+
 export function getGraph(params: { bookId?: number; concepts?: number } = {}): Promise<KnowledgeGraph> {
   return apiRequest({ method: 'GET', url: '/graph', params })
+}
+
+export function listGraphCommunities(): Promise<GraphCommunity[]> {
+  return apiRequest({ method: 'GET', url: '/graph/communities' })
+}
+
+export function rebuildGraphCommunities(): Promise<GraphCommunity[]> {
+  return apiRequest({ method: 'POST', url: '/graph/communities/rebuild' })
+}
+
+export function communityAssistantLocation(community: GraphCommunity): RouteLocationRaw {
+  const concepts = community.concepts.slice(0, 5).join('、')
+  const prompt = concepts
+    ? `请结合我读过的书与笔记，深度梳理「${community.title}」这一主题脉络（涉及概念：${concepts}），分析不同书之间的思想呼应与张力。`
+    : `请结合我读过的书与笔记，深度梳理「${community.title}」这一跨书主题脉络。`
+  return { name: 'assistant', query: { mode: 'IDEA_SYNTHESIS', prompt } }
 }
 
 export function listNoteLinks(noteId: number): Promise<RelatedLink[]> {

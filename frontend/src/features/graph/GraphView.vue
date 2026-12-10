@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowUpRight, LoaderCircle, Maximize2, Unlink, Waypoints } from 'lucide-vue-next'
+import { ArrowUpRight, LoaderCircle, Maximize2, RefreshCw, Sparkles, Unlink, Waypoints } from 'lucide-vue-next'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
@@ -8,12 +8,16 @@ import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 
 import KnowledgeGraphCanvas from './KnowledgeGraphCanvas.vue'
 import {
+  communityAssistantLocation,
+  communityColor,
   DEFAULT_CONCEPTS,
   getGraph,
   NODE_TYPE_LABELS,
   nodeLocation,
+  rebuildGraphCommunities,
   RELATION_LABELS,
   removeLink,
+  type GraphCommunity,
   type GraphEdge,
   type GraphNode,
 } from './graphApi'
@@ -26,6 +30,9 @@ const props = defineProps<{
 const CONCEPT_OPTIONS = [20, DEFAULT_CONCEPTS, 80] as const
 const concepts = ref<number>(DEFAULT_CONCEPTS)
 const selectedId = ref<string | null>(null)
+const activeCommunityId = ref<number | null>(null)
+const rebuilding = ref(false)
+const rebuildError = ref('')
 const canvas = ref<InstanceType<typeof KnowledgeGraphCanvas> | null>(null)
 const queryClient = useQueryClient()
 
@@ -34,7 +41,43 @@ const graphQuery = useQuery({
   queryFn: () => getGraph({ bookId: props.bookId, concepts: concepts.value }),
 })
 const graph = computed(() => graphQuery.data.value)
-watch(() => props.bookId, () => { selectedId.value = null })
+watch(() => props.bookId, () => {
+  selectedId.value = null
+  activeCommunityId.value = null
+})
+
+const communities = computed<GraphCommunity[]>(() => graph.value?.communities ?? [])
+const communitiesById = computed(() => new Map(communities.value.map((community) => [community.id, community])))
+const activeCommunity = computed(() => (activeCommunityId.value !== null
+  ? communitiesById.value.get(activeCommunityId.value) ?? null
+  : null))
+const selectedNodeCommunity = computed(() => (selectedNode.value?.communityId != null
+  ? communitiesById.value.get(selectedNode.value.communityId) ?? null
+  : null))
+
+function selectCommunity(id: number | null): void {
+  activeCommunityId.value = id
+  selectedId.value = null
+}
+
+function conceptNodeIdByLabel(label: string): string | null {
+  const found = (graph.value?.nodes ?? []).find((node) => node.type === 'CONCEPT' && node.label === label)
+  return found?.id ?? null
+}
+
+async function rebuildCommunities(): Promise<void> {
+  if (rebuilding.value) return
+  rebuilding.value = true
+  rebuildError.value = ''
+  try {
+    await rebuildGraphCommunities()
+    await queryClient.invalidateQueries({ queryKey: ['graph'] })
+  } catch (error) {
+    rebuildError.value = error instanceof ApiError ? error.message : '主题簇重算失败，请稍后重试'
+  } finally {
+    rebuilding.value = false
+  }
+}
 
 const nodesById = computed(() => new Map((graph.value?.nodes ?? []).map((node) => [node.id, node])))
 const isEmpty = computed(() => graph.value !== undefined && graph.value.nodes.length === 0)
@@ -115,10 +158,50 @@ async function confirmRemove(): Promise<void> {
             <option v-for="option in CONCEPT_OPTIONS" :key="option" :value="option">{{ option }}</option>
           </select>
         </label>
+        <button
+          v-if="bookId === undefined && graph && !isEmpty"
+          type="button"
+          class="focus-ring flex items-center gap-1 rounded border border-[#E5E2DC] px-2 py-1 hover:text-[#1A1918] disabled:opacity-50"
+          :disabled="rebuilding"
+          data-testid="graph-rebuild-communities"
+          @click="rebuildCommunities"
+        >
+          <RefreshCw :size="12" :class="{ 'animate-spin': rebuilding }" aria-hidden="true" />
+          {{ rebuilding ? '聚类中…' : '聚类主题' }}
+        </button>
         <button type="button" class="focus-ring flex items-center gap-1 rounded border border-[#E5E2DC] px-2 py-1 hover:text-[#1A1918]" :disabled="!graph || isEmpty" @click="canvas?.fit()">
           <Maximize2 :size="12" aria-hidden="true" />适配视图
         </button>
       </div>
+    </div>
+
+    <p v-if="rebuildError" role="alert" class="mt-2 text-xs text-[#8B4940]">{{ rebuildError }}</p>
+
+    <div v-if="communities.length" class="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="思想主题簇" data-testid="graph-communities">
+      <button
+        type="button"
+        class="focus-ring rounded-full border px-2.5 py-1 text-[11px] transition-colors"
+        :class="activeCommunityId === null
+          ? 'border-[#1A1918] bg-[#1A1918] text-white'
+          : 'border-[#E5E2DC] text-[#5F5C56] hover:border-[#C9C4BA]'"
+        @click="selectCommunity(null)"
+      >
+        全部主题
+      </button>
+      <button
+        v-for="community in communities"
+        :key="community.id"
+        type="button"
+        class="focus-ring inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors"
+        :class="activeCommunityId === community.id
+          ? 'border-[#B8894A] bg-[#F3EBDD] text-[#7A5A2E]'
+          : 'border-[#E5E2DC] text-[#3F3D39] hover:border-[#B8894A]'"
+        @click="selectCommunity(activeCommunityId === community.id ? null : community.id)"
+      >
+        <span class="size-2 rounded-full" :style="{ backgroundColor: communityColor(community.communityIndex) }" aria-hidden="true" />
+        <span>{{ community.title }}</span>
+        <span class="text-[10px] text-[#8C8881]">{{ community.bookCount }}本</span>
+      </button>
     </div>
 
     <p v-if="graph && graph.pendingSources > 0" class="mt-3 text-xs text-[#8C8881]" data-testid="graph-pending">
@@ -143,13 +226,29 @@ async function confirmRemove(): Promise<void> {
     </div>
     <div v-else-if="graph" class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
       <div class="h-[420px] overflow-hidden rounded border border-[#E5E2DC] bg-[#FCFBF9] sm:h-[540px]">
-        <KnowledgeGraphCanvas ref="canvas" :graph="graph" :selected-id="selectedId" :label="canvasLabel" @select="selectedId = $event" />
+        <KnowledgeGraphCanvas
+          ref="canvas"
+          :graph="graph"
+          :selected-id="selectedId"
+          :active-community-id="activeCommunityId"
+          :label="canvasLabel"
+          @select="selectedId = $event"
+        />
       </div>
 
       <aside class="rounded border border-[#E5E2DC] p-4 text-sm lg:max-h-[540px] lg:overflow-y-auto" aria-live="polite" data-testid="graph-detail">
         <template v-if="selectedNode">
           <p class="text-[10px] tracking-[0.16em] text-[#8C8881]">{{ NODE_TYPE_LABELS[selectedNode.type] }}</p>
           <h3 class="mt-2 font-serif text-base leading-6">{{ selectedNode.label }}</h3>
+          <button
+            v-if="selectedNodeCommunity"
+            type="button"
+            class="focus-ring mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#E8D9BF] bg-[#FBF6EC] px-2 py-0.5 text-[11px] text-[#7A5A2E] hover:border-[#B8894A]"
+            @click="selectCommunity(selectedNodeCommunity.id)"
+          >
+            <span class="size-2 rounded-full" :style="{ backgroundColor: communityColor(selectedNodeCommunity.communityIndex) }" aria-hidden="true" />
+            主题簇：{{ selectedNodeCommunity.title }}
+          </button>
           <p v-if="place(selectedNode) && selectedNode.type !== 'BOOK'" class="mt-1 text-[11px] text-[#8C8881]">{{ place(selectedNode) }}</p>
           <RouterLink v-if="nodeLocation(selectedNode)" :to="nodeLocation(selectedNode)!" class="focus-ring mt-3 inline-flex items-center gap-1 text-xs text-[#4F6D8B] hover:underline">
             {{ selectedNode.type === 'BOOK' ? '打开本书图谱' : selectedNode.type === 'REFLECTION' ? '查看札记' : '回到原文' }}
@@ -186,6 +285,39 @@ async function confirmRemove(): Promise<void> {
           <button v-if="selectedEdge.linkId" type="button" class="focus-ring mt-3 flex items-center gap-1 text-xs text-[#8B4940]" @click="removing = selectedEdge">
             <Unlink :size="12" aria-hidden="true" />移除关联
           </button>
+        </template>
+        <template v-else-if="activeCommunity">
+          <div data-testid="graph-community-detail">
+            <p class="flex items-center gap-1.5 text-[10px] tracking-[0.16em] text-[#8C8881]">
+              <span class="size-2 rounded-full" :style="{ backgroundColor: communityColor(activeCommunity.communityIndex) }" aria-hidden="true" />
+              思想主题簇 · {{ activeCommunity.bookCount }} 本书 · {{ activeCommunity.conceptCount }} 个概念
+            </p>
+            <h3 class="mt-2 font-serif text-base leading-6">{{ activeCommunity.title }}</h3>
+            <p class="mt-2 text-xs leading-5 text-[#5F5C56]">{{ activeCommunity.summary }}</p>
+            <RouterLink
+              :to="communityAssistantLocation(activeCommunity)"
+              class="focus-ring mt-3 inline-flex items-center gap-1.5 rounded border border-[#B8894A] bg-[#FBF6EC] px-2.5 py-1.5 text-xs text-[#7A5A2E] hover:bg-[#F3EBDD]"
+              data-testid="graph-community-ask"
+            >
+              <Sparkles :size="12" aria-hidden="true" />与伴读助手深聊该脉络
+            </RouterLink>
+            <h4 v-if="activeCommunity.bookTitles.length" class="mt-5 text-[11px] text-[#8C8881]">涉及书籍</h4>
+            <p v-if="activeCommunity.bookTitles.length" class="mt-1.5 text-xs leading-5 text-[#3F3D39]">
+              {{ activeCommunity.bookTitles.map((t) => `《${t}》`).join('、') }}
+            </p>
+            <h4 v-if="activeCommunity.concepts.length" class="mt-4 text-[11px] text-[#8C8881]">簇内概念</h4>
+            <div class="mt-2 flex flex-wrap gap-1.5">
+              <button
+                v-for="label in activeCommunity.concepts"
+                :key="label"
+                type="button"
+                class="focus-ring rounded-full border border-[#E5E2DC] px-2.5 py-1 text-xs hover:border-[#B8894A]"
+                @click="conceptNodeIdByLabel(label) && (selectedId = conceptNodeIdByLabel(label))"
+              >
+                {{ label }}
+              </button>
+            </div>
+          </div>
         </template>
         <template v-else>
           <p class="text-xs leading-5 text-[#7A7770]">点选图中的书、概念或笔记，查看它连着什么。</p>
