@@ -39,6 +39,10 @@ public class SpringAiAssistantAnswerGenerator implements AssistantAnswerGenerato
             return Flux.error(new BusinessException(503, "Language model is not configured"));
         }
         String system = SYSTEM_PROMPT;
+        String modeGuidance = modeGuidance(context.mode());
+        if (!modeGuidance.isEmpty()) {
+            system += "\n" + modeGuidance;
+        }
         if (context.profileGuidance() != null && !context.profileGuidance().isBlank()) {
             system += "\n" + context.profileGuidance();
         }
@@ -95,6 +99,24 @@ public class SpringAiAssistantAnswerGenerator implements AssistantAnswerGenerato
                 "book", item.bookTitle() == null ? "" : item.bookTitle(),
                 "chapter", item.chapterTitle() == null ? "" : item.chapterTitle(),
                 "text", item.text() == null ? "" : item.text());
+    }
+
+    private static String modeGuidance(com.readingagent.modules.assistant.model.AssistantMode mode) {
+        if (mode == null) {
+            return "";
+        }
+        return switch (mode) {
+            case IDEA_SYNTHESIS ->
+                    "- 【跨书综合模式】重点梳理不同书籍、划线、札记与图谱关联之间的思想呼应、张力或演变脉络，"
+                            + "把零散情节提炼为可复用的概念对照，并用依据标签串联跨书线索。";
+            case SOCRATIC_DIALOGUE ->
+                    "- 【思辨追问模式】先结合读者的笔记与原文回应核心观点，再提出 1–2 个有启发性的追问，"
+                            + "引导读者自己发掘文本背后更深层的假设或反例，而不是直接给标准答案。";
+            case PLAN_COACH ->
+                    "- 【计划教练模式】结合读者的阅读节奏、当前进度与计划项给出务实可执行的建议；"
+                            + "如已生成计划调整建议，提醒读者在下方确认。";
+            case FACT_QA, AUTO -> "";
+        };
     }
 
     private static String escape(String value) {
