@@ -4,6 +4,7 @@ import com.readingagent.modules.agent.tool.ReadOnlyAgentTool;
 import com.readingagent.modules.assistant.model.ToolResult;
 import com.readingagent.modules.home.HomeService;
 import com.readingagent.modules.home.HomeVO;
+import com.readingagent.modules.plan.model.ReadingPlanItem;
 import com.readingagent.modules.plan.model.vo.ReadingPlanVO;
 import com.readingagent.modules.plan.service.PlanProposalService;
 import java.time.LocalDate;
@@ -43,7 +44,9 @@ public class ReadingOverviewTool implements ReadOnlyAgentTool<ZoneId, ToolResult
         if (plan == null) {
             facts.add("目前没有进行中的阅读计划。");
         } else {
-            long done = plan.items().stream().filter(item -> "DONE".equals(item.status().name())).count();
+            long done = plan.items().stream()
+                    .filter(item -> item.status() == ReadingPlanItem.Status.COMPLETED)
+                    .count();
             facts.add("进行中的阅读计划：%s 至 %s，每天 %d 分钟，已完成 %d/%d 项。".formatted(
                     plan.startDate(), plan.endDate(), plan.dailyMinutes(), done, plan.items().size()));
             LocalDate today = LocalDate.now(zone);
