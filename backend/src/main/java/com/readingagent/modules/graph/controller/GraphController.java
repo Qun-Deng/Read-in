@@ -1,6 +1,8 @@
 package com.readingagent.modules.graph.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.modules.graph.community.GraphCommunityService;
+import com.readingagent.modules.graph.query.GraphCommunityVO;
 import com.readingagent.modules.graph.query.GraphQueryService;
 import com.readingagent.modules.graph.query.GraphVO;
 import com.readingagent.modules.graph.query.RelatedLinkVO;
@@ -8,15 +10,20 @@ import java.util.List;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 public class GraphController {
     private final GraphQueryService graphQueryService;
+    private final GraphCommunityService graphCommunityService;
 
-    public GraphController(GraphQueryService graphQueryService) {
+    public GraphController(
+            GraphQueryService graphQueryService,
+            GraphCommunityService graphCommunityService) {
         this.graphQueryService = graphQueryService;
+        this.graphCommunityService = graphCommunityService;
     }
 
     @GetMapping("/api/graph")
@@ -24,6 +31,16 @@ public class GraphController {
             @RequestParam(required = false) Long bookId,
             @RequestParam(required = false) Integer concepts) {
         return Result.success(graphQueryService.graph(bookId, concepts));
+    }
+
+    @GetMapping("/api/graph/communities")
+    public Result<List<GraphCommunityVO>> communities() {
+        return Result.success(graphCommunityService.listCurrentUser());
+    }
+
+    @PostMapping("/api/graph/communities/rebuild")
+    public Result<List<GraphCommunityVO>> rebuildCommunities() {
+        return Result.success(graphCommunityService.rebuildCurrentUser());
     }
 
     @GetMapping("/api/notes/{noteId}/links")

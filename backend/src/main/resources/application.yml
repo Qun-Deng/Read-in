@@ -107,6 +107,10 @@ graph:
     # Cosine similarity at which a new concept is merged into an existing one.
     merge-similarity: ${GRAPH_CONCEPT_MERGE_SIMILARITY:0.9}
     timeout-ms: ${GRAPH_CONCEPT_TIMEOUT_MS:15000}
+  community:
+    resolution: ${GRAPH_COMMUNITY_RESOLUTION:1.0}
+    timeout-ms: ${GRAPH_COMMUNITY_TIMEOUT_MS:15000}
+    llm-summary-enabled: ${GRAPH_COMMUNITY_LLM_SUMMARY_ENABLED:true}
   backfill:
     enabled: ${GRAPH_BACKFILL_ENABLED:true}
     interval-ms: ${GRAPH_BACKFILL_INTERVAL_MS:300000}

@@ -2,12 +2,17 @@ package com.readingagent.modules.graph.query;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.graph.community.GraphCommunityService;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -26,9 +31,18 @@ public class GraphQueryService {
     private static final int LABEL_LENGTH = 80;
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final Optional<GraphCommunityService> communityService;
 
     public GraphQueryService(NamedParameterJdbcTemplate jdbc) {
+        this(jdbc, Optional.empty());
+    }
+
+    @Autowired
+    public GraphQueryService(
+            NamedParameterJdbcTemplate jdbc,
+            Optional<GraphCommunityService> communityService) {
         this.jdbc = jdbc;
+        this.communityService = communityService == null ? Optional.empty() : communityService;
     }
 
     @Transactional(readOnly = true)
@@ -83,6 +97,10 @@ public class GraphQueryService {
     }
 
     private GraphVO overview(MapSqlParameterSource params, int limit, long pending) {
+        long userId = (Long) params.getValue("userId");
+        Map<Long, Long> conceptCommunity = communityService
+                .map(service -> service.conceptToCommunityMap(userId))
+                .orElse(Map.of());
         Map<String, GraphNode> nodes = new LinkedHashMap<>();
         List<GraphEdge> edges = new ArrayList<>();
         List<Long> conceptIds = new ArrayList<>();
@@ -96,8 +114,9 @@ public class GraphQueryService {
                 ORDER BY COUNT(DISTINCT s.book_id) DESC, COUNT(*) DESC, c.id
                 LIMIT :limit + 1
                 """, params, rs -> {
-            conceptIds.add(rs.getLong("id"));
-            nodes.put("concept:" + rs.getLong("id"), concept(rs));
+            long id = rs.getLong("id");
+            conceptIds.add(id);
+            nodes.put("concept:" + id, concept(rs, conceptCommunity.get(id)));
         });
         boolean truncated = trimConcepts(conceptIds, nodes, params.getValues().get("limit"));
 
@@ -139,10 +158,17 @@ public class GraphQueryService {
                         id, rs.getString("title"), null, null, null, bookWeight.get(id)));
             });
         }
-        return new GraphVO(List.copyOf(nodes.values()), edges, truncated, pending);
+        List<GraphCommunityVO> communities = communityService
+                .map(service -> service.listCommunities(userId))
+                .orElse(List.of());
+        return new GraphVO(List.copyOf(nodes.values()), edges, truncated, pending, communities);
     }
 
     private GraphVO bookGraph(MapSqlParameterSource params, int limit, long pending) {
+        long userId = (Long) params.getValue("userId");
+        Map<Long, Long> conceptCommunity = communityService
+                .map(service -> service.conceptToCommunityMap(userId))
+                .orElse(Map.of());
         Map<String, GraphNode> nodes = new LinkedHashMap<>();
         List<GraphEdge> edges = new ArrayList<>();
         List<Long> conceptIds = new ArrayList<>();
@@ -156,8 +182,9 @@ public class GraphQueryService {
                 ORDER BY COUNT(*) DESC, c.id
                 LIMIT :limit + 1
                 """, params, rs -> {
-            conceptIds.add(rs.getLong("id"));
-            nodes.put("concept:" + rs.getLong("id"), concept(rs));
+            long id = rs.getLong("id");
+            conceptIds.add(id);
+            nodes.put("concept:" + id, concept(rs, conceptCommunity.get(id)));
         });
         boolean truncated = trimConcepts(conceptIds, nodes, params.getValues().get("limit"));
 
@@ -210,7 +237,18 @@ public class GraphQueryService {
             edges.add(new GraphEdge("link:" + link.id(), link.sourceNote().id(), link.target().id(), "RELATES",
                     link.relationType(), link.explanation(), link.id(), 1));
         }
-        return new GraphVO(List.copyOf(nodes.values()), edges, truncated, pending);
+        Set<Long> visibleCommunityIds = conceptIds.stream()
+                .map(conceptCommunity::get)
+                .filter(id -> id != null)
+                .collect(Collectors.toSet());
+        List<GraphCommunityVO> communities = visibleCommunityIds.isEmpty()
+                ? List.of()
+                : communityService
+                        .map(service -> service.listCommunities(userId).stream()
+                                .filter(c -> visibleCommunityIds.contains(c.id()))
+                                .toList())
+                        .orElse(List.of());
+        return new GraphVO(List.copyOf(nodes.values()), edges, truncated, pending, communities);
     }
 
     record LinkRow(Long id, String relationType, String explanation, GraphNode sourceNote, GraphNode target) {
@@ -263,10 +301,10 @@ public class GraphQueryService {
         return nodes.values().stream().filter(node -> node.type() != GraphNodeType.CONCEPT).count();
     }
 
-    private static GraphNode concept(ResultSet rs) throws SQLException {
+    private static GraphNode concept(ResultSet rs, Long communityId) throws SQLException {
         long id = rs.getLong("id");
         return new GraphNode("concept:" + id, GraphNodeType.CONCEPT, id, rs.getString("name"),
-                null, null, null, null, null, rs.getInt("mentions"));
+                null, null, null, null, null, rs.getInt("mentions"), communityId);
     }
 
     private static GraphNode noteNode(long id, long bookId, String bookTitle, String chapter, String cfi,
