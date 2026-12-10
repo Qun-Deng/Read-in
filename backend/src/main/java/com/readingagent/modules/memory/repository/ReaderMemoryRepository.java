@@ -1,0 +1,207 @@
+package com.readingagent.modules.memory.repository;
+
+import com.readingagent.modules.assistant.model.HistoryMessage;
+import com.readingagent.modules.assistant.tool.TextSimilarity;
+import com.readingagent.modules.memory.model.MemoryType;
+import com.readingagent.modules.memory.model.ReaderMemoryVO;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Array;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public class ReaderMemoryRepository {
+
+    public record SessionSummary(String summary, Long throughMessageId) {
+    }
+
+    public record IndexedHistoryMessage(long id, String role, String content) {
+        public HistoryMessage toHistoryMessage() {
+            return new HistoryMessage(role, content);
+        }
+    }
+
+    private final JdbcTemplate jdbc;
+
+    public ReaderMemoryRepository(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public List<ReaderMemoryVO> listActive(long userId, int limit) {
+        int bounded = Math.max(1, Math.min(limit, 100));
+        return jdbc.query("""
+                SELECT id, memory_type, content, source_session_id, book_ids, salience, last_accessed_at, created_at
+                FROM reader_memories
+                WHERE user_id = ? AND status = 'ACTIVE'
+                ORDER BY updated_at DESC, id DESC
+                LIMIT ?
+                """, (rs, i) -> mapMemory(rs), userId, bounded);
+    }
+
+    public List<ReaderMemoryVO> recall(long userId, String query, String embeddingLiteral, int limit) {
+        if (query == null || query.isBlank()) {
+            return List.of();
+        }
+        int bounded = Math.max(1, Math.min(limit, 10));
+        List<ReaderMemoryVO> recalled;
+        if (embeddingLiteral != null && !embeddingLiteral.isBlank()) {
+            recalled = jdbc.query("""
+                    SELECT id, memory_type, content, source_session_id, book_ids, salience, last_accessed_at, created_at
+                    FROM reader_memories
+                    WHERE user_id = ? AND status = 'ACTIVE'
+                    ORDER BY (
+                        (
+                            CASE WHEN embedding IS NOT NULL
+                                 THEN GREATEST(0.0, 1.0 - (embedding <=> CAST(? AS vector))) * 0.65
+                                 ELSE 0.0 END
+                            + word_similarity(lower(?), lower(content)) * 0.35
+                        )
+                        * salience::double precision
+                        * exp(-GREATEST(0.0, EXTRACT(EPOCH FROM (now() - COALESCE(last_accessed_at, created_at)))) / 5184000.0)
+                    ) DESC, id DESC
+                    LIMIT ?
+                    """, (rs, i) -> mapMemory(rs), userId, embeddingLiteral, query.trim(), bounded);
+        } else {
+            Instant now = Instant.now();
+            List<ReaderMemoryVO> active = listActive(userId, 100);
+            record Scored(ReaderMemoryVO memory, double score) {
+            }
+            recalled = active.stream()
+                    .map(memory -> {
+                        double lexical = Math.max(
+                                TextSimilarity.score(query, memory.content()),
+                                TextSimilarity.score(memory.content(), query));
+                        if (lexical < 0.08) {
+                            return new Scored(memory, 0.0);
+                        }
+                        OffsetDateTime refTime = memory.lastAccessedAt() != null
+                                ? memory.lastAccessedAt() : memory.createdAt();
+                        double ageSeconds = refTime == null ? 0.0
+                                : Math.max(0.0, Duration.between(refTime.toInstant(), now).toSeconds());
+                        double decay = Math.exp(-ageSeconds / 5184000.0);
+                        double salience = memory.salience() == null ? 0.7 : memory.salience().doubleValue();
+                        return new Scored(memory, lexical * salience * decay);
+                    })
+                    .filter(item -> item.score() > 0.0)
+                    .sorted(Comparator.comparingDouble(Scored::score).reversed())
+                    .limit(bounded)
+                    .map(Scored::memory)
+                    .toList();
+        }
+        if (!recalled.isEmpty()) {
+            List<Long> ids = recalled.stream().map(ReaderMemoryVO::id).toList();
+            jdbc.update("""
+                    UPDATE reader_memories
+                    SET last_accessed_at = now()
+                    WHERE user_id = ? AND id = ANY(?)
+                    """, userId, ids.toArray(Long[]::new));
+        }
+        return recalled;
+    }
+
+    public Long insert(
+            long userId,
+            MemoryType type,
+            String content,
+            Long sourceSessionId,
+            List<Long> bookIds,
+            String embeddingLiteral,
+            double salience) {
+        Long duplicate = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM reader_memories
+                WHERE user_id = ? AND status = 'ACTIVE' AND lower(btrim(content)) = lower(btrim(?))
+                """, Long.class, userId, content);
+        if (duplicate != null && duplicate > 0) {
+            return null;
+        }
+        BigDecimal clampedSalience = BigDecimal.valueOf(Math.max(0.0, Math.min(1.0, salience)))
+                .setScale(3, RoundingMode.HALF_UP);
+        Long[] booksArray = bookIds == null ? new Long[0]
+                : bookIds.stream().filter(id -> id != null && id > 0).distinct().toArray(Long[]::new);
+        return jdbc.queryForObject("""
+                INSERT INTO reader_memories (
+                    user_id, memory_type, content, source_session_id, book_ids, embedding, salience, status
+                ) VALUES (?, ?, ?, ?, ?, CAST(? AS vector), ?, 'ACTIVE')
+                RETURNING id
+                """, Long.class, userId, type.name(), content.trim(), sourceSessionId,
+                booksArray, embeddingLiteral, clampedSalience);
+    }
+
+    public boolean forget(long userId, long memoryId) {
+        int updated = jdbc.update("""
+                UPDATE reader_memories
+                SET status = 'FORGOTTEN', updated_at = now()
+                WHERE id = ? AND user_id = ? AND status = 'ACTIVE'
+                """, memoryId, userId);
+        return updated > 0;
+    }
+
+    public Optional<SessionSummary> findSessionSummary(long userId, long sessionId) {
+        List<SessionSummary> rows = jdbc.query("""
+                SELECT rolling_summary, summary_through_message_id
+                FROM chat_sessions
+                WHERE id = ? AND user_id = ?
+                """, (rs, i) -> new SessionSummary(
+                rs.getString("rolling_summary"),
+                rs.getObject("summary_through_message_id") == null ? null : rs.getLong("summary_through_message_id")),
+                sessionId, userId);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.getFirst());
+    }
+
+    public List<IndexedHistoryMessage> findOverflowMessages(
+            long userId, long sessionId, int keepRecentCount, Long afterMessageId) {
+        List<IndexedHistoryMessage> all = jdbc.query("""
+                SELECT id, role, content
+                FROM chat_messages
+                WHERE user_id = ? AND session_id = ? AND status = 'COMPLETED'
+                ORDER BY id ASC
+                """, (rs, i) -> new IndexedHistoryMessage(
+                rs.getLong("id"), rs.getString("role"), rs.getString("content")),
+                userId, sessionId);
+        int cutoffIndex = all.size() - keepRecentCount;
+        if (cutoffIndex <= 0) {
+            return List.of();
+        }
+        return all.subList(0, cutoffIndex).stream()
+                .filter(msg -> afterMessageId == null || msg.id() > afterMessageId)
+                .toList();
+    }
+
+    public void saveSessionSummary(long userId, long sessionId, String summary, long throughMessageId) {
+        jdbc.update("""
+                UPDATE chat_sessions
+                SET rolling_summary = ?, summary_through_message_id = ?, updated_at = now()
+                WHERE id = ? AND user_id = ?
+                  AND (summary_through_message_id IS NULL OR summary_through_message_id < ?)
+                """, summary, throughMessageId, sessionId, userId, throughMessageId);
+    }
+
+    private ReaderMemoryVO mapMemory(java.sql.ResultSet rs) throws SQLException {
+        Array sqlArray = rs.getArray("book_ids");
+        List<Long> bookIds = List.of();
+        if (sqlArray != null) {
+            Object raw = sqlArray.getArray();
+            if (raw instanceof Long[] longs) {
+                bookIds = Arrays.asList(longs);
+            }
+        }
+        return new ReaderMemoryVO(
+                rs.getLong("id"),
+                MemoryType.valueOf(rs.getString("memory_type")),
+                rs.getString("content"),
+                rs.getObject("source_session_id") == null ? null : rs.getLong("source_session_id"),
+                bookIds,
+                rs.getBigDecimal("salience"),
+                rs.getObject("last_accessed_at", OffsetDateTime.class),
+                rs.getObject("created_at", OffsetDateTime.class));
+    }
+}

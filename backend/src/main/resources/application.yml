@@ -115,6 +115,11 @@ profile:
   advisor:
     max-tokens: ${PROFILE_ADVISOR_MAX_TOKENS:800}
 
+memory:
+  consolidation:
+    enabled: ${MEMORY_CONSOLIDATION_ENABLED:true}
+    timeout-ms: ${MEMORY_CONSOLIDATION_TIMEOUT_MS:15000}
+
 plan:
   proposal:
     ttl-minutes: ${PLAN_PROPOSAL_TTL_MINUTES:30}
