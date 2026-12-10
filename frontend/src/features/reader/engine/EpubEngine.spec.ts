@@ -120,6 +120,50 @@ describe('EpubEngine.open', () => {
 
     expect(book.destroy).toHaveBeenCalled()
   })
+
+  it('strips embedded font assets during replacements and falls back when displayError fires', async () => {
+    const { book, rendition, listeners } = createMockBook()
+    let capturedUrls: string[] = []
+    const bookWithResources = Object.assign(book, {
+      resources: {
+        assets: [
+          { href: 'Fonts/Songti.ttf', type: 'font/ttf' },
+          { href: 'Fonts/Kaiti.otf', type: 'application/vnd.ms-opentype' },
+          { href: 'Images/cover.jpg', type: 'image/jpeg' },
+          { href: 'Styles/main.css', type: 'text/css' },
+        ],
+        urls: ['Fonts/Songti.ttf', 'Fonts/Kaiti.otf', 'Images/cover.jpg', 'Styles/main.css'],
+      },
+      replacements: vi.fn(async function (this: { resources: { urls: string[] } }) {
+        capturedUrls = [...this.resources.urls]
+        return capturedUrls
+      }),
+    })
+    let attempts = 0
+    rendition.display.mockImplementation(() => {
+      attempts++
+      if (attempts === 1) {
+        // Simulate epubjs swallowing manager.display rejection into displayError without rejecting display().
+        queueMicrotask(() => listeners.get('displayError')?.(new Error('broken initial cfi')))
+        return new Promise<void>(() => undefined)
+      }
+      return Promise.resolve()
+    })
+    epubFactory.mockReturnValue(bookWithResources)
+
+    const engine = new EpubEngine()
+    await engine.open(new ArrayBuffer(16), document.createElement('div'), {
+      initialCfi: 'epubcfi(/6/999)',
+      timeoutMs: 2_000,
+    })
+
+    await bookWithResources.replacements()
+    expect(capturedUrls).toEqual(['Images/cover.jpg', 'Styles/main.css'])
+    expect(rendition.display).toHaveBeenCalledTimes(2)
+    expect(rendition.display).toHaveBeenNthCalledWith(1, 'epubcfi(/6/999)')
+    expect(rendition.display).toHaveBeenNthCalledWith(2, undefined)
+    engine.destroy()
+  })
 })
 
 describe('EpubEngine.addHighlight', () => {
