@@ -4,6 +4,7 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.common.storage.FileStorageService;
 import com.readingagent.common.storage.StorageException;
+import com.readingagent.common.storage.StoredObject;
 import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.entity.Book;
 import com.readingagent.modules.book.service.EpubFileValidator;
@@ -179,6 +180,34 @@ class BookServiceImplTest {
         verify(storage, never()).createPresignedDownloadUrl(any());
     }
 
+    @Test
+    void returnsNotModifiedWithoutDownloadingWhenEtagMatches() throws Exception {
+        Book book = ownedBook();
+        when(bookMapper.selectOne(any())).thenReturn(book);
+
+        try (var file = service.getBookFile(99L, "W/\"" + book.getFileHash() + "\"")) {
+            assertThat(file.notModified()).isTrue();
+            assertThat(file.etag()).isEqualTo("\"" + book.getFileHash() + "\"");
+            assertThat(file.content()).isNull();
+        }
+        verify(storage, never()).download(any());
+    }
+
+    @Test
+    void downloadsOwnedBookFileWithQuotedEtagWhenUnmatched() throws Exception {
+        Book book = ownedBook();
+        when(bookMapper.selectOne(any())).thenReturn(book);
+        when(storage.download("books/42/owned.epub")).thenReturn(
+                new StoredObject(new ByteArrayInputStream(new byte[]{1, 2}), 2, "application/epub+zip"));
+
+        try (var file = service.getBookFile(99L, "\"other\"")) {
+            assertThat(file.notModified()).isFalse();
+            assertThat(file.etag()).isEqualTo("\"" + book.getFileHash() + "\"");
+            assertThat(file.contentLength()).isEqualTo(2L);
+            assertThat(file.content().readAllBytes()).containsExactly(1, 2);
+        }
+    }
+
     private ValidatedEpub validatedEpub() {
         return new ValidatedEpub("Sample.epub", "Sample", "a".repeat(64), 3,
                 "application/epub+zip", "Sample Author");
@@ -189,6 +218,7 @@ class BookServiceImplTest {
         book.setId(99L);
         book.setUserId(42L);
         book.setObjectKey("books/42/owned.epub");
+        book.setFileHash("a".repeat(64));
         return book;
     }
 }

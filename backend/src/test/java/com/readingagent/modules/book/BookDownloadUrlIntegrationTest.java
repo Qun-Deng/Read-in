@@ -41,6 +41,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -133,6 +135,38 @@ class BookDownloadUrlIntegrationTest {
         mvc.perform(get("/api/books/not-a-number/url")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token()))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void servesBookFileWithEtagSupportsConditional304AndMapsMissingObjectTo404() throws Exception {
+        AuthenticatedUser user = registerAndLogin("file_etag_" + shortId());
+        UploadedBook uploaded = uploadBook(user.token(), "ETag test");
+        uploadedObjectKey = jdbc.queryForObject(
+                "SELECT object_key FROM books WHERE id = ?", String.class, uploaded.id());
+
+        var first = mvc.perform(get("/api/books/{id}/file", uploaded.id())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token()))
+                .andExpect(status().isOk())
+                .andExpect(header().exists(HttpHeaders.ETAG))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "private, no-cache"))
+                .andExpect(content().bytes(uploaded.content()))
+                .andReturn();
+        String etag = first.getResponse().getHeader(HttpHeaders.ETAG);
+        assertThat(etag).startsWith("\"").endsWith("\"");
+
+        mvc.perform(get("/api/books/{id}/file", uploaded.id())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token())
+                        .header(HttpHeaders.IF_NONE_MATCH, etag))
+                .andExpect(status().isNotModified())
+                .andExpect(header().string(HttpHeaders.ETAG, etag));
+
+        storage.delete(uploadedObjectKey);
+        uploadedObjectKey = null;
+
+        mvc.perform(get("/api/books/{id}/file", uploaded.id())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
     }
 
     private UploadedBook uploadBook(String token, String title) throws Exception {

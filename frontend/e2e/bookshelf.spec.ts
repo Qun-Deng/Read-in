@@ -44,8 +44,8 @@ test('renders the editorial bookshelf and sends search, status and paging querie
       })
       return
     }
-    if (url.pathname === '/api/books/1/url') {
-      await route.fulfill({ json: { code: 200, data: { url: '/fixture/unavailable.epub' } } })
+    if (url.pathname === '/api/books/1/file') {
+      await route.fulfill({ status: 404, json: { code: 404, message: 'Book file not found' } })
       return
     }
     if (url.pathname === '/api/books/1/parse-status') {
