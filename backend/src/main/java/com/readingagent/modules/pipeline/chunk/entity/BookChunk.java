@@ -17,6 +17,7 @@ public class BookChunk {
     private Long bookId;
     private Integer chunkIndex;
     private String chapterTitle;
+    private String sectionRole;
     private String anchorJson;
     private String content;
     private String embedding;
