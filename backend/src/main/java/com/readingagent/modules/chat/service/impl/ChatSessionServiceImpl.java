@@ -82,22 +82,31 @@ public class ChatSessionServiceImpl implements ChatSessionService {
 
         ChatMessage existingQuestion = findMessage(userId, requestId, ChatRole.USER);
         if (existingQuestion != null) {
-            ChatSession existingSession = requireOwnedSession(userId, existingQuestion.getSessionId());
-            if (!existingSession.getBookId().equals(bookId)
-                    || (sessionId != null && !existingSession.getId().equals(sessionId))
-                    || !Objects.equals(request.reviewSpineIndex(), existingQuestion.getReviewSpineIndex())
-                    || !Objects.equals(request.maxChunkIndex(), existingQuestion.getMaxChunkIndex())
-                    || !normalizedQuestion.equals(existingQuestion.getContent())) {
-                throw new BusinessException(409, "requestId was already used for another turn");
-            }
-            return turn(existingSession, userId, requestId, existingQuestion);
+            return reuseOrReclaimTurn(userId, bookId, sessionId, request, normalizedQuestion, existingQuestion);
         }
 
         ChatSession session = sessionId == null
                 ? createSession(userId, bookId)
                 : requireOwnedSession(userId, bookId, sessionId);
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        Long insertedQuestionId = messageMapper.insertUserMessageIfAbsent(
+                session.getId(), userId, requestId,
+                request.reviewSpineIndex(), request.maxChunkIndex(), normalizedQuestion, now);
+        if (insertedQuestionId == null) {
+            if (sessionId == null) {
+                sessionMapper.delete(Wrappers.<ChatSession>lambdaQuery()
+                        .eq(ChatSession::getId, session.getId())
+                        .eq(ChatSession::getUserId, userId));
+            }
+            ChatMessage racedQuestion = findMessage(userId, requestId, ChatRole.USER);
+            if (racedQuestion == null) {
+                throw new BusinessException(409, "requestId was already used for another turn");
+            }
+            return reuseOrReclaimTurn(userId, bookId, sessionId, request, normalizedQuestion, racedQuestion);
+        }
+
         ChatMessage message = new ChatMessage();
+        message.setId(insertedQuestionId);
         message.setSessionId(session.getId());
         message.setUserId(userId);
         message.setRequestId(requestId);
@@ -108,10 +117,34 @@ public class ChatSessionServiceImpl implements ChatSessionService {
         message.setStatus(ChatMessageStatus.COMPLETED.name());
         message.setCreatedAt(now);
         message.setUpdatedAt(now);
-        messageMapper.insert(message);
+
+        messageMapper.insertPendingAssistantIfAbsent(session.getId(), userId, requestId, now);
         touchSession(userId, session.getId(), now);
         session.setUpdatedAt(now);
-        return turn(session, userId, requestId, message);
+        return new ChatTurnVO(session.getId(), requestId, ChatMessageVO.from(message), null);
+    }
+
+    @Override
+    @Transactional
+    public void failTurn(Long sessionId, UUID requestId, String errorMessage) {
+        if (sessionId == null || requestId == null) {
+            return;
+        }
+        Long userId = currentUserId();
+        String message = (errorMessage == null || errorMessage.isBlank())
+                ? "Chat turn failed" : errorMessage.trim();
+        if (message.length() > 500) {
+            message = message.substring(0, 500);
+        }
+        messageMapper.update(null, Wrappers.<ChatMessage>lambdaUpdate()
+                .eq(ChatMessage::getUserId, userId)
+                .eq(ChatMessage::getSessionId, sessionId)
+                .eq(ChatMessage::getRequestId, requestId)
+                .eq(ChatMessage::getRole, ChatRole.ASSISTANT.name())
+                .eq(ChatMessage::getStatus, ChatMessageStatus.PENDING.name())
+                .set(ChatMessage::getStatus, ChatMessageStatus.FAILED.name())
+                .set(ChatMessage::getErrorMessage, message)
+                .set(ChatMessage::getUpdatedAt, OffsetDateTime.now(ZoneOffset.UTC)));
     }
 
     @Override
@@ -338,10 +371,50 @@ public class ChatSessionServiceImpl implements ChatSessionService {
                 .eq(ChatMessage::getRole, role.name()));
     }
 
-    private ChatTurnVO turn(ChatSession session, Long userId, UUID requestId, ChatMessage question) {
-        ChatMessage answer = findMessage(userId, requestId, ChatRole.ASSISTANT);
-        return new ChatTurnVO(session.getId(), requestId, ChatMessageVO.from(question),
-                answer == null ? null : ChatMessageVO.from(answer));
+    private ChatTurnVO reuseOrReclaimTurn(
+            Long userId,
+            Long bookId,
+            Long requestedSessionId,
+            ChatQuestionRequest request,
+            String normalizedQuestion,
+            ChatMessage existingQuestion) {
+        ChatSession existingSession = requireOwnedSession(userId, existingQuestion.getSessionId());
+        if (!Objects.equals(existingSession.getBookId(), bookId)
+                || (requestedSessionId != null && !existingSession.getId().equals(requestedSessionId))
+                || !Objects.equals(request.reviewSpineIndex(), existingQuestion.getReviewSpineIndex())
+                || !Objects.equals(request.maxChunkIndex(), existingQuestion.getMaxChunkIndex())
+                || !normalizedQuestion.equals(existingQuestion.getContent())) {
+            throw new BusinessException(409, "requestId was already used for another turn");
+        }
+        UUID requestId = request.requestId();
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        ChatMessage existingAnswer = findMessage(userId, requestId, ChatRole.ASSISTANT);
+        if (existingAnswer == null) {
+            Long inserted = messageMapper.insertPendingAssistantIfAbsent(
+                    existingSession.getId(), userId, requestId, now);
+            if (inserted != null) {
+                return new ChatTurnVO(existingSession.getId(), requestId,
+                        ChatMessageVO.from(existingQuestion), null);
+            }
+            existingAnswer = findMessage(userId, requestId, ChatRole.ASSISTANT);
+        }
+        if (existingAnswer != null && ChatMessageStatus.FAILED.name().equals(existingAnswer.getStatus())) {
+            int reclaimed = messageMapper.update(null, Wrappers.<ChatMessage>lambdaUpdate()
+                    .eq(ChatMessage::getId, existingAnswer.getId())
+                    .eq(ChatMessage::getUserId, userId)
+                    .eq(ChatMessage::getStatus, ChatMessageStatus.FAILED.name())
+                    .set(ChatMessage::getStatus, ChatMessageStatus.PENDING.name())
+                    .set(ChatMessage::getContent, null)
+                    .set(ChatMessage::getErrorMessage, null)
+                    .set(ChatMessage::getUpdatedAt, now));
+            if (reclaimed == 1) {
+                return new ChatTurnVO(existingSession.getId(), requestId,
+                        ChatMessageVO.from(existingQuestion), null);
+            }
+            existingAnswer = findMessage(userId, requestId, ChatRole.ASSISTANT);
+        }
+        return new ChatTurnVO(existingSession.getId(), requestId, ChatMessageVO.from(existingQuestion),
+                existingAnswer == null ? null : ChatMessageVO.from(existingAnswer));
     }
 
     private Map<String, Long> normalizeCitations(

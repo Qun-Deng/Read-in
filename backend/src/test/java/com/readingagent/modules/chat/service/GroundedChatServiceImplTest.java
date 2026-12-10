@@ -94,6 +94,7 @@ class GroundedChatServiceImplTest {
         assertThatThrownBy(() -> service.ask(10L, request))
                 .isInstanceOfSatisfying(BusinessException.class,
                         exception -> assertThat(exception.getCode()).isEqualTo(502));
+        verify(chatSessions).failTurn(eq(20L), eq(request.requestId()), eq("Answer did not include valid citations"));
         verify(chatSessions, never()).completeTurn(any(), any(), any(), anyList());
     }
 

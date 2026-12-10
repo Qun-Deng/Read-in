@@ -63,7 +63,7 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
     @Override
     public SseEmitter start(Long userId, Long bookId, ChatQuestionRequest request) {
         SseEmitter emitter = createEmitter();
-        StreamSession session = new StreamSession(emitter);
+        StreamSession session = new StreamSession(userId, emitter);
         emitter.onCompletion(session::cancel);
         emitter.onTimeout(session::timeout);
         emitter.onError(exception -> session.cancel());
@@ -79,8 +79,12 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
             Long userId, Long bookId, ChatQuestionRequest request, StreamSession session) {
         try {
             var turn = chatSessions.startTurn(bookId, request);
+            if (turn.answer() == null) {
+                session.trackPendingTurn(turn);
+            }
             session.meta(turn.sessionId(), turn.requestId());
             if (session.cancelled()) {
+                session.releasePendingTurn("Client disconnected");
                 return;
             }
             if (turn.answer() != null) {
@@ -107,14 +111,14 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
                             bookId, request.question(), request.maxChunkIndex(),
                             request.reviewSpineIndex(), history);
             if (session.cancelled()) {
+                session.releasePendingTurn("Client disconnected");
                 return;
             }
             if (context.citations().isEmpty()) {
                 var answer = chatSessions.completeTurn(
                         turn.sessionId(), request.requestId(), EMPTY_CONTEXT_ANSWER, java.util.List.of());
-                session.token(EMPTY_CONTEXT_ANSWER);
                 session.done(new GroundedAnswerVO(turn.sessionId(), turn.requestId(),
-                        answer.content(), java.util.List.of()));
+                        answer.content(), java.util.List.of()), EMPTY_CONTEXT_ANSWER);
                 return;
             }
             streamModel(userId, turn, context, session);
@@ -187,12 +191,32 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
     }
 
     private final class StreamSession {
+        private final Long userId;
         private final SseEmitter emitter;
         private final AtomicBoolean terminal = new AtomicBoolean();
         private final AtomicReference<Disposable> subscription = new AtomicReference<>();
+        private final AtomicReference<com.readingagent.modules.chat.model.vo.ChatTurnVO> pendingTurn =
+                new AtomicReference<>();
 
-        private StreamSession(SseEmitter emitter) {
+        private StreamSession(Long userId, SseEmitter emitter) {
+            this.userId = userId;
             this.emitter = emitter;
+        }
+
+        void trackPendingTurn(com.readingagent.modules.chat.model.vo.ChatTurnVO turn) {
+            pendingTurn.set(turn);
+        }
+
+        void releasePendingTurn(String reason) {
+            var turn = pendingTurn.getAndSet(null);
+            if (turn == null) {
+                return;
+            }
+            try {
+                runAsUser(userId, () -> chatSessions.failTurn(turn.sessionId(), turn.requestId(), reason));
+            } catch (RuntimeException exception) {
+                log.warn("Unable to mark pending chat turn failed: {}", exception.getMessage());
+            }
         }
 
         void meta(Long sessionId, java.util.UUID requestId) {
@@ -204,7 +228,15 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
         }
 
         void done(GroundedAnswerVO answer) {
+            done(answer, null);
+        }
+
+        void done(GroundedAnswerVO answer, String tokenText) {
             if (terminal.compareAndSet(false, true)) {
+                pendingTurn.set(null);
+                if (tokenText != null) {
+                    sendRaw("token", Map.of("text", tokenText));
+                }
                 sendRaw("done", answer);
                 dispose();
                 emitter.complete();
@@ -217,6 +249,7 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
             }
             dispose();
             BusinessException business = mapException(exception);
+            releasePendingTurn(business.getMessage());
             try {
                 emitter.send(SseEmitter.event()
                         .name("error")
@@ -231,11 +264,15 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
         void cancel() {
             if (terminal.compareAndSet(false, true)) {
                 dispose();
+                releasePendingTurn("Chat stream cancelled");
             }
         }
 
         void timeout() {
-            cancel();
+            if (terminal.compareAndSet(false, true)) {
+                dispose();
+                releasePendingTurn("Chat stream timed out");
+            }
             emitter.completeWithError(new TimeoutException("Chat stream timed out"));
         }
 

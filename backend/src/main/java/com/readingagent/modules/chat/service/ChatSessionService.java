@@ -20,6 +20,8 @@ public interface ChatSessionService {
             String answer,
             List<ContextCitation> citations);
 
+    void failTurn(Long sessionId, UUID requestId, String errorMessage);
+
     List<ContextCitation> listAnswerCitations(Long messageId);
 
     List<ChatMessageVO> listMessages(Long sessionId);

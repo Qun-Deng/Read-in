@@ -74,9 +74,13 @@ class ChatSessionPersistenceIntegrationTest {
         assertThat(first.sessionId()).isPositive();
         assertThat(first.question().content()).isEqualTo("question");
         assertThat(first.answer()).isNull();
-        ChatTurnVO repeated = chatSessions.startTurn(book, new ChatQuestionRequest(null, requestId, "question", null, null));
-        assertThat(repeated.sessionId()).isEqualTo(first.sessionId());
-        assertThat(messageCount(userA, requestId)).isEqualTo(1);
+        assertThat(messageCount(userA, requestId)).isEqualTo(2);
+
+        ChatTurnVO inFlight = chatSessions.startTurn(book, new ChatQuestionRequest(null, requestId, "question", null, null));
+        assertThat(inFlight.sessionId()).isEqualTo(first.sessionId());
+        assertThat(inFlight.answer()).isNotNull();
+        assertThat(inFlight.answer().status()).isEqualTo("PENDING");
+        assertThat(messageCount(userA, requestId)).isEqualTo(2);
 
         assertBusinessCode(() ->
                 chatSessions.startTurn(book, new ChatQuestionRequest(null, requestId, "different question", null, null)), 409);
@@ -154,6 +158,40 @@ class ChatSessionPersistenceIntegrationTest {
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM chat_messages WHERE request_id = ?",
                 Long.class, requestId)).isZero();
+    }
+
+    @Test
+    void releasesPendingReservationOnFailureAndAllowsSameRequestIdRetry() throws Exception {
+        Long user = seedUser();
+        Long book = seedBook(user);
+        Long chunk = seedChunk(user, book, 0, "Retry passage");
+        UserContext.setUserId(user);
+        UUID requestId = UUID.randomUUID();
+
+        ChatTurnVO initial = chatSessions.startTurn(
+                book, new ChatQuestionRequest(null, requestId, "retry question", null, 1));
+        assertThat(initial.answer()).isNull();
+
+        ChatTurnVO concurrent = chatSessions.startTurn(
+                book, new ChatQuestionRequest(initial.sessionId(), requestId, "retry question", null, 1));
+        assertThat(concurrent.answer()).isNotNull();
+        assertThat(concurrent.answer().status()).isEqualTo("PENDING");
+
+        chatSessions.failTurn(initial.sessionId(), requestId, "Language model request timed out");
+
+        ChatTurnVO reclaimed = chatSessions.startTurn(
+                book, new ChatQuestionRequest(initial.sessionId(), requestId, "retry question", null, 1));
+        assertThat(reclaimed.sessionId()).isEqualTo(initial.sessionId());
+        assertThat(reclaimed.answer()).isNull();
+
+        ChatMessageVO completed = chatSessions.completeTurn(
+                initial.sessionId(),
+                requestId,
+                "Recovered answer [C1]",
+                List.of(new ContextCitation("C1", chunk, book, "Retry passage",
+                        new SourceAnchor("Chapter", 1, 0, "Retry passage"))));
+        assertThat(completed.status()).isEqualTo("COMPLETED");
+        assertThat(messageCount(user, requestId)).isEqualTo(2);
     }
 
     private void assertBusinessCode(Runnable action, int code) {
