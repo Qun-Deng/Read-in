@@ -8,7 +8,7 @@ import { useParsePolling } from '@/features/book/useParsePolling'
 import AiCompanionDrawer from '@/features/chat/AiCompanionDrawer.vue'
 
 import { EpubEngine, type ReaderTheme, type RelocateEvent, type SelectionEvent, type TocItem } from './engine/EpubEngine'
-import { getBookFile, getBookInfo, getDownloadUrl, getProgress } from './readerApi'
+import { getBookArrayBuffer, getBookInfo, getProgress } from './readerApi'
 import { listNotes, type BookNote } from '@/features/note/noteApi'
 import HighlightPopover from './components/HighlightPopover.vue'
 import HighlightEditor from './components/HighlightEditor.vue'
@@ -47,7 +47,8 @@ let engine: EpubEngine | null = null
 let unsubscribeRelocate: (() => void) | null = null
 let unsubscribeSelect: (() => void) | null = null
 let unsubscribeContentPointer: (() => void) | null = null
-let bookObjectUrl: string | null = null
+let loadAbortController: AbortController | null = null
+let unmounted = false
 
 const { theme, fontPx, setTheme, setFontPx } = useReaderPreferences()
 const parsePolling = useParsePolling(bookId)
@@ -76,21 +77,23 @@ onMounted(async () => {
     return
   }
 
+  loadAbortController = new AbortController()
   try {
-    const [book, progress, notesPage] = await Promise.all([
+    const [bookResult, progressResult, notesResult, fileResult] = await Promise.allSettled([
       getBookInfo(bookId),
-      getProgress(bookId).catch(() => null),
-      listNotes(bookId).catch(() => null),
+      getProgress(bookId),
+      listNotes(bookId),
+      getBookArrayBuffer(bookId, loadAbortController.signal),
     ])
-    let url: string
-    if (import.meta.env.DEV) {
-      url = await getDownloadUrl(bookId)
-    } else {
-      bookObjectUrl = URL.createObjectURL(await getBookFile(bookId))
-      url = bookObjectUrl
-    }
+    if (unmounted) return
+    if (bookResult.status === 'rejected') throw bookResult.reason
+    const book = bookResult.value
+    const progress = progressResult.status === 'fulfilled' ? progressResult.value : null
+    const notesPage = notesResult.status === 'fulfilled' ? notesResult.value : null
     bookTitle.value = book.title
     percentage.value = Number(progress?.progressPercent ?? 0)
+    if (fileResult.status === 'rejected') throw fileResult.reason
+    const epubBuffer = fileResult.value
     const nextEngine = new EpubEngine()
     unsubscribeRelocate = nextEngine.onRelocate((current) => {
       const previous = location.value
@@ -108,9 +111,14 @@ onMounted(async () => {
     unsubscribeContentPointer = nextEngine.onContentPointerDown(() => {
       selectionEvent.value = null
     })
-    await nextEngine.open(url, viewer.value, requestedCfi || progress?.cfi)
-    if (!requestedCfi && requestedSpine !== null) {
-      await nextEngine.goToSpine(requestedSpine)
+    await nextEngine.open(epubBuffer, viewer.value, {
+      initialCfi: requestedCfi || progress?.cfi,
+      initialSpine: requestedCfi ? null : requestedSpine,
+      cacheKey: `${bookId}:${book.fileSize ?? 0}`,
+    })
+    if (unmounted) {
+      nextEngine.destroy()
+      return
     }
     nextEngine.setTheme(theme.value)
     nextEngine.setFontSize(fontPx.value)
@@ -122,20 +130,28 @@ onMounted(async () => {
     loading.value = false
     readingActive.value = true
   } catch (error) {
+    if (unmounted) return
     loading.value = false
-    errorMessage.value = error instanceof ApiError ? error.message : '无法打开这本书'
+    if (error instanceof ApiError) {
+      errorMessage.value = error.message
+    } else if (error instanceof Error && error.message) {
+      errorMessage.value = error.message
+    } else {
+      errorMessage.value = '无法打开这本书'
+    }
   }
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   readingActive.value = false
+  loadAbortController?.abort()
+  loadAbortController = null
   unsubscribeRelocate?.()
   unsubscribeSelect?.()
   unsubscribeContentPointer?.()
   engine?.destroy()
   engine = null
-  if (bookObjectUrl) URL.revokeObjectURL(bookObjectUrl)
-  bookObjectUrl = null
 })
 
 function startReflection(): void {

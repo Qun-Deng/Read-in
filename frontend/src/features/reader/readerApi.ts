@@ -9,6 +9,7 @@ export interface ReaderBook {
   id: number
   title: string
   fileName: string
+  fileSize?: number
 }
 
 export interface ReadingProgress {
@@ -45,6 +46,18 @@ export async function getBookFile(bookId: number): Promise<Blob> {
   const response = await http.get<Blob>(`/books/${bookId}/file`, {
     responseType: 'blob',
     timeout: 120_000,
+  })
+  return response.data
+}
+
+export async function getBookArrayBuffer(
+  bookId: number,
+  signal?: AbortSignal,
+): Promise<ArrayBuffer> {
+  const response = await http.get<ArrayBuffer>(`/books/${bookId}/file`, {
+    responseType: 'arraybuffer',
+    timeout: 60_000,
+    signal,
   })
   return response.data
 }
