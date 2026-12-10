@@ -97,9 +97,10 @@ export class EpubEngine {
         flow: 'paginated',
         spread: 'auto',
         minSpreadWidth: 960,
+        // epubjs IframeView supports srcdoc at runtime (avoids document.write/about:blank onload races).
         method: 'srcdoc',
         allowScriptedContent: false,
-      })
+      } as Parameters<Book['renderTo']>[1])
       this.rendition = rendition
       this.registerThemes(rendition)
       rendition.hooks.content.register(({ document }: Contents) => {
@@ -461,7 +462,8 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
   })
 }
 
-type MutableBook = Book & {
+interface MutableBook {
+  ready: Promise<unknown>
   on?: (event: string, listener: (...args: unknown[]) => void) => void
   off?: (event: string, listener: (...args: unknown[]) => void) => void
   archive?: {
@@ -490,10 +492,11 @@ type MutableBook = Book & {
  * 3) Ensures broken CSS or malformed toc.ncx never leaves book.ready / book.opened unresolved.
  */
 function hardenEpubBook(rawBook: Book): void {
-  const book = rawBook as MutableBook
+  const book = rawBook as unknown as MutableBook
 
   if (book.archive && typeof book.archive.getText === 'function') {
     const archive = book.archive
+    const baseGetText = book.archive.getText
     const resolveZipEntry = (url: string) => {
       const zip = archive.zip
       if (!zip) return null
@@ -519,7 +522,7 @@ function hardenEpubBook(rawBook: Book): void {
       return null
     }
 
-    const originalGetText = archive.getText.bind(archive)
+    const originalGetText = baseGetText.bind(archive)
     archive.getText = (url: string, encoding?: string) => {
       try {
         const direct = originalGetText(url, encoding)
@@ -608,7 +611,7 @@ function isFontAsset(href?: string, mimeType?: string): boolean {
 }
 
 function waitForBookReady(rawBook: Book): Promise<unknown> {
-  const book = rawBook as MutableBook
+  const book = rawBook as unknown as MutableBook
   if (typeof book.on !== 'function' || typeof book.off !== 'function') {
     return book.ready
   }

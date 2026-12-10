@@ -10,7 +10,7 @@ import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 import { groupByChapter } from '@/features/note/cfiOrder'
 import NoteCard from '@/features/note/NoteCard.vue'
 import { deleteNote, exportBookNotes, listNotes, type BookNote } from '@/features/note/noteApi'
-import { getProgress } from '@/features/reader/readerApi'
+import { getProgress, prefetchBookFile } from '@/features/reader/readerApi'
 import ReflectionEditor from '@/features/reflection/ReflectionEditor.vue'
 import ReflectionList from '@/features/reflection/ReflectionList.vue'
 import GraphView from '@/features/graph/GraphView.vue'
@@ -146,6 +146,9 @@ async function confirmDelete(): Promise<void> {
             <RouterLink
               :to="{ name: 'reader', params: { bookId: book.id } }"
               class="focus-ring inline-flex h-10 items-center gap-2 rounded bg-[#1A1918] px-5 text-sm text-white"
+              @mouseenter="prefetchBookFile(book.id, book.fileSize)"
+              @focus="prefetchBookFile(book.id, book.fileSize)"
+              @pointerdown="prefetchBookFile(book.id, book.fileSize)"
             >
               <BookOpen :size="15" aria-hidden="true" />
               {{ readLabel }}
