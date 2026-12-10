@@ -108,7 +108,7 @@ public class PipelineProcessor {
             }
             markIndexing(job);
 
-            List<IndexedChunk> indexed = embedChunks(chunks);
+            List<IndexedChunk> indexed = embedChunks(chunks, book.getTitle());
             int count = indexWriter.replaceChunks(job, indexed,
                     embeddingClient.modelName(), pipelineVersion);
             if (count == 0) {
@@ -137,13 +137,13 @@ public class PipelineProcessor {
                 .eq("user_id", job.getUserId()));
     }
 
-    private List<IndexedChunk> embedChunks(List<ParsedChunk> chunks) {
+    private List<IndexedChunk> embedChunks(List<ParsedChunk> chunks, String bookTitle) {
         List<IndexedChunk> indexed = new ArrayList<>(chunks.size());
         for (int start = 0; start < chunks.size(); start += batchSize) {
             int end = Math.min(start + batchSize, chunks.size());
             List<ParsedChunk> batch = chunks.subList(start, end);
             List<float[]> vectors = embeddingClient.embed(
-                    batch.stream().map(ParsedChunk::content).toList());
+                    batch.stream().map(chunk -> chunk.embeddingText(bookTitle)).toList());
             if (vectors.size() != batch.size()) {
                 throw new IllegalStateException("Embedding response count does not match batch size");
             }
