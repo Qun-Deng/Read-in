@@ -2,12 +2,12 @@ package com.readingagent.modules.rag.rerank;
 
 import com.readingagent.modules.rag.model.RetrievedChunk;
 import java.util.List;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 
 /** Pass-through reranker used when no external cross-encoder endpoint is configured. */
 @Component
-@ConditionalOnMissingBean(ChunkReranker.class)
+@ConditionalOnExpression("'${rag.rerank.base-url:}'.isBlank()")
 public class NoOpChunkReranker implements ChunkReranker {
 
     @Override
