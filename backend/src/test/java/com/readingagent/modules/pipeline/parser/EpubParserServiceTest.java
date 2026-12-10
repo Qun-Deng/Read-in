@@ -10,6 +10,7 @@ import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class EpubParserServiceTest {
     private final EpubParserService parser = new EpubParserService();
@@ -40,6 +41,79 @@ class EpubParserServiceTest {
         assertThat(second.content())
                 .startsWith(first.content().substring(first.content().length() - 50));
         assertThat(chunks).noneMatch(chunk -> chunk.content().contains("malicious"));
+    }
+
+    @Test
+    void preservesParagraphNewlinesBetweenBlocks() throws Exception {
+        byte[] epub = customEpub(
+                "chapter1.xhtml",
+                "OEBPS/chapter1.xhtml",
+                "<html><head><title>Para</title></head><body><h1>第一章</h1>"
+                        + "<p>第一段   正文\u00a0内容。</p><p>第二段正文。</p></body></html>");
+
+        List<ParsedChunk> chunks = parser.parse(new ByteArrayInputStream(epub));
+
+        assertThat(chunks).singleElement().satisfies(chunk ->
+                assertThat(chunk.content()).isEqualTo("第一章\n第一段 正文 内容。\n第二段正文。"));
+    }
+
+    @Test
+    void decodesUrlEncodedChapterHrefsAndStripsFragments() throws Exception {
+        byte[] epub = customEpub(
+                "Text/Chapter%201%20%E7%AC%AC%E4%B8%80%E7%AB%A0+a.xhtml#start",
+                "OEBPS/Text/Chapter 1 第一章+a.xhtml",
+                "<html><body><h1>编码章节</h1><p>成功解码路径。</p></body></html>");
+
+        List<ParsedChunk> chunks = parser.parse(new ByteArrayInputStream(epub));
+
+        assertThat(chunks).singleElement().satisfies(chunk -> {
+            assertThat(chunk.chapterTitle()).isEqualTo("编码章节");
+            assertThat(chunk.content()).contains("成功解码路径。");
+        });
+    }
+
+    @Test
+    void rejectsEncodedPathTraversalInManifestHref() throws Exception {
+        byte[] epub = customEpub(
+                "%2e%2e/%2e%2e/secret.xhtml",
+                "OEBPS/chapter1.xhtml",
+                "<html><body><p>irrelevant</p></body></html>");
+
+        assertThatThrownBy(() -> parser.parse(new ByteArrayInputStream(epub)))
+                .isInstanceOf(EpubParseException.class)
+                .hasMessageContaining("unsafe chapter path");
+    }
+
+    private byte[] customEpub(String manifestHref, String zipEntryPath, String xhtml) throws Exception {
+        String container = """
+                <?xml version="1.0"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>
+                """;
+        String opf = """
+                <?xml version="1.0"?>
+                <package xmlns="http://www.idpf.org/opf" version="3.0">
+                  <manifest>
+                    <item id="c1" href="%s" media-type="application/xhtml+xml"/>
+                  </manifest>
+                  <spine>
+                    <itemref idref="c1"/>
+                  </spine>
+                </package>
+                """.formatted(manifestHref);
+
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+             ZipOutputStream zip = new ZipOutputStream(output)) {
+            writeStored(zip, "mimetype", "application/epub+zip".getBytes(StandardCharsets.US_ASCII));
+            writeEntry(zip, "META-INF/container.xml", container.getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/content.opf", opf.getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, zipEntryPath, xhtml.getBytes(StandardCharsets.UTF_8));
+            zip.finish();
+            return output.toByteArray();
+        }
     }
 
     private byte[] epub() throws Exception {

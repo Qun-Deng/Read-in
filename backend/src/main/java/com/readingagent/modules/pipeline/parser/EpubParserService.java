@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -207,9 +208,22 @@ public class EpubParserService {
 
     private String extractText(org.jsoup.nodes.Document document) {
         var blocks = document.select("h1, h2, h3, h4, p, li, blockquote, pre");
-        String raw = blocks.isEmpty() ? document.text() : String.join("\n", blocks.eachText());
-        String normalized = WHITESPACE.matcher(raw.replace('\u00a0', ' ')).replaceAll(" ").trim();
-        return EXCESS_NEWLINES.matcher(normalized).replaceAll("\n");
+        if (blocks.isEmpty()) {
+            return normalizeInlineWhitespace(document.text());
+        }
+        List<String> lines = new ArrayList<>(blocks.size());
+        for (String blockText : blocks.eachText()) {
+            String cleaned = normalizeInlineWhitespace(blockText);
+            if (!cleaned.isEmpty()) {
+                lines.add(cleaned);
+            }
+        }
+        String joined = String.join("\n", lines);
+        return EXCESS_NEWLINES.matcher(joined).replaceAll("\n");
+    }
+
+    private String normalizeInlineWhitespace(String text) {
+        return WHITESPACE.matcher(text.replace('\u00a0', ' ')).replaceAll(" ").trim();
     }
 
     private List<String> splitWithOverlap(String text) {
@@ -249,12 +263,36 @@ public class EpubParserService {
     }
 
     private String resolveRelativePath(String baseDirectory, String href) {
-        String normalized = java.nio.file.Paths.get(baseDirectory, href).normalize()
+        if (href == null || href.isBlank()) {
+            throw new EpubParseException("EPUB contains an empty chapter path");
+        }
+        String withoutFragment = stripFragmentAndQuery(href);
+        String decoded = decodeUriPath(withoutFragment);
+        if (decoded.isBlank() || decoded.startsWith("/") || decoded.startsWith("\\")) {
+            throw new EpubParseException("EPUB contains an unsafe chapter path");
+        }
+        String normalized = java.nio.file.Paths.get(baseDirectory, decoded).normalize()
                 .toString().replace('\\', '/');
-        if (normalized.startsWith("../") || normalized.contains("/../") || normalized.startsWith("/")) {
+        if (normalized.isBlank() || normalized.equals("..")
+                || normalized.startsWith("../") || normalized.contains("/../") || normalized.startsWith("/")) {
             throw new EpubParseException("EPUB contains an unsafe chapter path");
         }
         return normalized;
+    }
+
+    private String stripFragmentAndQuery(String href) {
+        int hash = href.indexOf('#');
+        String result = hash >= 0 ? href.substring(0, hash) : href;
+        int query = result.indexOf('?');
+        return query >= 0 ? result.substring(0, query) : result;
+    }
+
+    private String decodeUriPath(String path) {
+        try {
+            return URLDecoder.decode(path.replace("+", "%2B"), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException exception) {
+            throw new EpubParseException("EPUB contains an invalid chapter path", exception);
+        }
     }
 
     private String directoryOf(String path) {
