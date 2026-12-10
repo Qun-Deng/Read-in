@@ -7,13 +7,20 @@ import com.readingagent.modules.echo.model.EchoCandidate;
 import com.readingagent.modules.echo.model.EchoJudgeResponse;
 import com.readingagent.modules.echo.model.EchoJudgement;
 import com.readingagent.modules.echo.model.SourceNoteEvidence;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeoutException;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 @Component
 public class SpringAiEchoRelationJudge implements EchoRelationJudge {
+    static final long DEFAULT_TIMEOUT_MS = 20000L;
     private static final String SYSTEM_PROMPT = """
             You compare a reader's source annotation with candidate evidence from their library:
             other notes (from the same book or other books) and passages from other books.
@@ -30,12 +37,22 @@ public class SpringAiEchoRelationJudge implements EchoRelationJudge {
 
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper;
+    private final long timeoutMs;
 
     public SpringAiEchoRelationJudge(
             Optional<ChatClient.Builder> chatClientBuilder,
             ObjectMapper objectMapper) {
+        this(chatClientBuilder, objectMapper, DEFAULT_TIMEOUT_MS);
+    }
+
+    @Autowired
+    public SpringAiEchoRelationJudge(
+            Optional<ChatClient.Builder> chatClientBuilder,
+            ObjectMapper objectMapper,
+            @Value("${echo.judge.timeout-ms:20000}") long timeoutMs) {
         this.chatClient = chatClientBuilder.map(ChatClient.Builder::build).orElse(null);
         this.objectMapper = objectMapper;
+        this.timeoutMs = Math.max(100L, timeoutMs);
     }
 
     @Override
@@ -51,13 +68,22 @@ public class SpringAiEchoRelationJudge implements EchoRelationJudge {
         }
         String userPrompt = prompt(source, candidates, maxSuggestions);
         try {
-            EchoJudgeResponse response = chatClient.prompt()
-                    .system(SYSTEM_PROMPT)
-                    .user(userPrompt)
-                    .call()
-                    .entity(EchoJudgeResponse.class);
+            EchoJudgeResponse response = Mono.fromCallable(() -> chatClient.prompt()
+                            .system(SYSTEM_PROMPT)
+                            .user(userPrompt)
+                            .call()
+                            .entity(EchoJudgeResponse.class))
+                    .subscribeOn(Schedulers.boundedElastic())
+                    .timeout(Duration.ofMillis(timeoutMs))
+                    .onErrorMap(TimeoutException.class,
+                            error -> new BusinessException(504, "Echo relation judgement timed out"))
+                    .onErrorMap(error -> !(error instanceof BusinessException),
+                            error -> new BusinessException(502, "Echo relation judgement failed"))
+                    .block();
             return response == null || response.suggestions() == null
                     ? List.of() : response.suggestions();
+        } catch (BusinessException exception) {
+            throw exception;
         } catch (RuntimeException exception) {
             throw new BusinessException(502, "Echo relation judgement failed");
         }

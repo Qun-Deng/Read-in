@@ -64,6 +64,8 @@ pipeline:
     pipeline-version: ${PIPELINE_VERSION:v1}
 
 chat:
+  answer:
+    timeout-ms: ${CHAT_ANSWER_TIMEOUT_MS:30000}
   stream:
     timeout-ms: ${CHAT_STREAM_TIMEOUT_MS:90000}
 
@@ -75,6 +77,8 @@ rag:
     timeout-ms: ${RAG_RERANK_TIMEOUT_MS:5000}
 
 echo:
+  judge:
+    timeout-ms: ${ECHO_JUDGE_TIMEOUT_MS:20000}
   agent:
     max-steps: ${ECHO_AGENT_MAX_STEPS:5}
     max-tool-calls: ${ECHO_AGENT_MAX_TOOL_CALLS:4}
@@ -87,6 +91,8 @@ echo:
   worker:
     enabled: ${ECHO_WORKER_ENABLED:true}
 assistant:
+  planner:
+    timeout-ms: ${ASSISTANT_PLANNER_TIMEOUT_MS:15000}
   agent:
     # 伴读助手: one planning step plus at most this many read-only lookups per question.
     max-steps: ${ASSISTANT_AGENT_MAX_STEPS:6}
@@ -99,6 +105,7 @@ graph:
   concept:
     # Cosine similarity at which a new concept is merged into an existing one.
     merge-similarity: ${GRAPH_CONCEPT_MERGE_SIMILARITY:0.9}
+    timeout-ms: ${GRAPH_CONCEPT_TIMEOUT_MS:15000}
   backfill:
     enabled: ${GRAPH_BACKFILL_ENABLED:true}
     interval-ms: ${GRAPH_BACKFILL_INTERVAL_MS:300000}
