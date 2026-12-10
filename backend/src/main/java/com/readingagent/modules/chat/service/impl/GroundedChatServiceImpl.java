@@ -47,29 +47,34 @@ public class GroundedChatServiceImpl implements GroundedChatService {
             throw new BusinessException(409, "Chat turn is already in progress");
         }
 
-        List<ConversationMessage> history = chatSessions.recentCompletedMessages(
-                turn.sessionId(), turn.question().id(), 4);
-        ContextPacket context = history.isEmpty()
-                ? contextBuilder.build(
-                        bookId, request.question(), request.maxChunkIndex(), request.reviewSpineIndex())
-                : contextBuilder.build(
-                        bookId, request.question(), request.maxChunkIndex(),
-                        request.reviewSpineIndex(), history);
-        ValidatedAnswer validated;
-        if (context.citations().isEmpty()) {
-            validated = new ValidatedAnswer(EMPTY_CONTEXT_ANSWER, List.of());
-        } else {
-            String rawAnswer = answerGenerator.generate(context);
-            validated = citationValidator.validate(context, rawAnswer);
-            if (validated.citations().isEmpty()) {
-                throw new BusinessException(502, "Answer did not include valid citations");
+        try {
+            List<ConversationMessage> history = chatSessions.recentCompletedMessages(
+                    turn.sessionId(), turn.question().id(), 4);
+            ContextPacket context = history.isEmpty()
+                    ? contextBuilder.build(
+                            bookId, request.question(), request.maxChunkIndex(), request.reviewSpineIndex())
+                    : contextBuilder.build(
+                            bookId, request.question(), request.maxChunkIndex(),
+                            request.reviewSpineIndex(), history);
+            ValidatedAnswer validated;
+            if (context.citations().isEmpty()) {
+                validated = new ValidatedAnswer(EMPTY_CONTEXT_ANSWER, List.of());
+            } else {
+                String rawAnswer = answerGenerator.generate(context);
+                validated = citationValidator.validate(context, rawAnswer);
+                if (validated.citations().isEmpty()) {
+                    throw new BusinessException(502, "Answer did not include valid citations");
+                }
             }
-        }
 
-        ChatMessageVO answer = chatSessions.completeTurn(
-                turn.sessionId(), request.requestId(), validated.text(), validated.citations());
-        return new GroundedAnswerVO(turn.sessionId(), request.requestId(),
-                answer.content(), validated.citations().stream().map(ChatCitationVO::from).toList());
+            ChatMessageVO answer = chatSessions.completeTurn(
+                    turn.sessionId(), request.requestId(), validated.text(), validated.citations());
+            return new GroundedAnswerVO(turn.sessionId(), request.requestId(),
+                    answer.content(), validated.citations().stream().map(ChatCitationVO::from).toList());
+        } catch (RuntimeException exception) {
+            chatSessions.failTurn(turn.sessionId(), request.requestId(), exception.getMessage());
+            throw exception;
+        }
     }
 
     private GroundedAnswerVO completedAnswer(ChatTurnVO turn) {
