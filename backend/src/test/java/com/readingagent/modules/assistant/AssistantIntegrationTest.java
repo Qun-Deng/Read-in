@@ -220,6 +220,36 @@ class AssistantIntegrationTest {
                 """, String.class, reader.id())).isEqualTo("FAILED");
     }
 
+    @Test
+    void injectsReaderProfileAndEpisodicMemoryIntoAssistantContext() throws Exception {
+        AuthenticatedUser reader = registerAndLogin("asst_mem_" + shortId());
+        mvc.perform(post("/api/profile/preferences")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(reader))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "type", "TOPIC",
+                                "value", "存在主义哲学",
+                                "stance", "LIKE"))))
+                .andExpect(status().isOk());
+        jdbc.update("""
+                INSERT INTO reader_memories (user_id, memory_type, content, salience, status)
+                VALUES (?, 'INSIGHT', '读者认为荒诞感来自对意义的主动追问。', 0.900, 'ACTIVE')
+                """, reader.id());
+
+        when(planner.plan(anyString(), anyList())).thenReturn(new AssistantPlan(List.of(), false));
+        when(generator.stream(anyString(), anyList(), any())).thenReturn(Flux.just("结合你对存在主义的关注，可以这样看。"));
+
+        String body = ask(reader, null, UUID.randomUUID(), "存在主义和荒诞感有什么联系？");
+        assertThat(body).contains("event:done");
+
+        ArgumentCaptor<AssistantContext> context = ArgumentCaptor.forClass(AssistantContext.class);
+        verify(generator).stream(anyString(), anyList(), context.capture());
+        assertThat(context.getValue().profileReference()).contains("存在主义哲学");
+        assertThat(context.getValue().profileGuidance()).contains("Explicit preferences override inferred");
+        assertThat(context.getValue().episodicMemories())
+                .anyMatch(item -> item.contains("荒诞感来自对意义的主动追问"));
+    }
+
     private String ask(AuthenticatedUser user, Long sessionId, UUID requestId, String question) throws Exception {
         java.util.Map<String, Object> payload = new java.util.HashMap<>();
         payload.put("requestId", requestId);
