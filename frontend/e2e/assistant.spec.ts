@@ -29,7 +29,10 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
         contentType: 'text/event-stream',
         body: sse([
           ['meta', { sessionId: 9, requestId: asked!.requestId }],
-          ['context', { toolCalls: 3, evidence: 2 }],
+          ['step', { node: 'load_memory_profile', label: '加载画像与记忆', summary: '已加载阅读画像，召回 1 条情景记忆', durationMs: 8 }],
+          ['step', { node: 'plan_and_route', label: '意图路由与规划', summary: '模式「跨书综合」，规划 3 项并行检索', durationMs: 12 }],
+          ['step', { node: 'execute_tools', label: '并行检索书架', summary: '第 1 轮并行执行 3 项工具，累计命中 2 条素材', durationMs: 18 }],
+          ['context', { toolCalls: 3, evidence: 2, mode: 'IDEA_SYNTHESIS', modeLabel: '跨书综合', reflectionRounds: 0 }],
           ['token', { text: answer.slice(0, 20) }],
           ['token', { text: answer.slice(20) }],
           ['done', { sessionId: 9, requestId: asked!.requestId, answer, citations, actions: [{ type: 'PLAN_PROPOSAL', proposalId: 42, summary: '把每日阅读从 30 分钟调到 20 分钟，周末补读。' }] }],
@@ -49,10 +52,13 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
   await expect(nav.getByRole('link')).toHaveText([/仪表盘/, /伴读助手/, /我的书架/, /读后札记/, /互文图谱/, /阅读进程/])
   await expect(page.getByTestId('assistant-welcome')).toBeVisible()
 
+  await page.getByRole('radio', { name: '跨书综合' }).click()
   await page.getByRole('button', { name: '最近有点忙，帮我把阅读计划放慢一点' }).click()
   const reply = page.getByTestId('assistant-answer-completed')
   await expect(reply).toContainText('划线都围绕着孤独')
-  expect(asked).toMatchObject({ question: '最近有点忙，帮我把阅读计划放慢一点' })
+  await expect(reply.getByTestId('assistant-mode-badge')).toHaveText('跨书综合')
+  await expect(reply.getByTestId('assistant-steps')).toContainText('并行检索书架')
+  expect(asked).toMatchObject({ question: '最近有点忙，帮我把阅读计划放慢一点', mode: 'IDEA_SYNTHESIS' })
   expect(asked!.sessionId).toBeUndefined()
   expect(streamQuery).toMatch(/^\?tz=/)
   await expect(page).toHaveURL(/\/assistant\?session=9$/)

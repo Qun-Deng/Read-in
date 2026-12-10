@@ -9,5 +9,14 @@ import java.util.UUID;
 public record AssistantQuestionRequest(
         Long sessionId,
         @NotNull UUID requestId,
-        @NotBlank @Size(max = 2000) String question) {
+        @NotBlank @Size(max = 2000) String question,
+        AssistantMode mode) {
+
+    public AssistantQuestionRequest(Long sessionId, UUID requestId, String question) {
+        this(sessionId, requestId, question, AssistantMode.AUTO);
+    }
+
+    public AssistantQuestionRequest {
+        mode = mode == null ? AssistantMode.AUTO : mode;
+    }
 }

@@ -2,10 +2,12 @@ package com.readingagent.modules.assistant.service;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.agent.graph.AgentTraceRecorder;
 import com.readingagent.modules.assistant.agent.AssistantAnswerGenerator;
 import com.readingagent.modules.assistant.agent.AssistantSkill;
 import com.readingagent.modules.assistant.agent.CitationFilter;
 import com.readingagent.modules.assistant.model.AssistantContext;
+import com.readingagent.modules.assistant.model.AssistantMode;
 import com.readingagent.modules.assistant.model.AssistantQuestionRequest;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.HistoryMessage;
@@ -15,8 +17,6 @@ import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
 import com.readingagent.modules.memory.service.MemoryService;
 import com.readingagent.modules.plan.model.dto.CreateReplanProposalRequest;
 import com.readingagent.modules.plan.replan.PlanReplanService;
-import com.readingagent.modules.profile.advisor.UserProfileAdvisor;
-import com.readingagent.modules.profile.advisor.UserProfileContext;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -42,7 +42,7 @@ import reactor.core.Disposable;
 
 /**
  * Streams one 伴读助手 turn as server-sent events:
- * meta → context (what was looked up) → token* → done, or error at any point.
+ * meta → step* → context → token* (with live citation filtering) → done, or error at any point.
  */
 @Service
 public class AssistantStreamService {
@@ -53,8 +53,8 @@ public class AssistantStreamService {
     private final AssistantSkill skill;
     private final AssistantAnswerGenerator generator;
     private final PlanReplanService replans;
-    private final Optional<UserProfileAdvisor> profileAdvisor;
     private final Optional<MemoryService> memoryService;
+    private final Optional<AgentTraceRecorder> traceRecorder;
     private final Executor executor;
     private final long timeoutMs;
 
@@ -74,16 +74,16 @@ public class AssistantStreamService {
             AssistantSkill skill,
             AssistantAnswerGenerator generator,
             PlanReplanService replans,
-            Optional<UserProfileAdvisor> profileAdvisor,
             Optional<MemoryService> memoryService,
+            Optional<AgentTraceRecorder> traceRecorder,
             @Qualifier("chatStreamExecutor") Executor executor,
             @Value("${chat.stream.timeout-ms:90000}") long timeoutMs) {
         this.store = store;
         this.skill = skill;
         this.generator = generator;
         this.replans = replans;
-        this.profileAdvisor = profileAdvisor == null ? Optional.empty() : profileAdvisor;
         this.memoryService = memoryService == null ? Optional.empty() : memoryService;
+        this.traceRecorder = traceRecorder == null ? Optional.empty() : traceRecorder;
         this.executor = executor;
         this.timeoutMs = timeoutMs;
     }
@@ -117,50 +117,94 @@ public class AssistantStreamService {
             stream.fail(new BusinessException(409, "This question is already being answered"));
             return;
         }
+
+        long runStart = System.nanoTime();
+        AssistantMode requestedMode = request.mode() == null ? AssistantMode.AUTO : request.mode();
+        Long runId = traceRecorder
+                .map(recorder -> recorder.startRun(
+                        userId, turn.sessionId(), turn.requestId(), "ASSISTANT", requestedMode.name()))
+                .orElse(null);
+
         try {
             List<HistoryMessage> history = store.history(userId, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
-            AssistantSkill.Gathered gathered = skill.gather(request.question(), history, zone);
+            AssistantSkill.Gathered gathered = skill.gather(
+                    userId,
+                    turn.sessionId(),
+                    request.question(),
+                    history,
+                    zone,
+                    requestedMode,
+                    step -> {
+                        traceRecorder.ifPresent(recorder -> recorder.recordStep(runId, userId, step));
+                        stream.send("step", Map.of(
+                                "node", step.nodeName(),
+                                "label", stepLabel(step.nodeName()),
+                                "summary", step.summary(),
+                                "durationMs", step.durationMs()));
+                    });
+
             List<String> facts = new ArrayList<>(gathered.context().facts());
             List<AssistantActionVO> actions = new ArrayList<>();
             if (gathered.proposeReplan()) {
                 proposeReplan(turn, facts, actions);
             }
-            UserProfileContext profileContext = loadProfileSafe();
-            String profileRef = profileContext != null && !profileContext.includedFacets().isEmpty()
-                    ? profileContext.referenceData() : null;
-            String profileGuidance = profileRef != null ? profileContext.systemGuidance() : null;
-            MemoryService.MemorySnapshot memory = memoryService
-                    .map(service -> service.loadForTurn(userId, turn.sessionId(), request.question()))
-                    .orElse(MemoryService.MemorySnapshot.empty());
+            AssistantContext base = gathered.context();
             AssistantContext context = new AssistantContext(
-                    gathered.context().evidence(),
+                    base.evidence(),
                     List.copyOf(facts),
-                    profileRef,
-                    profileGuidance,
-                    memory.rollingSummary(),
-                    memory.episodicMemories());
-            stream.send("context", Map.of("toolCalls", gathered.toolCalls(), "evidence", context.evidence().size()));
+                    base.profileReference(),
+                    base.profileGuidance(),
+                    base.rollingSummary(),
+                    base.episodicMemories(),
+                    gathered.mode());
+
+            stream.send("context", Map.of(
+                    "toolCalls", gathered.toolCalls(),
+                    "evidence", context.evidence().size(),
+                    "mode", gathered.mode().name(),
+                    "modeLabel", gathered.mode().displayLabel(),
+                    "reflectionRounds", gathered.reflectionRounds()));
+
             if (stream.cancelled()) {
                 store.fail(userId, turn, "Client disconnected");
+                finishTrace(runId, userId, gathered, "CANCELLED", elapsedMs(runStart), "Client disconnected");
                 return;
             }
+
             StringBuilder raw = new StringBuilder();
+            StringBuilder pending = new StringBuilder();
             Disposable subscription = generator.stream(request.question(), history, context)
                     .timeout(Duration.ofMillis(timeoutMs))
                     .filter(token -> token != null && !token.isEmpty())
                     .subscribe(
                             token -> {
                                 raw.append(token);
-                                stream.send("token", Map.of("text", token));
+                                pending.append(token);
+                                String safe = CitationFilter.drainCompleteText(context.evidence(), pending);
+                                if (!safe.isEmpty()) {
+                                    stream.send("token", Map.of("text", safe));
+                                }
                             },
                             error -> asUser(userId, () -> {
                                 store.fail(userId, turn, error.getClass().getSimpleName());
+                                finishTrace(runId, userId, gathered, "FAILED", elapsedMs(runStart),
+                                        error.getClass().getSimpleName());
                                 stream.fail(error);
                             }),
-                            () -> asUser(userId, () -> finish(userId, turn, request.question(), context, raw.toString(), actions, stream)));
+                            () -> asUser(userId, () -> {
+                                String tail = CitationFilter.flushPending(context.evidence(), pending);
+                                if (!tail.isEmpty()) {
+                                    stream.send("token", Map.of("text", tail));
+                                }
+                                finish(userId, turn, request.question(), context, raw.toString(),
+                                        actions, gathered, runId, runStart, stream);
+                            }));
             stream.subscription(subscription);
         } catch (Throwable exception) {
             store.fail(userId, turn, exception.getClass().getSimpleName());
+            traceRecorder.ifPresent(recorder -> recorder.finishRun(
+                    runId, userId, requestedMode.name(), "FAILED", 0, 0, 0,
+                    elapsedMs(runStart), exception.getClass().getSimpleName()));
             stream.fail(exception);
         }
     }
@@ -177,22 +221,20 @@ public class AssistantStreamService {
         }
     }
 
-    private UserProfileContext loadProfileSafe() {
-        if (profileAdvisor.isEmpty()) {
-            return null;
-        }
-        try {
-            return profileAdvisor.get().advise();
-        } catch (RuntimeException exception) {
-            log.warn("Unable to load reader profile for assistant: {}", exception.getMessage());
-            return null;
-        }
-    }
-
-    private void finish(long userId, AssistantConversationStore.Turn turn, String question, AssistantContext context,
-                        String raw, List<AssistantActionVO> actions, Stream stream) {
+    private void finish(
+            long userId,
+            AssistantConversationStore.Turn turn,
+            String question,
+            AssistantContext context,
+            String raw,
+            List<AssistantActionVO> actions,
+            AssistantSkill.Gathered gathered,
+            Long runId,
+            long runStart,
+            Stream stream) {
         if (stream.cancelled()) {
             store.fail(userId, turn, "Client disconnected");
+            finishTrace(runId, userId, gathered, "CANCELLED", elapsedMs(runStart), "Client disconnected");
             return;
         }
         try {
@@ -201,6 +243,7 @@ public class AssistantStreamService {
                 throw new BusinessException(502, "The assistant returned an empty answer");
             }
             store.complete(userId, turn, filtered.text(), filtered.cited(), actions);
+            finishTrace(runId, userId, gathered, "COMPLETED", elapsedMs(runStart), null);
             stream.done(new AssistantAnswerVO(turn.sessionId(), turn.requestId(), filtered.text(),
                     filtered.cited().stream().map(AssistantCitationVO::from).toList(), actions));
             memoryService.ifPresent(service -> {
@@ -219,8 +262,43 @@ public class AssistantStreamService {
             });
         } catch (Throwable exception) {
             store.fail(userId, turn, exception.getClass().getSimpleName());
+            finishTrace(runId, userId, gathered, "FAILED", elapsedMs(runStart), exception.getClass().getSimpleName());
             stream.fail(exception);
         }
+    }
+
+    private void finishTrace(
+            Long runId,
+            long userId,
+            AssistantSkill.Gathered gathered,
+            String status,
+            long durationMs,
+            String errorMessage) {
+        traceRecorder.ifPresent(recorder -> recorder.finishRun(
+                runId,
+                userId,
+                gathered.mode().name(),
+                status,
+                gathered.toolCalls(),
+                gathered.reflectionRounds(),
+                gathered.context().evidence().size(),
+                durationMs,
+                errorMessage));
+    }
+
+    private static String stepLabel(String nodeName) {
+        return switch (nodeName) {
+            case AssistantSkill.NODE_LOAD_MEMORY_PROFILE -> "加载画像与记忆";
+            case AssistantSkill.NODE_PLAN_AND_ROUTE -> "意图路由与规划";
+            case AssistantSkill.NODE_EXECUTE_TOOLS -> "并行检索书架";
+            case AssistantSkill.NODE_REFLECT_AND_REFINE -> "反思证据覆盖";
+            case AssistantSkill.NODE_FINALIZE_CONTEXT -> "整理引用上下文";
+            default -> nodeName;
+        };
+    }
+
+    private static long elapsedMs(long startNanos) {
+        return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
     }
 
     private static void asUser(long userId, Runnable action) {

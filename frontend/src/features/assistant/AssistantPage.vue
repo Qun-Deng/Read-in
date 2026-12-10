@@ -11,6 +11,7 @@ import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi
 
 import {
   askAssistant,
+  ASSISTANT_MODE_OPTIONS,
   CITATION_TYPE_LABELS,
   citationLocation,
   getAssistantConversation,
@@ -18,6 +19,8 @@ import {
   splitCitations,
   type AssistantAction,
   type AssistantCitation,
+  type AssistantMode,
+  type AssistantStep,
 } from './assistantApi'
 
 interface Turn {
@@ -28,6 +31,8 @@ interface Turn {
   citations: AssistantCitation[]
   actions: AssistantAction[]
   note?: string
+  steps?: AssistantStep[]
+  modeLabel?: string
 }
 
 const QUESTION_MAX = 2000
@@ -46,6 +51,7 @@ const sessionId = computed(() => (typeof route.query.session === 'string' ? Numb
 const sessionsQuery = useQuery({ queryKey: ['assistant-sessions'], queryFn: listAssistantSessions, staleTime: 10_000 })
 const turns = ref<Turn[]>([])
 const question = ref('')
+const selectedMode = ref<AssistantMode>('AUTO')
 const streaming = ref(false)
 const errorMessage = ref('')
 const scroller = ref<HTMLElement | null>(null)
@@ -108,14 +114,19 @@ async function send(text = question.value): Promise<void> {
   streaming.value = true
   const requestId = crypto.randomUUID()
   turns.value.push({ key: `q-${requestId}`, role: 'USER', content: trimmed, status: 'COMPLETED', citations: [], actions: [] })
-  turns.value.push({ key: `a-${requestId}`, role: 'ASSISTANT', content: '', status: 'PENDING', citations: [], actions: [], note: '正在翻阅你的书架…' })
+  turns.value.push({ key: `a-${requestId}`, role: 'ASSISTANT', content: '', status: 'PENDING', citations: [], actions: [], note: '正在翻阅你的书架…', steps: [] })
   // The reactive copy in the list, so streamed updates render.
   const turn = turns.value[turns.value.length - 1]!
   await scrollToEnd()
   controller = new AbortController()
   try {
     const done = await askAssistant(
-      { sessionId: sessionId.value ?? undefined, requestId, question: trimmed },
+      {
+        sessionId: sessionId.value ?? undefined,
+        requestId,
+        question: trimmed,
+        mode: selectedMode.value,
+      },
       controller.signal,
       {
         onMeta: (meta) => {
@@ -124,8 +135,19 @@ async function send(text = question.value): Promise<void> {
             void router.replace({ query: { session: String(meta.sessionId) } })
           }
         },
+        onStep: (step) => {
+          turn.steps = [...(turn.steps ?? []), step]
+          turn.note = `${step.label} · ${step.summary}`
+          void scrollToEnd()
+        },
         onContext: (context) => {
-          turn.note = context.evidence > 0 ? `查阅了 ${context.evidence} 处笔记与原文` : '没有找到直接相关的笔记，按阅读数据回答'
+          if (context.modeLabel) turn.modeLabel = context.modeLabel
+          const baseNote = context.evidence > 0
+            ? `查阅了 ${context.evidence} 处笔记与原文`
+            : '没有找到直接相关的笔记，按阅读数据回答'
+          turn.note = context.reflectionRounds
+            ? `${baseNote}（含 ${context.reflectionRounds} 轮补充检索）`
+            : baseNote
         },
         onText: (piece) => {
           turn.content += piece
@@ -257,9 +279,21 @@ onBeforeUnmount(() => controller?.abort())
           <article v-for="turn in turns" :key="turn.key" :class="turn.role === 'USER' ? 'flex justify-end' : ''">
             <p v-if="turn.role === 'USER'" class="max-w-[85%] whitespace-pre-line rounded bg-[#F3F1EC] px-3.5 py-2.5 text-sm leading-6">{{ turn.content }}</p>
             <div v-else class="max-w-[95%]" :data-testid="`assistant-answer-${turn.status.toLowerCase()}`">
-              <p v-if="turn.note" class="mb-2 flex items-center gap-1.5 text-[11px] text-[#8C8881]">
-                <LoaderCircle v-if="turn.status === 'PENDING'" :size="12" class="animate-spin" aria-hidden="true" />{{ turn.note }}
+              <p v-if="turn.note || turn.modeLabel" class="mb-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[#8C8881]">
+                <LoaderCircle v-if="turn.status === 'PENDING'" :size="12" class="animate-spin" aria-hidden="true" />
+                <span v-if="turn.modeLabel" class="rounded bg-[#F3EBDD] px-1.5 py-0.5 text-[10px] text-[#7A5A2E]" data-testid="assistant-mode-badge">{{ turn.modeLabel }}</span>
+                <span v-if="turn.note">{{ turn.note }}</span>
               </p>
+              <ol v-if="turn.steps && turn.steps.length" class="mb-3 flex flex-wrap gap-1.5" aria-label="检索步骤" data-testid="assistant-steps">
+                <li
+                  v-for="(step, idx) in turn.steps"
+                  :key="`${step.node}-${idx}`"
+                  :title="step.summary"
+                  class="rounded border border-[#EFECE6] bg-[#FCFBF9] px-2 py-0.5 text-[10px] text-[#7A7770]"
+                >
+                  {{ step.label }}
+                </li>
+              </ol>
               <p v-if="turn.content" class="whitespace-pre-line font-serif text-[15px] leading-7">
                 <template v-for="(part, index) in splitCitations(turn.content)" :key="index">
                   <template v-if="part.kind === 'text'">{{ part.text }}</template>
@@ -306,6 +340,23 @@ onBeforeUnmount(() => controller?.abort())
 
         <form class="border-t border-[#EFECE6] p-3 sm:p-4" @submit.prevent="send()">
           <p v-if="errorMessage" role="alert" class="mb-2 text-xs text-[#8B4940]">{{ errorMessage }}</p>
+          <div class="mb-2 flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="对话模式" data-testid="assistant-mode-switcher">
+            <button
+              v-for="option in ASSISTANT_MODE_OPTIONS"
+              :key="option.value"
+              type="button"
+              role="radio"
+              :aria-checked="selectedMode === option.value"
+              :title="option.hint"
+              class="focus-ring rounded-full border px-2.5 py-1 text-[11px] transition-colors"
+              :class="selectedMode === option.value
+                ? 'border-[#B8894A] bg-[#F3EBDD] text-[#7A5A2E]'
+                : 'border-[#E5E2DC] bg-transparent text-[#6F6C65] hover:border-[#C9C4BA]'"
+              @click="selectedMode = option.value"
+            >
+              {{ option.label }}
+            </button>
+          </div>
           <div class="flex items-end gap-2 rounded border border-[#E5E2DC] bg-[#FCFBF9] p-2 focus-within:border-[#1A1918]">
             <textarea
               v-model="question"

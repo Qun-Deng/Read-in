@@ -6,6 +6,36 @@ import { readerTimeZone } from '@/features/stats/statsApi'
 
 export type CitationType = 'NOTE' | 'REFLECTION' | 'PASSAGE'
 
+export type AssistantMode = 'AUTO' | 'FACT_QA' | 'IDEA_SYNTHESIS' | 'SOCRATIC_DIALOGUE' | 'PLAN_COACH'
+
+export interface AssistantModeOption {
+  value: AssistantMode
+  label: string
+  hint: string
+}
+
+export const ASSISTANT_MODE_OPTIONS: AssistantModeOption[] = [
+  { value: 'AUTO', label: '智能路由', hint: '自动识别问题意图' },
+  { value: 'IDEA_SYNTHESIS', label: '跨书综合', hint: '串联多本书的思想呼应与张力' },
+  { value: 'SOCRATIC_DIALOGUE', label: '思辨追问', hint: '结合笔记提出启发式追问' },
+  { value: 'FACT_QA', label: '事实精查', hint: '严谨核对原文与划线依据' },
+]
+
+export interface AssistantStep {
+  node: string
+  label: string
+  summary: string
+  durationMs?: number
+}
+
+export interface AssistantContextEvent {
+  toolCalls: number
+  evidence: number
+  mode?: AssistantMode
+  modeLabel?: string
+  reflectionRounds?: number
+}
+
 export interface AssistantCitation {
   /** N#, R# or C#, as written in the answer. */
   label: string
@@ -68,24 +98,29 @@ export function getAssistantConversation(sessionId: number): Promise<AssistantCo
 }
 
 export function askAssistant(
-  request: { sessionId?: number; requestId: string; question: string },
+  request: { sessionId?: number; requestId: string; question: string; mode?: AssistantMode },
   signal: AbortSignal,
   handlers: {
     onMeta: (meta: { sessionId: number; requestId: string }) => void
-    onContext: (context: { toolCalls: number; evidence: number }) => void
+    onStep?: (step: AssistantStep) => void
+    onContext: (context: AssistantContextEvent) => void
     onText: (text: string) => void
   },
 ): Promise<AssistantAnswer> {
   const tz = readerTimeZone()
+  const payload = request.mode && request.mode !== 'AUTO'
+    ? request
+    : { sessionId: request.sessionId, requestId: request.requestId, question: request.question }
   return postEventStream<AssistantAnswer>(
     '/assistant/stream',
-    request,
+    payload,
     { signal, params: tz ? { tz } : undefined, interruptedMessage: '伴读助手的回答意外中断', timeout: 120_000 },
-    (event, payload) => {
-      if (event === 'meta') handlers.onMeta(payload)
-      if (event === 'context') handlers.onContext(payload)
-      if (event === 'token') handlers.onText(payload.text)
-      return event === 'done' ? payload : undefined
+    (event, data) => {
+      if (event === 'meta') handlers.onMeta(data)
+      if (event === 'step') handlers.onStep?.(data)
+      if (event === 'context') handlers.onContext(data)
+      if (event === 'token') handlers.onText(data.text)
+      return event === 'done' ? data : undefined
     },
   )
 }

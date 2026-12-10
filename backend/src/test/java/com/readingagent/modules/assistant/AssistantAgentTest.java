@@ -4,11 +4,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.agent.graph.StepTrace;
+import com.readingagent.modules.assistant.agent.AssistantPlanner;
+import com.readingagent.modules.assistant.agent.AssistantSkill;
 import com.readingagent.modules.assistant.agent.AssistantSkillLabels;
 import com.readingagent.modules.assistant.agent.CitationFilter;
+import com.readingagent.modules.assistant.model.AssistantMode;
+import com.readingagent.modules.assistant.model.AssistantPlan;
+import com.readingagent.modules.assistant.model.AssistantPlan.ToolName;
+import com.readingagent.modules.assistant.model.AssistantPlan.ToolRequest;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.assistant.model.ToolResult;
+import com.readingagent.modules.assistant.tool.ConceptGraphTool;
+import com.readingagent.modules.assistant.tool.LibraryNoteSearchTool;
+import com.readingagent.modules.assistant.tool.LibraryPassageSearchTool;
 import com.readingagent.modules.assistant.tool.ReadingOverviewTool;
 import com.readingagent.modules.assistant.tool.TextSimilarity;
 import com.readingagent.modules.home.HomeService;
@@ -91,5 +102,77 @@ class AssistantAgentTest {
         ToolResult result = tool.execute(zone);
 
         assertThat(result.facts()).anyMatch(fact -> fact.contains("已完成 2/4 项"));
+    }
+
+    @Test
+    void streamsCitationsWithoutFlashingInventedMarkersAcrossSplitTokens() {
+        var evidence = AssistantSkillLabels.label(List.of(new ToolResult(List.of(note(1), passage(2)), List.of())))
+                .evidence();
+        StringBuilder pending = new StringBuilder();
+        StringBuilder emitted = new StringBuilder();
+        for (String token : List.of("两本书写到了[", "N1", "]和伪造[", "N9", "]，以及[C", "1]与尾[")) {
+            pending.append(token);
+            emitted.append(CitationFilter.drainCompleteText(evidence, pending));
+        }
+        emitted.append(CitationFilter.flushPending(evidence, pending));
+
+        assertThat(emitted.toString()).isEqualTo("两本书写到了[N1]和伪造，以及[C1]与尾[");
+        assertThat(emitted.toString()).doesNotContain("[N9]");
+    }
+
+    @Test
+    void resolvesCognitiveModeAutomaticallyOrByExplicitOverride() {
+        AssistantPlan graphPlan = new AssistantPlan(List.of(new ToolRequest(ToolName.CONCEPT_GRAPH, null, "孤独")), false);
+        AssistantPlan replan = new AssistantPlan(List.of(new ToolRequest(ToolName.READING_OVERVIEW, null, null)), true);
+
+        assertThat(AssistantMode.resolve(AssistantMode.AUTO, graphPlan, "怎么看孤独")).isEqualTo(AssistantMode.IDEA_SYNTHESIS);
+        assertThat(AssistantMode.resolve(AssistantMode.AUTO, replan, "帮我调整")).isEqualTo(AssistantMode.PLAN_COACH);
+        assertThat(AssistantMode.resolve(AssistantMode.AUTO, new AssistantPlan(List.of(), false), "为什么默尔索会冷漠？"))
+                .isEqualTo(AssistantMode.SOCRATIC_DIALOGUE);
+        assertThat(AssistantMode.resolve(AssistantMode.SOCRATIC_DIALOGUE, graphPlan, "简单问下"))
+                .isEqualTo(AssistantMode.SOCRATIC_DIALOGUE);
+    }
+
+    @Test
+    void triggersBoundedReflectionLoopAndPropagatesUserContextOnVirtualThreads() {
+        AssistantPlanner planner = (q, h) -> new AssistantPlan(
+                List.of(new ToolRequest(ToolName.SEARCH_NOTES, "孤独", null)), false);
+        LibraryNoteSearchTool noteSearch = mock(LibraryNoteSearchTool.class);
+        LibraryPassageSearchTool passageSearch = mock(LibraryPassageSearchTool.class);
+        ReadingOverviewTool overview = mock(ReadingOverviewTool.class);
+        ConceptGraphTool conceptGraph = mock(ConceptGraphTool.class);
+
+        when(noteSearch.readOnly()).thenReturn(true);
+        when(passageSearch.readOnly()).thenReturn(true);
+        when(overview.readOnly()).thenReturn(true);
+        when(conceptGraph.readOnly()).thenReturn(true);
+
+        when(noteSearch.execute(org.mockito.ArgumentMatchers.any())).thenReturn(ToolResult.empty());
+        when(conceptGraph.execute(org.mockito.ArgumentMatchers.any())).thenAnswer(inv -> {
+            assertThat(UserContext.getUserId()).isEqualTo(77L);
+            return new ToolResult(List.of(note(10)), List.of("图谱补充关联"));
+        });
+        when(passageSearch.execute(org.mockito.ArgumentMatchers.any())).thenAnswer(inv -> {
+            assertThat(UserContext.getUserId()).isEqualTo(77L);
+            return new ToolResult(List.of(passage(20)), List.of());
+        });
+
+        AssistantSkill skill = new AssistantSkill(
+                planner, noteSearch, passageSearch, overview, conceptGraph, 8, 5, 10_000);
+        AssistantSkill.Gathered gathered = skill.gather(
+                77L, 1L, "对比这两本书里的孤独", List.of(), ZoneId.of("Asia/Shanghai"),
+                AssistantMode.IDEA_SYNTHESIS, step -> {});
+
+        assertThat(gathered.reflectionRounds()).isEqualTo(1);
+        assertThat(gathered.toolCalls()).isEqualTo(3);
+        assertThat(gathered.context().evidence()).hasSize(2);
+        assertThat(gathered.steps()).extracting(StepTrace::nodeName).containsExactly(
+                AssistantSkill.NODE_LOAD_MEMORY_PROFILE,
+                AssistantSkill.NODE_PLAN_AND_ROUTE,
+                AssistantSkill.NODE_EXECUTE_TOOLS,
+                AssistantSkill.NODE_REFLECT_AND_REFINE,
+                AssistantSkill.NODE_EXECUTE_TOOLS,
+                AssistantSkill.NODE_REFLECT_AND_REFINE,
+                AssistantSkill.NODE_FINALIZE_CONTEXT);
     }
 }

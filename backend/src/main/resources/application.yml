@@ -94,10 +94,11 @@ assistant:
   planner:
     timeout-ms: ${ASSISTANT_PLANNER_TIMEOUT_MS:15000}
   agent:
-    # 伴读助手: one planning step plus at most this many read-only lookups per question.
+    # 伴读助手: StateGraph loop with planning, parallel read-only tools, and bounded reflection.
     max-steps: ${ASSISTANT_AGENT_MAX_STEPS:6}
     max-tool-calls: ${ASSISTANT_AGENT_MAX_TOOL_CALLS:4}
     timeout-ms: ${ASSISTANT_AGENT_TIMEOUT_MS:30000}
+    max-reflection-rounds: ${ASSISTANT_AGENT_MAX_REFLECTION_ROUNDS:1}
 graph:
   link:
     # Judged relations at or above this confidence join the knowledge graph without review.
