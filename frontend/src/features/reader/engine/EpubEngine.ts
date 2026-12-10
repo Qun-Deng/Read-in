@@ -10,9 +10,11 @@ export interface OpenOptions {
   initialSpine?: number | null
   cacheKey?: string
   timeoutMs?: number
+  onStage?: (stage: 'opening' | 'rendering') => void
 }
 
 const DEFAULT_OPEN_TIMEOUT_MS = 20_000
+const FONT_ASSET_PATTERN = /\.(?:ttf|otf|woff2?|eot)(?:$|[?#])/i
 
 export const HIGHLIGHT_COLORS: Record<HighlightColor, string> = {
   YELLOW: 'rgba(234, 197, 79, 0.35)',
@@ -82,9 +84,11 @@ export class EpubEngine {
         ? ePub(source, { openAs: 'epub' })
         : ePub(source)
     this.book = book
+    hardenEpubBook(book)
 
     try {
-      await withTimeout(book.ready, timeoutMs, '打开电子书超时，请重试')
+      options.onStage?.('opening')
+      await withTimeout(waitForBookReady(book), timeoutMs, '打开电子书超时，请重试')
       if (this.destroyed || this.book !== book) return
 
       const rendition = book.renderTo(container, {
@@ -93,6 +97,7 @@ export class EpubEngine {
         flow: 'paginated',
         spread: 'auto',
         minSpreadWidth: 960,
+        method: 'srcdoc',
         allowScriptedContent: false,
       })
       this.rendition = rendition
@@ -103,13 +108,9 @@ export class EpubEngine {
       rendition.on('relocated', this.handleRelocated)
       rendition.on('selected', this.handleSelected)
 
+      options.onStage?.('rendering')
       const initialTarget = this.resolveInitialTarget(book, options)
-      try {
-        await withTimeout(rendition.display(initialTarget), timeoutMs, '渲染书页超时，请重试')
-      } catch (error) {
-        if (!initialTarget || this.destroyed || this.book !== book) throw error
-        await withTimeout(rendition.display(), timeoutMs, '渲染书页超时，请重试')
-      }
+      await this.displayInitialPage(book, rendition, initialTarget, timeoutMs)
       if (this.destroyed || this.book !== book) return
 
       const contents = rendition.getContents()
@@ -249,6 +250,35 @@ export class EpubEngine {
       if (section?.href) return section.href
     }
     return undefined
+  }
+
+  private async displayInitialPage(
+    book: Book,
+    rendition: Rendition,
+    initialTarget: string | undefined,
+    timeoutMs: number,
+  ): Promise<void> {
+    const candidates: Array<string | undefined> = initialTarget ? [initialTarget, undefined] : [undefined]
+    // If cover/spine 0 is malformed in an EPUB, fall back to the next couple of spine sections.
+    for (let index = 1; index <= 2; index++) {
+      const section = book.spine?.get?.(index)
+      if (section?.href && !candidates.includes(section.href)) {
+        candidates.push(section.href)
+      }
+    }
+
+    let lastError: unknown
+    for (const target of candidates) {
+      if (this.destroyed || this.book !== book) return
+      try {
+        await displayWithGuard(rendition, target, timeoutMs)
+        return
+      } catch (error) {
+        lastError = error
+        if (this.destroyed || this.book !== book) return
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('渲染书页失败，请重试')
   }
 
   private async hydrateLocations(book: Book, cacheKey?: string): Promise<void> {
@@ -429,4 +459,195 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
       },
     )
   })
+}
+
+type MutableBook = Book & {
+  on?: (event: string, listener: (...args: unknown[]) => void) => void
+  off?: (event: string, listener: (...args: unknown[]) => void) => void
+  archive?: {
+    zip?: {
+      file: (path: string) => { name: string; async: (type: string) => Promise<unknown> } | null
+      files?: Record<string, { name: string; async: (type: string) => Promise<unknown> }>
+    }
+    getBlob?: (url: string, mimeType?: string) => Promise<Blob> | undefined
+    getText?: (url: string, encoding?: string) => Promise<string> | undefined
+    getBase64?: (url: string, mimeType?: string) => Promise<string> | undefined
+  }
+  resources?: {
+    assets?: Array<{ href?: string; type?: string }>
+    urls?: string[]
+  }
+  replacements?: () => Promise<unknown>
+  loadNavigation?: (...args: unknown[]) => Promise<unknown>
+  navigation?: { toc: NavItem[] }
+  opening?: { resolve: (value: unknown) => void }
+}
+
+/**
+ * Patches well-known epubjs hang points on real-world Chinese EPUBs:
+ * 1) Avoids eager JSZip decompression of multi-MB embedded font files (.ttf/.otf/.woff) before first paint.
+ * 2) Guards Archive path decoding against literal '%' URIError and case/slash mismatches.
+ * 3) Ensures broken CSS or malformed toc.ncx never leaves book.ready / book.opened unresolved.
+ */
+function hardenEpubBook(rawBook: Book): void {
+  const book = rawBook as MutableBook
+
+  if (book.archive && typeof book.archive.getText === 'function') {
+    const archive = book.archive
+    const resolveZipEntry = (url: string) => {
+      const zip = archive.zip
+      if (!zip) return null
+      const stripped = url.startsWith('/') ? url.slice(1) : url
+      const candidates = new Set<string>()
+      try {
+        candidates.add(decodeURIComponent(stripped))
+      } catch {
+        // Filenames with literal '%' would otherwise throw URIError and stall book.opened forever.
+      }
+      candidates.add(stripped)
+      candidates.add(stripped.replace(/^\/+/, ''))
+      for (const candidate of candidates) {
+        const direct = zip.file(candidate)
+        if (direct) return direct
+      }
+      if (zip.files) {
+        const lowerTargets = new Set([...candidates].map((c) => c.toLowerCase()))
+        for (const [name, entry] of Object.entries(zip.files)) {
+          if (lowerTargets.has(name.toLowerCase())) return entry
+        }
+      }
+      return null
+    }
+
+    const originalGetText = archive.getText.bind(archive)
+    archive.getText = (url: string, encoding?: string) => {
+      try {
+        const direct = originalGetText(url, encoding)
+        if (direct) return direct
+      } catch {
+        // Fall through to tolerant lookup.
+      }
+      const entry = resolveZipEntry(url)
+      return entry ? (entry.async('string') as Promise<string>) : undefined
+    }
+
+    if (typeof archive.getBlob === 'function') {
+      const originalGetBlob = archive.getBlob.bind(archive)
+      archive.getBlob = (url: string, mimeType?: string) => {
+        try {
+          const direct = originalGetBlob(url, mimeType)
+          if (direct) return direct
+        } catch {
+          // Fall through to tolerant lookup.
+        }
+        const entry = resolveZipEntry(url)
+        if (!entry) return undefined
+        return (entry.async('uint8array') as Promise<Uint8Array>).then(
+          (bytes) => new Blob([bytes as BlobPart], { type: mimeType || 'application/octet-stream' }),
+        )
+      }
+    }
+
+    if (typeof archive.getBase64 === 'function') {
+      const originalGetBase64 = archive.getBase64.bind(archive)
+      archive.getBase64 = (url: string, mimeType?: string) => {
+        try {
+          const direct = originalGetBase64(url, mimeType)
+          if (direct) return direct
+        } catch {
+          // Fall through to tolerant lookup.
+        }
+        const entry = resolveZipEntry(url)
+        if (!entry) return undefined
+        return (entry.async('base64') as Promise<string>).then(
+          (data) => `data:${mimeType || 'application/octet-stream'};base64,${data}`,
+        )
+      }
+    }
+  }
+
+  if (typeof book.loadNavigation === 'function') {
+    const originalLoadNavigation = book.loadNavigation.bind(book)
+    book.loadNavigation = (...args: unknown[]) =>
+      Promise.resolve()
+        .then(() => originalLoadNavigation(...args))
+        .catch((error) => {
+          console.warn('EPUB navigation failed to load, continuing without TOC', error)
+          book.navigation = { toc: [] }
+          return book.navigation
+        })
+  }
+
+  if (typeof book.replacements === 'function') {
+    const originalReplacements = book.replacements.bind(book)
+    book.replacements = () => {
+      if (book.resources?.assets && book.resources?.urls) {
+        const keptAssets = book.resources.assets.filter((item) => !isFontAsset(item.href, item.type))
+        if (keptAssets.length !== book.resources.assets.length) {
+          book.resources.assets = keptAssets
+          book.resources.urls = keptAssets
+            .map((item) => item.href)
+            .filter((href): href is string => typeof href === 'string')
+        }
+      }
+      return Promise.resolve()
+        .then(() => originalReplacements())
+        .catch((error) => {
+          console.warn('EPUB resource replacement failed, continuing with raw resources', error)
+          return []
+        })
+    }
+  }
+}
+
+function isFontAsset(href?: string, mimeType?: string): boolean {
+  if (mimeType && (mimeType.startsWith('font/') || mimeType.includes('font') || mimeType.includes('opentype'))) {
+    return true
+  }
+  return Boolean(href && FONT_ASSET_PATTERN.test(href))
+}
+
+function waitForBookReady(rawBook: Book): Promise<unknown> {
+  const book = rawBook as MutableBook
+  if (typeof book.on !== 'function' || typeof book.off !== 'function') {
+    return book.ready
+  }
+  return new Promise((resolve, reject) => {
+    const onOpenFailed = (err: unknown) => {
+      book.off?.('openFailed', onOpenFailed)
+      reject(err instanceof Error ? err : new Error('电子书文件解析失败，请检查文件是否完整'))
+    }
+    book.on?.('openFailed', onOpenFailed)
+    book.ready.then(
+      (value) => {
+        book.off?.('openFailed', onOpenFailed)
+        resolve(value)
+      },
+      (error) => {
+        book.off?.('openFailed', onOpenFailed)
+        reject(error)
+      },
+    )
+  })
+}
+
+function displayWithGuard(rendition: Rendition, target: string | undefined, timeoutMs: number): Promise<unknown> {
+  const guarded = new Promise((resolve, reject) => {
+    const onDisplayError = (err: unknown) => {
+      rendition.off('displayError', onDisplayError)
+      reject(err instanceof Error ? err : new Error('渲染书页失败'))
+    }
+    rendition.on('displayError', onDisplayError)
+    rendition.display(target).then(
+      (value) => {
+        rendition.off('displayError', onDisplayError)
+        resolve(value)
+      },
+      (error) => {
+        rendition.off('displayError', onDisplayError)
+        reject(error)
+      },
+    )
+  })
+  return withTimeout(guarded, timeoutMs, '渲染书页超时，请重试')
 }
