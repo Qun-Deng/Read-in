@@ -266,6 +266,43 @@ class RagRetrievalIntegrationTest {
                 .extracting(RetrievedChunk::chunkId).containsExactly(current);
     }
 
+    @Test
+    void excludesFrontMatterSpoilersWhenReadingBodyWithBoundary() throws Exception {
+        Long book = seedBook(userId);
+        Long prefaceSpoiler = seedChunkWithRole(userId, book, 0, 1,
+                "导读：主人公最终被法庭判处死刑。", vector(1, 0), MODEL, "FRONT_MATTER");
+        Long chapterBody = seedChunkWithRole(userId, book, 1, 2,
+                "今天妈妈死了，也许是昨天，我不知道。", vector(0.5f, 0.5f), MODEL, "BODY");
+
+        assertThat(retrieval.retrieve(book, "死刑", 5, 1))
+                .extracting(RetrievedChunk::chunkId)
+                .containsExactly(chapterBody)
+                .doesNotContain(prefaceSpoiler);
+
+        assertThat(retrieval.retrieve(book, "死刑", 5, 0))
+                .extracting(RetrievedChunk::chunkId)
+                .containsExactly(prefaceSpoiler);
+    }
+
+    @Test
+    void hybridRrfLiftsFuzzyTrigramMatchesWhenExactSubstringDoesNotMatch() throws Exception {
+        Long book = seedBook(userId);
+        seedChunk(userId, book, 0, 1, "海滩上的阳光非常刺眼，让人晕眩。", vector(0.95f, 0.31f), MODEL);
+        Long fuzzy = seedChunk(userId, book, 1, 2,
+                "上午十一时，傍晚六时，老头萨拉玛诺都要牵狗出门散步。", vector(0.90f, 0.43f), MODEL);
+
+        assertThat(retrieval.retrieve(book, "萨拉玛诺每天几点牵狗散步", 1, null))
+                .extracting(RetrievedChunk::chunkId)
+                .containsExactly(fuzzy);
+    }
+
+    private Long seedChunkWithRole(Long owner, Long book, int index, int spine, String content,
+                                   float[] embedding, String model, String role) throws Exception {
+        Long id = seedChunk(owner, book, index, spine, content, embedding, model);
+        jdbc.update("UPDATE book_chunks SET section_role = ? WHERE id = ?", role, id);
+        return id;
+    }
+
     private void assertBusinessCode(Runnable action, int code) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(BusinessException.class,
                 exception -> assertThat(exception.getCode()).isEqualTo(code));

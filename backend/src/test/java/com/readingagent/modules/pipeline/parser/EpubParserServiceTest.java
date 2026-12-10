@@ -84,6 +84,73 @@ class EpubParserServiceTest {
                 .hasMessageContaining("unsafe chapter path");
     }
 
+    @Test
+    void splitsOnSentenceBoundariesWhenAvailableAndBuildsContextualEmbeddingText() throws Exception {
+        String sentenceA = "莫尔索在炎热的午后走向海滩，阳光刺得他睁不开眼。".repeat(18);
+        String sentenceB = "这一刻改变了之后所有的审判与命运。".repeat(18);
+        byte[] epub = customEpub(
+                "chapter1.xhtml",
+                "OEBPS/chapter1.xhtml",
+                "<html><body><h1>第一章</h1><p>" + sentenceA + sentenceB + "</p></body></html>");
+
+        List<ParsedChunk> chunks = parser.parse(new ByteArrayInputStream(epub));
+
+        assertThat(chunks).hasSizeGreaterThan(1);
+        assertThat(chunks.getFirst().content()).endsWith("。");
+        assertThat(chunks.getFirst().embeddingText("局外人"))
+                .startsWith("[局外人 | 第一章]\n" + chunks.getFirst().content());
+        assertThat(chunks.getFirst().embeddingText(null))
+                .isEqualTo(chunks.getFirst().content());
+    }
+
+    @Test
+    void classifiesFrontMatterBodyAndBackMatterSections() throws Exception {
+        String container = """
+                <?xml version="1.0"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>
+                """;
+        String opf = """
+                <?xml version="1.0"?>
+                <package xmlns="http://www.idpf.org/opf" version="3.0">
+                  <manifest>
+                    <item id="preface" href="preface.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="afterword" href="afterword.xhtml" media-type="application/xhtml+xml"/>
+                  </manifest>
+                  <spine>
+                    <itemref idref="preface"/>
+                    <itemref idref="ch1"/>
+                    <itemref idref="ch2"/>
+                    <itemref idref="afterword"/>
+                  </spine>
+                </package>
+                """;
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+             ZipOutputStream zip = new ZipOutputStream(output)) {
+            writeStored(zip, "mimetype", "application/epub+zip".getBytes(StandardCharsets.US_ASCII));
+            writeEntry(zip, "META-INF/container.xml", container.getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/content.opf", opf.getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/preface.xhtml",
+                    "<html><body><h1>译本序</h1><p>这篇导读剧透了主人公最终被判死刑。</p></body></html>".getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/ch1.xhtml",
+                    "<html><body><h1>第一章</h1><p>今天妈妈死了。</p></body></html>".getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/ch2.xhtml",
+                    "<html><body><h1>第二章</h1><p>星期天我在阳台看街景。</p></body></html>".getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/afterword.xhtml",
+                    "<html><body><h1>译后记</h1><p>关于翻译版本的说明。</p></body></html>".getBytes(StandardCharsets.UTF_8));
+            zip.finish();
+
+            List<ParsedChunk> chunks = parser.parse(new ByteArrayInputStream(output.toByteArray()));
+            assertThat(chunks).extracting(ParsedChunk::sectionRole).containsExactly(
+                    SectionRole.FRONT_MATTER, SectionRole.BODY, SectionRole.BODY, SectionRole.BACK_MATTER);
+        }
+    }
+
     private byte[] customEpub(String manifestHref, String zipEntryPath, String xhtml) throws Exception {
         String container = """
                 <?xml version="1.0"?>
