@@ -29,7 +29,7 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
                 FROM chapter
                 ORDER BY bucket, CASE WHEN bucket = #{limit} THEN -chunk_index ELSE chunk_index END
             )
-            SELECT c.id, c.book_id, c.anchor_json, c.content
+            SELECT c.id, c.book_id, c.chunk_index, c.chapter_title, c.section_role, c.anchor_json, c.content
             FROM book_chunks c JOIN samples s ON s.id = c.id
             WHERE c.user_id = #{userId} AND c.book_id = #{bookId}
             ORDER BY c.chunk_index
@@ -39,21 +39,53 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
 
     @Select("""
             <script>
-            SELECT c.id AS chunkId, c.book_id AS bookId, b.title AS bookTitle,
-                   c.content, c.anchor_json AS anchorJson
+            SELECT c.id, c.book_id, c.chunk_index, c.chapter_title, c.section_role, c.anchor_json, c.content
             FROM book_chunks c
-            JOIN books b ON b.id = c.book_id AND b.user_id = c.user_id
-            JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
-            WHERE c.user_id = #{userId}
-              <if test="sourceBookId != null">AND c.book_id != #{sourceBookId}</if>
-              AND c.embedding_model = #{model}
-              AND j.status = 'READY'
-              AND j.embedding_model = #{model}
+            JOIN parse_jobs j ON j.user_id = c.user_id AND j.book_id = c.book_id
+            WHERE c.user_id = #{userId} AND c.book_id = #{bookId}
+              AND j.status = 'READY' AND c.embedding_model = j.embedding_model
+              AND c.anchor_json ->> 'spineIndex' = CAST(#{spineIndex} AS text)
+            <if test="maxChunkIndex != null">
+              AND c.chunk_index &lt;= #{maxChunkIndex}
+            </if>
+            ORDER BY c.chunk_index
+            </script>
+            """)
+    List<BookChunk> findChapterChunks(Long userId, Long bookId, int spineIndex, Integer maxChunkIndex);
+
+    @Select("""
+            <script>
+            WITH scoped AS (
+                SELECT c.id AS chunkId, c.book_id AS bookId, b.title AS bookTitle,
+                       c.chunk_index, c.content, c.anchor_json AS anchorJson,
+                       CASE WHEN strpos(lower(c.content), lower(#{query})) > 0 THEN 1 ELSE 0 END AS literal_hit,
+                       word_similarity(lower(#{query}), lower(c.content)) AS trgm_score,
+                       c.embedding &lt;=> CAST(#{embedding} AS vector) AS distance
+                FROM book_chunks c
+                JOIN books b ON b.id = c.book_id AND b.user_id = c.user_id
+                JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
+                WHERE c.user_id = #{userId}
+                  <if test="sourceBookId != null">AND c.book_id != #{sourceBookId}</if>
+                  AND c.embedding_model = #{model}
+                  AND j.status = 'READY'
+                  AND j.embedding_model = #{model}
+            ), ranked AS (
+                SELECT chunkId, bookId, bookTitle, chunk_index, content, anchorJson, literal_hit, distance,
+                       row_number() OVER (ORDER BY distance ASC, bookId ASC, chunk_index ASC) AS vec_rank,
+                       CASE WHEN trgm_score > 0.05
+                            THEN row_number() OVER (ORDER BY trgm_score DESC, bookId ASC, chunk_index ASC)
+                            ELSE NULL END AS lex_rank
+                FROM scoped
+            )
+            SELECT chunkId, bookId, bookTitle, content, anchorJson
+            FROM ranked
             ORDER BY
-              CASE WHEN strpos(lower(c.content), lower(#{query})) > 0 THEN 0 ELSE 1 END,
-              c.embedding &lt;=> CAST(#{embedding} AS vector),
-              c.book_id,
-              c.chunk_index
+              (CASE WHEN literal_hit = 1 THEN 0.05 ELSE 0.0 END)
+              + (1.0 / (60.0 + vec_rank))
+              + COALESCE(1.0 / (60.0 + lex_rank), 0.0) DESC,
+              distance ASC,
+              bookId ASC,
+              chunk_index ASC
             LIMIT #{limit}
             </script>
             """)
@@ -78,10 +110,10 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
 
     @Select("""
             <script>
-            WITH candidates AS (
+            WITH scoped AS (
                 SELECT c.id, c.chunk_index, c.anchor_json ->> 'spineIndex' AS spine_index,
-                       CASE WHEN strpos(lower(c.content), lower(#{query})) > 0
-                            THEN 0 ELSE 1 END AS keyword_priority,
+                       CASE WHEN strpos(lower(c.content), lower(#{query})) > 0 THEN 1 ELSE 0 END AS literal_hit,
+                       word_similarity(lower(#{query}), lower(c.content)) AS trgm_score,
                        c.embedding &lt;=> CAST(#{embedding} AS vector) AS distance
                 FROM book_chunks c
                 JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
@@ -90,16 +122,39 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
                   AND j.status = 'READY' AND j.embedding_model = #{model}
                 <if test="maxChunkIndex != null">
                   AND c.chunk_index &lt;= #{maxChunkIndex}
+                  AND (
+                    c.section_role = 'BODY'
+                    OR c.anchor_json ->> 'spineIndex' = (
+                      SELECT bcur.anchor_json ->> 'spineIndex'
+                      FROM book_chunks bcur
+                      WHERE bcur.user_id = #{userId} AND bcur.book_id = #{bookId}
+                        AND bcur.chunk_index = #{maxChunkIndex}
+                      LIMIT 1
+                    )
+                  )
                 </if>
-                ORDER BY keyword_priority, distance, c.chunk_index
+            ), ranked AS (
+                SELECT id, chunk_index, spine_index, literal_hit, distance,
+                       row_number() OVER (ORDER BY distance ASC, chunk_index ASC) AS vec_rank,
+                       CASE WHEN trgm_score > 0.05
+                            THEN row_number() OVER (ORDER BY trgm_score DESC, chunk_index ASC)
+                            ELSE NULL END AS lex_rank
+                FROM scoped
+            ), candidates AS (
+                SELECT id, chunk_index, spine_index, distance,
+                       (CASE WHEN literal_hit = 1 THEN 0.05 ELSE 0.0 END)
+                       + (1.0 / (60.0 + vec_rank))
+                       + COALESCE(1.0 / (60.0 + lex_rank), 0.0) AS rrf_score
+                FROM ranked
+                ORDER BY rrf_score DESC, distance ASC, chunk_index ASC
                 LIMIT #{limit}
             ), matches AS (
                 SELECT *, row_number() OVER (
-                    ORDER BY keyword_priority, distance, chunk_index
+                    ORDER BY rrf_score DESC, distance ASC, chunk_index ASC
                 ) AS match_rank
                 FROM candidates
             )
-            SELECT n.id, n.book_id, n.chunk_index, n.chapter_title, n.anchor_json, n.content
+            SELECT n.id, n.book_id, n.chunk_index, n.chapter_title, n.section_role, n.anchor_json, n.content
             FROM book_chunks n
             JOIN matches m ON n.chunk_index BETWEEN m.chunk_index - 1 AND m.chunk_index + 1
                           AND n.anchor_json ->> 'spineIndex' = m.spine_index

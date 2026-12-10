@@ -67,6 +67,13 @@ chat:
   stream:
     timeout-ms: ${CHAT_STREAM_TIMEOUT_MS:90000}
 
+rag:
+  rerank:
+    base-url: ${RAG_RERANK_BASE_URL:}
+    api-key: ${RAG_RERANK_API_KEY:}
+    model: ${RAG_RERANK_MODEL:BAAI/bge-reranker-v2-m3}
+    timeout-ms: ${RAG_RERANK_TIMEOUT_MS:5000}
+
 echo:
   agent:
     max-steps: ${ECHO_AGENT_MAX_STEPS:5}

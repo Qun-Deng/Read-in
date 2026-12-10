@@ -15,8 +15,11 @@ import com.readingagent.modules.pipeline.job.mapper.ParseJobMapper;
 import com.readingagent.modules.pipeline.job.model.ParseJobStatus;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import com.readingagent.modules.rag.model.RetrievedChunk;
+import com.readingagent.modules.rag.rerank.ChunkReranker;
+import com.readingagent.modules.rag.rerank.NoOpChunkReranker;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -30,21 +33,49 @@ public class RagRetrievalService {
     private final BookChunkMapper chunkMapper;
     private final Optional<EmbeddingClient> embeddingClient;
     private final ObjectMapper objectMapper;
+    private final ChunkReranker reranker;
 
     public RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
                                BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
                                ObjectMapper objectMapper) {
+        this(bookMapper, jobMapper, chunkMapper, embeddingClient, objectMapper, new NoOpChunkReranker());
+    }
+
+    @Autowired
+    public RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
+                               BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
+                               ObjectMapper objectMapper, ChunkReranker reranker) {
         this.bookMapper = bookMapper;
         this.jobMapper = jobMapper;
         this.chunkMapper = chunkMapper;
         this.embeddingClient = embeddingClient;
         this.objectMapper = objectMapper;
+        this.reranker = reranker;
     }
 
     public List<RetrievedChunk> reviewChapter(Long bookId, int spineIndex, Integer maxChunkIndex) {
         Long userId = currentUserId();
         requireOwnedBook(userId, bookId);
         requireReadyIndex(userId, bookId);
+        return chunkMapper.sampleChapter(userId, bookId, spineIndex, maxChunkIndex, 6).stream()
+                .map(this::toRetrievedChunk)
+                .toList();
+    }
+
+    /**
+     * Returns the full chapter when it fits within {@code maxChars} (leveraging strong long-context
+     * models without losing middle passages), otherwise falls back to even chapter sampling.
+     */
+    public List<RetrievedChunk> retrieveChapterForLongContext(
+            Long bookId, int spineIndex, Integer maxChunkIndex, int maxChars) {
+        Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+        requireReadyIndex(userId, bookId);
+        List<BookChunk> full = chunkMapper.findChapterChunks(userId, bookId, spineIndex, maxChunkIndex);
+        int totalChars = full.stream().mapToInt(c -> c.getContent() == null ? 0 : c.getContent().length()).sum();
+        if (totalChars <= maxChars) {
+            return full.stream().map(this::toRetrievedChunk).toList();
+        }
         return chunkMapper.sampleChapter(userId, bookId, spineIndex, maxChunkIndex, 6).stream()
                 .map(this::toRetrievedChunk)
                 .toList();
@@ -98,10 +129,11 @@ public class RagRetrievalService {
             throw new IllegalStateException("Query embedding must be nonzero for cosine retrieval");
         }
 
-        return chunkMapper.retrieve(userId, bookId, normalizedQuery, toJson(vector), model,
-                        limit, maxChunkIndex).stream()
+        List<RetrievedChunk> candidates = chunkMapper.retrieve(
+                        userId, bookId, normalizedQuery, toJson(vector), model, limit, maxChunkIndex).stream()
                 .map(this::toRetrievedChunk)
                 .toList();
+        return reranker.rerank(normalizedQuery, candidates, candidates.size());
     }
 
     private void requireOwnedBook(Long userId, Long bookId) {
