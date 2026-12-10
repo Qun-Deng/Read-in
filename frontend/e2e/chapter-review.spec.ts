@@ -1,24 +1,78 @@
 import { expect, test, type Page } from '@playwright/test'
 
-async function openChapter(page: Page, status = 'READY', openDrawer = true) {
-  await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
-  await page.route('**/api/auth/me', route => route.fulfill({
-    json: { code: 200, data: { userId: 7, username: 'reader' } },
-  }))
-  await page.route('**/api/books/7**', route => {
-    const path = new URL(route.request().url()).pathname
-    const responses: Record<string, unknown> = {
-      '/api/books/7': { id: 7, title: '窗边的时间' },
-      '/api/books/7/url': { url: 'http://127.0.0.1:5173/fixture/book.opf' },
-      '/api/books/7/parse-status': { status },
-      '/api/books/7/notes': { records: [] },
+function crc32(data: Buffer): number {
+  let crc = 0xffffffff
+  for (const byte of data) {
+    crc ^= byte
+    for (let i = 0; i < 8; i++) {
+      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
     }
-    return route.fulfill({ json: { code: 200, data: responses[path] ?? null } })
-  })
-  // Exercise epub.js with an unpacked, two-spine EPUB rather than mocking its relocation event.
-  await page.route('**/fixture/book.opf', route => route.fulfill({
-    contentType: 'application/oebps-package+xml',
-    body: `<?xml version="1.0"?>
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function buildStoredZip(entries: Array<{ name: string; content: string }>): Buffer {
+  const locals: Buffer[] = []
+  const centrals: Buffer[] = []
+  let offset = 0
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8')
+    const dataBuf = Buffer.from(entry.content, 'utf8')
+    const crc = crc32(dataBuf)
+
+    const local = Buffer.alloc(30 + nameBuf.length)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0, 6)
+    local.writeUInt16LE(0, 8)
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(dataBuf.length, 18)
+    local.writeUInt32LE(dataBuf.length, 22)
+    local.writeUInt16LE(nameBuf.length, 26)
+    nameBuf.copy(local, 30)
+    locals.push(local, dataBuf)
+
+    const central = Buffer.alloc(46 + nameBuf.length)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(0, 8)
+    central.writeUInt16LE(0, 10)
+    central.writeUInt32LE(crc, 16)
+    central.writeUInt32LE(dataBuf.length, 20)
+    central.writeUInt32LE(dataBuf.length, 24)
+    central.writeUInt16LE(nameBuf.length, 28)
+    central.writeUInt32LE(offset, 42)
+    nameBuf.copy(central, 46)
+    centrals.push(central)
+
+    offset += local.length + dataBuf.length
+  }
+
+  const centralDir = Buffer.concat(centrals)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(entries.length, 8)
+  eocd.writeUInt16LE(entries.length, 10)
+  eocd.writeUInt32LE(centralDir.length, 12)
+  eocd.writeUInt32LE(offset, 16)
+  return Buffer.concat([...locals, centralDir, eocd])
+}
+
+const TEST_EPUB = buildStoredZip([
+  { name: 'mimetype', content: 'application/epub+zip' },
+  {
+    name: 'META-INF/container.xml',
+    content: `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`,
+  },
+  {
+    name: 'OEBPS/book.opf',
+    content: `<?xml version="1.0"?>
       <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
         <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
           <dc:identifier id="uid">test-book</dc:identifier><dc:title>窗边的时间</dc:title><dc:language>zh</dc:language>
@@ -30,17 +84,41 @@ async function openChapter(page: Page, status = 'READY', openDrawer = true) {
         </manifest>
         <spine><itemref idref="a"/><itemref idref="b"/></spine>
       </package>`,
+  },
+  {
+    name: 'OEBPS/nav.xhtml',
+    content: '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body><nav epub:type="toc"><ol><li><a href="a.xhtml">序</a></li><li><a href="b.xhtml">第二章 雨声</a></li></ol></nav></body></html>',
+  },
+  {
+    name: 'OEBPS/a.xhtml',
+    content: '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>序</title></head><body><h1>序</h1><p>清晨，车站的钟响了。</p></body></html>',
+  },
+  {
+    name: 'OEBPS/b.xhtml',
+    content: '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第二章 雨声</title></head><body><h1>第二章 雨声</h1><p>我把钟收进抽屉，改用窗外的雨声计时。</p></body></html>',
+  },
+])
+
+async function openChapter(page: Page, status = 'READY', openDrawer = true) {
+  await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
+  await page.route('**/api/auth/me', route => route.fulfill({
+    json: { code: 200, data: { userId: 7, username: 'reader' } },
   }))
-  await page.route('**/fixture/*.xhtml', route => {
-    const file = route.request().url().split('/').pop()
-    const body = file === 'nav.xhtml'
-      ? '<nav epub:type="toc"><ol><li><a href="a.xhtml">序</a></li><li><a href="b.xhtml">第二章 雨声</a></li></ol></nav>'
-      : file === 'a.xhtml' ? '<h1>序</h1><p>清晨，车站的钟响了。</p>'
-        : '<h1>第二章 雨声</h1><p>我把钟收进抽屉，改用窗外的雨声计时。</p>'
-    return route.fulfill({
-      contentType: 'application/xhtml+xml',
-      body: `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>时间</title></head><body>${body}</body></html>`,
-    })
+  await page.route('**/api/books/7**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/books/7/file') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/epub+zip',
+        body: TEST_EPUB,
+      })
+    }
+    const responses: Record<string, unknown> = {
+      '/api/books/7': { id: 7, title: '窗边的时间', fileName: 'time.epub', fileSize: TEST_EPUB.length },
+      '/api/books/7/parse-status': { status },
+      '/api/books/7/notes': { records: [] },
+    }
+    return route.fulfill({ json: { code: 200, data: responses[path] ?? null } })
   })
   await page.goto('/read/7?spine=2')
   if (!openDrawer) return

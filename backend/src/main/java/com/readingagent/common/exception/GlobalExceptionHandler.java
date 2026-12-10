@@ -1,6 +1,7 @@
 package com.readingagent.common.exception;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.common.storage.StorageObjectNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -73,6 +74,12 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public Result<Void> handleNoResource(NoResourceFoundException exception) {
         return Result.error(404, "Not found");
+    }
+
+    @ExceptionHandler(StorageObjectNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public Result<Void> handleStorageObjectNotFound(StorageObjectNotFoundException exception) {
+        return Result.error(404, "Book file not found");
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)

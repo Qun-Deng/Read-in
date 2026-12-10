@@ -192,9 +192,41 @@ public class BookServiceImpl implements BookService {
 
     @Override
     public BookFile getBookFile(Long bookId) {
+        return getBookFile(bookId, null);
+    }
+
+    @Override
+    public BookFile getBookFile(Long bookId, String ifNoneMatch) {
         Book book = requireOwnedBook(bookId, currentUserId());
+        String etag = formatEtag(book.getFileHash());
+        if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+            return BookFile.notModified(etag);
+        }
         var stored = fileStorageService.download(book.getObjectKey());
-        return new BookFile(stored.stream(), stored.contentLength(), stored.contentType());
+        return BookFile.of(stored.stream(), stored.contentLength(), stored.contentType(), etag);
+    }
+
+    private String formatEtag(String fileHash) {
+        return "\"" + fileHash + "\"";
+    }
+
+    private boolean matchesIfNoneMatch(String header, String etag) {
+        if (header == null || header.isBlank()) {
+            return false;
+        }
+        for (String part : header.split(",")) {
+            String candidate = part.trim();
+            if ("*".equals(candidate)) {
+                return true;
+            }
+            if (candidate.startsWith("W/")) {
+                candidate = candidate.substring(2).trim();
+            }
+            if (etag.equals(candidate)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Book requireOwnedBook(Long bookId, Long userId) {

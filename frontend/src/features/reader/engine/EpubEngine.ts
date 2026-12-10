@@ -1,7 +1,18 @@
 import ePub, { type Book, type Contents, type Location, type NavItem, type Rendition } from 'epubjs'
 
+import { loadCachedLocations, saveCachedLocations } from './locationsCache'
+
 export type ReaderTheme = 'paper' | 'antique' | 'night'
 export type HighlightColor = 'YELLOW' | 'BLUE' | 'GREEN' | 'RED'
+
+export interface OpenOptions {
+  initialCfi?: string | null
+  initialSpine?: number | null
+  cacheKey?: string
+  timeoutMs?: number
+}
+
+const DEFAULT_OPEN_TIMEOUT_MS = 20_000
 
 export const HIGHLIGHT_COLORS: Record<HighlightColor, string> = {
   YELLOW: 'rgba(234, 197, 79, 0.35)',
@@ -46,42 +57,73 @@ export class EpubEngine {
   private contentPointerCallbacks = new Set<ContentPointerCallback>()
   private contentDocuments = new Set<Document>()
   private highlightedRanges = new Set<string>()
+  private lastLocation: Location | null = null
+  private destroyed = false
   private theme: ReaderTheme = 'paper'
   private fontPx = 18
 
-  async open(url: string, container: HTMLElement, initialCfi?: string | null): Promise<void> {
+  async open(
+    source: string | ArrayBuffer,
+    container: HTMLElement,
+    initialOrOptions?: string | null | OpenOptions,
+  ): Promise<void> {
     if (this.book) this.destroy()
-    const book = ePub(url)
-    this.book = book
-    await book.ready
+    this.destroyed = false
+    this.lastLocation = null
 
-    const rendition = book.renderTo(container, {
-      width: '100%',
-      height: '100%',
-      flow: 'paginated',
-      spread: 'auto',
-      minSpreadWidth: 960,
-      allowScriptedContent: false,
-    })
-    this.rendition = rendition
-    this.registerThemes(rendition)
-    rendition.hooks.content.register(({ document }: Contents) => {
-      this.registerContentDocument(document)
-    })
-    rendition.on('relocated', this.handleRelocated)
-    rendition.on('selected', this.handleSelected)
+    const options: OpenOptions = typeof initialOrOptions === 'string' || initialOrOptions == null
+      ? { initialCfi: initialOrOptions }
+      : initialOrOptions
+    const timeoutMs = options.timeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS
+
+    const book = source instanceof ArrayBuffer
+      ? ePub(source)
+      : source.startsWith('blob:')
+        ? ePub(source, { openAs: 'epub' })
+        : ePub(source)
+    this.book = book
 
     try {
-      await rendition.display(initialCfi || undefined)
-    } catch {
-      await rendition.display()
+      await withTimeout(book.ready, timeoutMs, '打开电子书超时，请重试')
+      if (this.destroyed || this.book !== book) return
+
+      const rendition = book.renderTo(container, {
+        width: '100%',
+        height: '100%',
+        flow: 'paginated',
+        spread: 'auto',
+        minSpreadWidth: 960,
+        allowScriptedContent: false,
+      })
+      this.rendition = rendition
+      this.registerThemes(rendition)
+      rendition.hooks.content.register(({ document }: Contents) => {
+        this.registerContentDocument(document)
+      })
+      rendition.on('relocated', this.handleRelocated)
+      rendition.on('selected', this.handleSelected)
+
+      const initialTarget = this.resolveInitialTarget(book, options)
+      try {
+        await withTimeout(rendition.display(initialTarget), timeoutMs, '渲染书页超时，请重试')
+      } catch (error) {
+        if (!initialTarget || this.destroyed || this.book !== book) throw error
+        await withTimeout(rendition.display(), timeoutMs, '渲染书页超时，请重试')
+      }
+      if (this.destroyed || this.book !== book) return
+
+      const contents = rendition.getContents()
+      const currentContents = Array.isArray(contents) ? contents : [contents]
+      for (const content of currentContents) {
+        if (content?.document) this.registerContentDocument(content.document)
+      }
+      window.addEventListener('keydown', this.handleWindowKeydown, true)
+      this.applyReaderStyles()
+      void this.hydrateLocations(book, options.cacheKey)
+    } catch (error) {
+      if (this.book === book) this.destroy()
+      throw error
     }
-    const contents = rendition.getContents()
-    const currentContents = Array.isArray(contents) ? contents : [contents]
-    for (const content of currentContents) this.registerContentDocument(content.document)
-    window.addEventListener('keydown', this.handleWindowKeydown, true)
-    await book.locations.generate(1_000)
-    this.applyReaderStyles()
   }
 
   async next(): Promise<void> {
@@ -178,6 +220,8 @@ export class EpubEngine {
   }
 
   destroy(): void {
+    this.destroyed = true
+    this.lastLocation = null
     this.relocateCallbacks.clear()
     this.selectCallbacks.clear()
     this.contentPointerCallbacks.clear()
@@ -198,9 +242,44 @@ export class EpubEngine {
     this.book = null
   }
 
+  private resolveInitialTarget(book: Book, options: OpenOptions): string | undefined {
+    if (options.initialCfi) return options.initialCfi
+    if (options.initialSpine && Number.isInteger(options.initialSpine) && options.initialSpine >= 1) {
+      const section = book.spine.get(options.initialSpine - 1)
+      if (section?.href) return section.href
+    }
+    return undefined
+  }
+
+  private async hydrateLocations(book: Book, cacheKey?: string): Promise<void> {
+    try {
+      if (cacheKey) {
+        const cached = await loadCachedLocations(cacheKey)
+        if (this.destroyed || this.book !== book) return
+        if (cached) {
+          book.locations.load(cached)
+          if (this.lastLocation) this.handleRelocated(this.lastLocation)
+          return
+        }
+      }
+      await book.locations.generate(1_000)
+      if (this.destroyed || this.book !== book) return
+      if (cacheKey) {
+        const serialized = book.locations.save()
+        if (serialized) void saveCachedLocations(cacheKey, serialized)
+      }
+      if (this.lastLocation) this.handleRelocated(this.lastLocation)
+    } catch (error) {
+      if (!this.destroyed) {
+        console.warn('Background EPUB location generation failed', error)
+      }
+    }
+  }
+
   private readonly handleRelocated = (location: Location): void => {
     const cfi = location.start?.cfi
     if (!cfi) return
+    this.lastLocation = location
     const generated = this.book?.locations?.percentageFromCfi(cfi) ?? -1
     const percentage = Number.isFinite(generated) && generated >= 0
       ? generated * 100
@@ -333,4 +412,21 @@ function findTocByHref(items: TocItem[], href: string): TocItem | null {
 
 function normalizeHref(href: string): string {
   return href.split('#')[0]?.replace(/^\.?\//, '') ?? ''
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  if (timeoutMs <= 0) return promise
+  return new Promise<T>((resolve, reject) => {
+    const timer = globalThis.setTimeout(() => reject(new Error(message)), timeoutMs)
+    promise.then(
+      (value) => {
+        globalThis.clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        globalThis.clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
 }
