@@ -157,7 +157,8 @@ class RetrievalEvaluationTest {
         List<IndexedChunk> indexed = new ArrayList<>(parsed.size());
         for (int start = 0; start < parsed.size(); start += embeddingBatch) {
             List<ParsedChunk> batch = parsed.subList(start, Math.min(start + embeddingBatch, parsed.size()));
-            List<float[]> vectors = embeddings.embed(batch.stream().map(ParsedChunk::content).toList());
+            List<float[]> vectors = embeddings.embed(
+                    batch.stream().map(chunk -> chunk.embeddingText(book.title())).toList());
             for (int i = 0; i < batch.size(); i++) {
                 indexed.add(new IndexedChunk(batch.get(i), vectors.get(i)));
             }

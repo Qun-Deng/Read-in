@@ -50,6 +50,7 @@ public class ChunkIndexWriter {
                     job.getBookId(),
                     indexed.chunk().chunkIndex(),
                     indexed.chunk().chapterTitle(),
+                    indexed.chunk().sectionRole().name(),
                     toJson(indexed.chunk().anchor()),
                     indexed.chunk().content(),
                     vectorLiteral(indexed.embedding()),
@@ -58,9 +59,9 @@ public class ChunkIndexWriter {
         }
         jdbcTemplate.batchUpdate("""
                 INSERT INTO book_chunks (
-                    user_id, book_id, chunk_index, chapter_title, anchor_json,
+                    user_id, book_id, chunk_index, chapter_title, section_role, anchor_json,
                     content, embedding, embedding_model
-                ) VALUES (?, ?, ?, ?, CAST(? AS jsonb), ?, CAST(? AS vector), ?)
+                ) VALUES (?, ?, ?, ?, ?, CAST(? AS jsonb), ?, CAST(? AS vector), ?)
                 """, batch);
 
         int updated = jobMapper.update(null, Wrappers.<ParseJob>lambdaUpdate()

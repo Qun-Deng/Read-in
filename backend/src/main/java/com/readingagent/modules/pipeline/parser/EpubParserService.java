@@ -37,9 +37,20 @@ public class EpubParserService {
     private static final int MAX_SPINE_ITEMS = 500;
     private static final int CHUNK_SIZE = 500;
     private static final int CHUNK_OVERLAP = 50;
+    private static final int MIN_BOUNDARY_OFFSET = 325;
     private static final int EXCERPT_CHARS = 50;
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Pattern EXCESS_NEWLINES = Pattern.compile("\\n{2,}");
+    private static final Pattern FRONT_MATTER_TITLE = Pattern.compile(
+            "(?i)(^(封面|版权页?|目录|内容简介|作者简介|出版说明|编者按|前言|引言|导读|导言|总序|自序|代序|译序|译者序|中文版序|序言|序[一二三四五六七八九十\\d]?|献词|题记|cover|copyright|contents|table of contents|preface|foreword|introduction|translator'?s? note).*|.*(导读|译者序|译本序|译序|导言|出版说明|版权信息).*)");
+    private static final Pattern FRONT_MATTER_HREF = Pattern.compile(
+            "(?i)(^|/)(cover|titlepage|copyright|colophon|toc|nav|preface|foreword|intro|introduction|frontmatter|dedication)[^/]*$");
+    private static final Pattern BACK_MATTER_TITLE = Pattern.compile(
+            "(?i)(^(后记|译后记|跋|附录|参考文献|注释|年表|大事记|作者年表|afterword|postscript|appendix|bibliography|notes|colophon).*|.*(译后记|后记|附录).*)");
+    private static final Pattern BACK_MATTER_HREF = Pattern.compile(
+            "(?i)(^|/)(afterword|postscript|appendix|bibliography|backmatter|endnotes|colophon)[^/]*$");
+    private static final Pattern BODY_CHAPTER_TITLE = Pattern.compile(
+            "(?i)^(第[一二三四五六七八九十百千万\\d]+[部卷篇章回节]|chapter\\s+\\d+|part\\s+[\\divx]+|进步报告|progress report).*");
 
     public List<ParsedChunk> parse(InputStream inputStream) {
         Path tempFile = null;
@@ -119,9 +130,8 @@ public class EpubParserService {
         }
 
         String opfDirectory = directoryOf(opfPath);
-        List<ParsedChunk> chunks = new ArrayList<>();
+        List<SpineSection> sections = new ArrayList<>();
         int totalTextChars = 0;
-        int globalChunkIndex = 0;
         int spineIndex = 0;
         NodeList itemRefs = document.getElementsByTagNameNS("*", "itemref");
         for (int i = 0; i < itemRefs.getLength(); i++) {
@@ -138,6 +148,7 @@ public class EpubParserService {
             byte[] htmlBytes = readEntry(zip, entryPath, MAX_CHAPTER_BYTES);
             String html = new String(htmlBytes, StandardCharsets.UTF_8);
             var htmlDocument = Jsoup.parse(html, "", org.jsoup.parser.Parser.htmlParser());
+            String epubTypes = collectEpubTypes(htmlDocument);
             htmlDocument.select("script, style, noscript, svg, iframe, object, embed").remove();
             String chapterTitle = chapterTitle(htmlDocument, spineIndex);
             String text = extractText(htmlDocument);
@@ -148,11 +159,23 @@ public class EpubParserService {
             if (totalTextChars > MAX_TOTAL_TEXT_CHARS) {
                 throw new EpubParseException("EPUB extracted text exceeds the 10 MB limit");
             }
+            sections.add(new SpineSection(spineIndex, entryPath, chapterTitle, epubTypes, text));
+        }
 
-            for (String chunk : splitWithOverlap(text)) {
-                SourceAnchor anchor = new SourceAnchor(chapterTitle, spineIndex,
+        List<ParsedChunk> chunks = new ArrayList<>();
+        int globalChunkIndex = 0;
+        int totalSections = sections.size();
+        boolean bodyStarted = false;
+        for (int idx = 0; idx < totalSections; idx++) {
+            SpineSection section = sections.get(idx);
+            SectionRole role = classifySectionRole(section, idx, totalSections, bodyStarted);
+            if (role == SectionRole.BODY) {
+                bodyStarted = true;
+            }
+            for (String chunk : splitWithOverlap(section.text())) {
+                SourceAnchor anchor = new SourceAnchor(section.chapterTitle(), section.spineIndex(),
                         globalChunkIndex, excerpt(chunk));
-                chunks.add(new ParsedChunk(globalChunkIndex++, chapterTitle, chunk, anchor));
+                chunks.add(new ParsedChunk(globalChunkIndex++, section.chapterTitle(), chunk, anchor, role));
             }
         }
         if (chunks.isEmpty()) {
@@ -230,7 +253,8 @@ public class EpubParserService {
         List<String> chunks = new ArrayList<>();
         int start = 0;
         while (start < text.length()) {
-            int end = Math.min(start + CHUNK_SIZE, text.length());
+            int maxEnd = Math.min(start + CHUNK_SIZE, text.length());
+            int end = maxEnd < text.length() ? findChunkBoundary(text, start, maxEnd) : maxEnd;
             if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) {
                 end--;
             }
@@ -244,6 +268,69 @@ public class EpubParserService {
             start = Math.max(start + 1, end - CHUNK_OVERLAP);
         }
         return chunks;
+    }
+
+    private int findChunkBoundary(String text, int start, int maxEnd) {
+        int minEnd = Math.min(maxEnd, start + MIN_BOUNDARY_OFFSET);
+        for (int i = maxEnd; i > minEnd; i--) {
+            if (text.charAt(i - 1) == '\n') {
+                return i;
+            }
+        }
+        for (int i = maxEnd; i > minEnd; i--) {
+            if (isSentenceTerminator(text.charAt(i - 1))) {
+                return i;
+            }
+        }
+        return maxEnd;
+    }
+
+    private boolean isSentenceTerminator(char c) {
+        return c == '。' || c == '！' || c == '？' || c == '；'
+                || c == '.' || c == '!' || c == '?' || c == ';';
+    }
+
+    private String collectEpubTypes(org.jsoup.nodes.Document document) {
+        var nodes = document.select("[epub|type], [epub\\:type]");
+        if (nodes.isEmpty()) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder();
+        for (var node : nodes) {
+            String value = node.attr("epub:type");
+            if (!value.isBlank()) {
+                builder.append(' ').append(value.toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        return builder.toString();
+    }
+
+    private SectionRole classifySectionRole(
+            SpineSection section, int sectionIndex, int totalSections, boolean bodyStarted) {
+        String types = section.epubTypes();
+        String title = section.chapterTitle();
+        String path = section.entryPath();
+        boolean nearStart = !bodyStarted && sectionIndex < Math.max(2, totalSections / 3);
+        boolean nearEnd = totalSections >= 3 && sectionIndex >= totalSections - Math.max(2, totalSections / 4);
+
+        if (types.contains("backmatter") || types.contains("afterword")
+                || types.contains("appendix") || types.contains("bibliography")) {
+            return SectionRole.BACK_MATTER;
+        }
+        if (nearEnd && (BACK_MATTER_TITLE.matcher(title).matches() || BACK_MATTER_HREF.matcher(path).find())) {
+            return SectionRole.BACK_MATTER;
+        }
+        if (!bodyStarted && BODY_CHAPTER_TITLE.matcher(title).matches()) {
+            return SectionRole.BODY;
+        }
+        if (nearStart && (types.contains("frontmatter") || types.contains("preface")
+                || types.contains("foreword") || types.contains("introduction")
+                || types.contains("cover") || types.contains("toc") || types.contains("titlepage")
+                || FRONT_MATTER_TITLE.matcher(title).matches()
+                || FRONT_MATTER_HREF.matcher(path).find())) {
+            return SectionRole.FRONT_MATTER;
+        }
+        return SectionRole.BODY;
     }
 
     private String excerpt(String content) {
@@ -301,5 +388,8 @@ public class EpubParserService {
     }
 
     private record ManifestItem(String href, String mediaType) {
+    }
+
+    private record SpineSection(int spineIndex, String entryPath, String chapterTitle, String epubTypes, String text) {
     }
 }

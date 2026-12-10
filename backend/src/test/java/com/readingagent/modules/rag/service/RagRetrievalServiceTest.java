@@ -4,10 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.book.mapper.BookMapper;
+import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
 import com.readingagent.modules.pipeline.job.entity.ParseJob;
 import com.readingagent.modules.pipeline.job.mapper.ParseJobMapper;
+import com.readingagent.modules.rag.model.RetrievedChunk;
+import com.readingagent.modules.rag.rerank.ChunkReranker;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -134,5 +137,56 @@ class RagRetrievalServiceTest {
         assertThat(service.retrieve(10L, "query", 1, null)).isEmpty();
         verify(chunkMapper).retrieve(eq(20L), eq(10L), eq("query"), anyString(),
                 eq("test-model"), eq(1), isNull());
+    }
+
+    @Test
+    void delegatesRetrievedCandidatesToConfiguredReranker() {
+        ChunkReranker reranker = (query, candidates, topK) -> candidates.reversed();
+        service = new RagRetrievalService(bookMapper, jobMapper, chunkMapper,
+                Optional.of(embeddingClient), new ObjectMapper(), reranker);
+        float[] vector = new float[1536];
+        vector[0] = 1;
+        when(embeddingClient.embed(anyList())).thenReturn(List.of(vector));
+        when(chunkMapper.retrieve(eq(20L), eq(10L), eq("query"), anyString(), eq("test-model"), eq(2), isNull()))
+                .thenReturn(List.of(bookChunk(1L, 0, "first"), bookChunk(2L, 1, "second")));
+
+        List<RetrievedChunk> result = service.retrieve(10L, "query", 2, null);
+
+        assertThat(result).extracting(RetrievedChunk::chunkId).containsExactly(2L, 1L);
+    }
+
+    @Test
+    void returnsFullChapterForLongContextWhenWithinCharLimit() {
+        when(chunkMapper.findChapterChunks(20L, 10L, 2, null))
+                .thenReturn(List.of(bookChunk(1L, 0, "short one"), bookChunk(2L, 1, "short two")));
+
+        List<RetrievedChunk> result = service.retrieveChapterForLongContext(10L, 2, null, 100);
+
+        assertThat(result).extracting(RetrievedChunk::chunkId).containsExactly(1L, 2L);
+        verify(chunkMapper, never()).sampleChapter(20L, 10L, 2, null, 6);
+    }
+
+    @Test
+    void fallsBackToSamplingWhenChapterExceedsLongContextCharLimit() {
+        when(chunkMapper.findChapterChunks(20L, 10L, 2, null))
+                .thenReturn(List.of(bookChunk(1L, 0, "a".repeat(80)), bookChunk(2L, 1, "b".repeat(80))));
+        when(chunkMapper.sampleChapter(20L, 10L, 2, null, 6))
+                .thenReturn(List.of(bookChunk(1L, 0, "a".repeat(80))));
+
+        List<RetrievedChunk> result = service.retrieveChapterForLongContext(10L, 2, null, 100);
+
+        assertThat(result).extracting(RetrievedChunk::chunkId).containsExactly(1L);
+        verify(chunkMapper).sampleChapter(20L, 10L, 2, null, 6);
+    }
+
+    private BookChunk bookChunk(Long id, int index, String content) {
+        BookChunk chunk = new BookChunk();
+        chunk.setId(id);
+        chunk.setBookId(10L);
+        chunk.setChunkIndex(index);
+        chunk.setContent(content);
+        chunk.setAnchorJson("{\"chapterTitle\":\"Chapter\",\"spineIndex\":2,\"chunkIndex\":"
+                + index + ",\"excerpt\":\"ex\"}");
+        return chunk;
     }
 }
