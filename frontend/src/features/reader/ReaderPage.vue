@@ -32,6 +32,7 @@ const requestedSpine = Number.isInteger(requestedSpineValue) && requestedSpineVa
 const viewer = ref<HTMLElement | null>(null)
 const highlightGradientIds = ['readin-hl-yellow', 'readin-hl-blue', 'readin-hl-green', 'readin-hl-red'] as const
 const loading = ref(true)
+const loadingText = ref('正在加载电子书')
 const errorMessage = ref('')
 const bookTitle = ref('阅读器')
 const percentage = ref(0)
@@ -79,17 +80,24 @@ onMounted(async () => {
 
   loadAbortController = new AbortController()
   try {
-    const [bookResult, progressResult, notesResult, fileResult] = await Promise.allSettled([
-      getBookInfo(bookId),
-      getProgress(bookId),
-      listNotes(bookId),
-      getBookArrayBuffer(bookId, loadAbortController.signal),
+    // Hydrate notes asynchronously so highlights never block opening the first page.
+    const notesPromise = listNotes(bookId).catch(() => null)
+    const bookPromise = getBookInfo(bookId).then((info) => {
+      if (!unmounted) bookTitle.value = info.title
+      return info
+    })
+    const progressPromise = getProgress(bookId).catch(() => null)
+    const filePromise = getBookArrayBuffer(bookId, loadAbortController.signal)
+
+    const [bookResult, progressResult, fileResult] = await Promise.allSettled([
+      bookPromise,
+      progressPromise,
+      filePromise,
     ])
     if (unmounted) return
     if (bookResult.status === 'rejected') throw bookResult.reason
     const book = bookResult.value
     const progress = progressResult.status === 'fulfilled' ? progressResult.value : null
-    const notesPage = notesResult.status === 'fulfilled' ? notesResult.value : null
     bookTitle.value = book.title
     percentage.value = Number(progress?.progressPercent ?? 0)
     if (fileResult.status === 'rejected') throw fileResult.reason
@@ -115,6 +123,11 @@ onMounted(async () => {
       initialCfi: requestedCfi || progress?.cfi,
       initialSpine: requestedCfi ? null : requestedSpine,
       cacheKey: `${bookId}:${book.fileSize ?? 0}`,
+      onStage: (stage) => {
+        if (!unmounted) {
+          loadingText.value = stage === 'opening' ? '正在解析目录与结构' : '正在排版书页'
+        }
+      },
     })
     if (unmounted) {
       nextEngine.destroy()
@@ -125,10 +138,14 @@ onMounted(async () => {
     tocItems.value = nextEngine.getToc()
     engine?.destroy()
     engine = nextEngine
-    bookNotes.value = notesPage?.records ?? []
-    renderHighlights()
     loading.value = false
     readingActive.value = true
+
+    void notesPromise.then((notesPage) => {
+      if (unmounted || engine !== nextEngine || !notesPage) return
+      bookNotes.value = notesPage.records ?? []
+      renderHighlights()
+    })
   } catch (error) {
     if (unmounted) return
     loading.value = false
@@ -287,7 +304,7 @@ function retry(): void {
       <div v-if="loading" class="absolute inset-0 z-20 grid place-items-center" :style="{ backgroundColor }" role="status">
         <div class="text-center">
           <LoaderCircle class="mx-auto animate-spin" :size="25" aria-hidden="true" />
-          <p class="mt-3 text-xs tracking-[0.12em] text-[#7A7770]">正在打开书页</p>
+          <p class="mt-3 text-xs tracking-[0.12em] text-[#7A7770]">{{ loadingText }}</p>
         </div>
       </div>
 
@@ -295,14 +312,22 @@ function retry(): void {
         <div class="max-w-sm text-center">
           <p class="font-serif text-2xl">这本书暂时无法打开</p>
           <p class="mt-3 text-sm text-[#7A7770]">{{ errorMessage }}</p>
-          <button
-            type="button"
-            class="focus-ring mt-6 rounded px-5 py-2.5 text-sm"
-            :class="theme === 'night' ? 'bg-[#E8E4DB] text-[#18181B]' : 'bg-[#1A1918] text-white'"
-            @click="retry"
-          >
-            重试
-          </button>
+          <div class="mt-6 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              class="focus-ring rounded px-5 py-2.5 text-sm"
+              :class="theme === 'night' ? 'bg-[#E8E4DB] text-[#18181B]' : 'bg-[#1A1918] text-white'"
+              @click="retry"
+            >
+              重试
+            </button>
+            <RouterLink
+              to="/books"
+              class="focus-ring rounded border border-[#D8D4CC] px-5 py-2.5 text-sm text-[#5F5C56] hover:border-[#1A1918]"
+            >
+              返回书架
+            </RouterLink>
+          </div>
         </div>
       </div>
 

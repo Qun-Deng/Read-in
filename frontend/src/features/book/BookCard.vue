@@ -2,6 +2,8 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowUpRight, BookOpen, Check, ChevronDown, LoaderCircle, Trash2 } from 'lucide-vue-next'
 
+import { prefetchBookFile } from '@/features/reader/readerApi'
+
 import type { Book, ReadingStatus } from './types'
 
 const props = withDefaults(defineProps<{
@@ -149,6 +151,9 @@ onBeforeUnmount(removeDocumentListeners)
         class="focus-ring pointer-events-auto -m-1.5 inline-flex items-center gap-1 rounded p-1.5 text-[#7A7770] hover:text-[#1A1918]"
         :aria-label="`阅读《${book.title}》`"
         data-testid="book-read-link"
+        @mouseenter="prefetchBookFile(book.id, book.fileSize)"
+        @focus="prefetchBookFile(book.id, book.fileSize)"
+        @pointerdown="prefetchBookFile(book.id, book.fileSize)"
       >
         阅读
         <ArrowUpRight
