@@ -38,12 +38,14 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.MountableFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
@@ -144,8 +146,11 @@ class BookDownloadUrlIntegrationTest {
         uploadedObjectKey = jdbc.queryForObject(
                 "SELECT object_key FROM books WHERE id = ?", String.class, uploaded.id());
 
-        var first = mvc.perform(get("/api/books/{id}/file", uploaded.id())
+        var started = mvc.perform(get("/api/books/{id}/file", uploaded.id())
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.token()))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        var first = mvc.perform(asyncDispatch(started))
                 .andExpect(status().isOk())
                 .andExpect(header().exists(HttpHeaders.ETAG))
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "private, no-cache"))
