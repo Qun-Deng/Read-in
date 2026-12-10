@@ -4,9 +4,9 @@ const note = (id: number, bookId: number, bookTitle: string, label: string) => (
   id: `note:${id}`, type: 'NOTE', refId: id, label, bookId, bookTitle,
   chapterTitle: '第一章', cfi: `epubcfi(/6/${id})`, spineIndex: null, weight: 1,
 })
-const concept = (id: number, label: string, weight: number) => ({
+const concept = (id: number, label: string, weight: number, communityId: number | null = null) => ({
   id: `concept:${id}`, type: 'CONCEPT', refId: id, label, bookId: null, bookTitle: null,
-  chapterTitle: null, cfi: null, spineIndex: null, weight,
+  chapterTitle: null, cfi: null, spineIndex: null, weight, communityId,
 })
 const book = (id: number, title: string, weight: number) => ({
   id: `book:${id}`, type: 'BOOK', refId: id, label: title, bookId: id, bookTitle: title,
@@ -17,7 +17,7 @@ const edge = (id: string, source: string, target: string, type: string, extra: R
 })
 
 const overview = {
-  nodes: [book(1, '夜航西飞', 4), book(2, '三体', 3), concept(5, '孤独', 4), concept(6, '飞行', 2), concept(7, '宇宙', 1)],
+  nodes: [book(1, '夜航西飞', 4), book(2, '三体', 3), concept(5, '孤独', 4, 101), concept(6, '飞行', 2, 101), concept(7, '宇宙', 1, 102)],
   edges: [
     edge('m1', 'book:1', 'concept:5', 'MENTIONS', { weight: 2 }),
     edge('m2', 'book:2', 'concept:5', 'MENTIONS', { weight: 2 }),
@@ -27,6 +27,14 @@ const overview = {
   ],
   truncated: false,
   pendingSources: 3,
+  communities: [
+    {
+      id: 101, communityIndex: 0, title: '孤独 · 飞行',
+      summary: '跨书串联《夜航西飞》与《三体》中关于孤独的呼应与张力。',
+      conceptCount: 2, bookCount: 2, modularityScore: 0.42,
+      concepts: ['孤独', '飞行'], bookTitles: ['夜航西飞', '三体'],
+    },
+  ],
 }
 const bookGraph = {
   nodes: [concept(5, '孤独', 2), note(10, 1, '夜航西飞', '独自飞越大西洋的夜'), note(11, 1, '夜航西飞', '风是唯一的同伴'), note(20, 2, '三体', '宇宙是黑暗森林')],
@@ -43,6 +51,7 @@ test('explores 互文图谱 and a book graph, and removes a relation', async ({ 
   await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
   const removed: string[] = []
   const graphQueries: string[] = []
+  let rebuildCount = 0
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const url = new URL(route.request().url())
     const path = url.pathname.replace(/^\/api/, '')
@@ -51,6 +60,10 @@ test('explores 互文图谱 and a book graph, and removes a relation', async ({ 
     if (path === '/graph') {
       graphQueries.push(url.search)
       return ok(url.searchParams.get('bookId') === '1' ? bookGraph : overview)
+    }
+    if (path === '/graph/communities/rebuild' && route.request().method() === 'POST') {
+      rebuildCount++
+      return ok(overview.communities)
     }
     if (path === '/graph/links/31' && route.request().method() === 'DELETE') {
       removed.push(path)
@@ -68,6 +81,13 @@ test('explores 互文图谱 and a book graph, and removes a relation', async ({ 
   await expect(page.getByTestId('graph-pending')).toContainText('3 条')
   await expect(page.getByRole('img', { name: '互文图谱：2 本书，3 个概念' })).toBeVisible()
   await expect(page.getByTestId('graph-canvas').locator('canvas').first()).toBeAttached()
+
+  await page.getByTestId('graph-communities').getByRole('button', { name: /孤独 · 飞行/ }).click()
+  await expect(page.getByTestId('graph-community-detail')).toContainText('跨书串联《夜航西飞》与《三体》')
+  await expect(page.getByTestId('graph-community-ask')).toHaveAttribute('href', /\/assistant\?mode=IDEA_SYNTHESIS/)
+  await page.getByTestId('graph-rebuild-communities').click()
+  await expect.poll(() => rebuildCount).toBe(1)
+  await page.getByTestId('graph-communities').getByRole('button', { name: '全部主题' }).click()
 
   const detail = page.getByTestId('graph-detail')
   await detail.getByRole('button', { name: /孤独/ }).click()
