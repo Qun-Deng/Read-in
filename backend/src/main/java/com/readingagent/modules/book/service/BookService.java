@@ -22,4 +22,6 @@ public interface BookService {
     BookDownloadUrlVO getBookDownloadUrl(Long bookId);
 
     BookFile getBookFile(Long bookId);
+
+    BookFile getBookFile(Long bookId, String ifNoneMatch);
 }
