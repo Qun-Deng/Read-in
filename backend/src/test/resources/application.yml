@@ -71,6 +71,8 @@ chat:
 graph:
   backfill:
     enabled: false
+  community:
+    llm-summary-enabled: false
 
 echo:
   agent:
