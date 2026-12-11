@@ -2,13 +2,22 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { forgetMemory, listMemories } from './memoryApi'
+import {
+  forgetMemory,
+  getMemoryBrief,
+  listMemories,
+  refreshMemoryBrief,
+  updateMemoryBrief,
+} from './memoryApi'
 import MemoryPanel from './MemoryPanel.vue'
 
 vi.mock('./memoryApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./memoryApi')>()),
   listMemories: vi.fn(),
   forgetMemory: vi.fn(),
+  getMemoryBrief: vi.fn(),
+  updateMemoryBrief: vi.fn(),
+  refreshMemoryBrief: vi.fn(),
 }))
 
 function mountPanel() {
@@ -22,9 +31,56 @@ function mountPanel() {
   })
 }
 
+const sampleBrief = {
+  version: 2,
+  contentMd: '## 显式偏好（最高优先级）\n- 严禁剧透\n\n## 长期阅读洞察\n- 关注存在主义',
+  tokenCount: 68,
+  userEditedAt: null,
+  updatedAt: '2026-12-11T08:00:00Z',
+}
+
 describe('MemoryPanel', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    vi.mocked(getMemoryBrief).mockResolvedValue(sampleBrief)
+  })
+
+  it('renders editable MEMORY.md brief and saves manual edits and refreshes', async () => {
+    vi.mocked(listMemories).mockResolvedValue([])
+    vi.mocked(updateMemoryBrief).mockResolvedValue({
+      ...sampleBrief,
+      version: 3,
+      contentMd: '## 显式偏好（最高优先级）\n- 回答尽量简洁，严禁剧透',
+      tokenCount: 42,
+      userEditedAt: '2026-12-11T09:00:00Z',
+    })
+    vi.mocked(refreshMemoryBrief).mockResolvedValue({
+      ...sampleBrief,
+      version: 4,
+      contentMd: '## 显式偏好（最高优先级）\n- 回答尽量简洁，严禁剧透\n\n## 长期阅读洞察\n- 更新洞察',
+      tokenCount: 75,
+      userEditedAt: '2026-12-11T09:00:00Z',
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="memory-brief-version"]').text()).toBe('v2')
+    expect(wrapper.get('[data-testid="memory-brief-tokens"]').text()).toContain('68')
+    expect(wrapper.get('[data-testid="memory-brief-content"]').text()).toContain('严禁剧透')
+
+    await wrapper.get('[data-testid="memory-brief-edit"]').trigger('click')
+    await wrapper.get('[data-testid="memory-brief-editor"]').setValue('## 显式偏好（最高优先级）\n- 回答尽量简洁，严禁剧透')
+    await wrapper.get('[data-testid="memory-brief-save"]').trigger('click')
+    await flushPromises()
+
+    expect(updateMemoryBrief).toHaveBeenCalledWith('## 显式偏好（最高优先级）\n- 回答尽量简洁，严禁剧透')
+    expect(wrapper.get('[data-testid="memory-brief-version"]').text()).toBe('v3')
+
+    await wrapper.get('[data-testid="memory-brief-refresh"]').trigger('click')
+    await flushPromises()
+    expect(refreshMemoryBrief).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-testid="memory-brief-version"]').text()).toBe('v4')
   })
 
   it('renders active episodic memories and forgets a memory on click', async () => {
@@ -50,7 +106,7 @@ describe('MemoryPanel', () => {
     expect(wrapper.text()).toContain('重要度 90%')
     expect(wrapper.text()).toContain('荒诞与清醒反抗')
 
-    await wrapper.get('button').trigger('click')
+    await wrapper.get('[data-testid="memory-forget-button"]').trigger('click')
     await flushPromises()
     expect(forgetMemory).toHaveBeenCalledWith(15)
     expect(listMemories).toHaveBeenCalledTimes(2)

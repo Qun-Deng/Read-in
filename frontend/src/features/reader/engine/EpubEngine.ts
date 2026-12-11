@@ -28,6 +28,8 @@ export interface RelocateEvent {
   percentage: number
   spineIndex: number
   chapterTitle: string
+  chapterFraction?: number
+  pageAnchorExcerpt?: string
 }
 
 export interface TocItem {
@@ -41,6 +43,8 @@ export interface SelectionEvent {
   cfiRange: string
   quoteText: string
   chapterTitle: string
+  beforeContext?: string
+  afterContext?: string
   x: number
   y: number
   width: number
@@ -315,11 +319,18 @@ export class EpubEngine {
     const percentage = Number.isFinite(generated) && generated >= 0
       ? generated * 100
       : (location.start.percentage || 0) * 100
-    const event = {
+    const displayed = location.start.displayed
+    const chapterFraction = displayed && typeof displayed.total === 'number' && displayed.total > 0
+      ? Math.min(1, Math.max(0, Math.round((displayed.page / displayed.total) * 1000) / 1000))
+      : undefined
+    const pageAnchorExcerpt = this.extractPageAnchorExcerpt(cfi)
+    const event: RelocateEvent = {
       cfi,
       spineIndex: location.start.index + 1,
       chapterTitle: findTocByHref(this.getToc(), location.start.href)?.label ?? '',
       percentage: Math.min(100, Math.max(0, Math.round(percentage * 100) / 100)),
+      ...(chapterFraction !== undefined ? { chapterFraction } : {}),
+      ...(pageAnchorExcerpt ? { pageAnchorExcerpt } : {}),
     }
     for (const callback of this.relocateCallbacks) callback(event)
   }
@@ -333,6 +344,7 @@ export class EpubEngine {
     const quoteText = range.toString().trim()
     if (!quoteText) return
     const resolvedCfiRange = selectedRange ? contents.cfiFromRange(range) : cfiRange
+    const { beforeContext, afterContext } = extractSurroundingContext(contents.document, range)
 
     const selectionRect = range.getBoundingClientRect()
     const frameElement = contents.document.defaultView?.frameElement
@@ -341,12 +353,41 @@ export class EpubEngine {
       cfiRange: resolvedCfiRange,
       quoteText,
       chapterTitle: this.chapterTitleFor(contents),
+      ...(beforeContext ? { beforeContext } : {}),
+      ...(afterContext ? { afterContext } : {}),
       x: (frameRect?.left ?? 0) + selectionRect.left,
       y: (frameRect?.top ?? 0) + selectionRect.top,
       width: selectionRect.width,
       height: selectionRect.height,
     }
     for (const callback of this.selectCallbacks) callback(event)
+  }
+
+  private extractPageAnchorExcerpt(startCfi: string): string | undefined {
+    try {
+      const contentsList = (this.rendition?.getContents() as unknown as Contents[] | undefined) ?? []
+      if (!Array.isArray(contentsList) || contentsList.length === 0) return undefined
+      for (const contents of contentsList) {
+        try {
+          const doc = contents.document
+          if (!doc?.body) continue
+          const range = contents.range(startCfi)
+          if (range) {
+            const after = doc.createRange()
+            after.selectNodeContents(doc.body)
+            after.setStart(range.startContainer, range.startOffset)
+            const normalized = normalizeExcerpt(after.toString(), 220)
+            if (normalized) return normalized
+          }
+        } catch {
+          // Fall back to visible body excerpt below.
+        }
+      }
+      const fallbackText = contentsList[0]?.document?.body?.textContent ?? ''
+      return normalizeExcerpt(fallbackText, 220)
+    } catch {
+      return undefined
+    }
   }
 
   private readonly handleContentKeydown = (event: KeyboardEvent): void => {
@@ -653,4 +694,38 @@ function displayWithGuard(rendition: Rendition, target: string | undefined, time
     )
   })
   return withTimeout(guarded, timeoutMs, '渲染书页超时，请重试')
+}
+
+function normalizeExcerpt(text: string, maxLength: number): string | undefined {
+  const collapsed = text.replace(/\s+/g, ' ').trim()
+  if (!collapsed) return undefined
+  return collapsed.length > maxLength ? collapsed.slice(0, maxLength) : collapsed
+}
+
+function extractSurroundingContext(
+  doc: Document | null | undefined,
+  range: Range,
+): { beforeContext?: string; afterContext?: string } {
+  if (!doc?.body) return {}
+  try {
+    const beforeRange = doc.createRange()
+    beforeRange.selectNodeContents(doc.body)
+    beforeRange.setEnd(range.startContainer, range.startOffset)
+    const rawBefore = beforeRange.toString().replace(/\s+/g, ' ').trim()
+    const beforeContext = rawBefore
+      ? (rawBefore.length > 300 ? rawBefore.slice(-300) : rawBefore)
+      : undefined
+
+    const afterRange = doc.createRange()
+    afterRange.selectNodeContents(doc.body)
+    afterRange.setStart(range.endContainer, range.endOffset)
+    const rawAfter = afterRange.toString().replace(/\s+/g, ' ').trim()
+    const afterContext = rawAfter
+      ? (rawAfter.length > 200 ? rawAfter.slice(0, 200) : rawAfter)
+      : undefined
+
+    return { beforeContext, afterContext }
+  } catch {
+    return {}
+  }
 }

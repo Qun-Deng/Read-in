@@ -3,42 +3,83 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import {
   ArrowUpRight,
   BookOpen,
+  CalendarClock,
   LoaderCircle,
   MessageSquarePlus,
   Send,
+  ShieldCheck,
+  Sparkles,
   Square,
+  X,
 } from 'lucide-vue-next'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 
+import {
+  BOOK_QUICK_PROMPTS,
+  BOOK_SCOPE_OPTIONS,
+  SCOPE_LEVEL_LABELS,
+  streamReadingAgent,
+  type AgentActionProposal,
+  type BookDrawerScopeLevel,
+  type QuickPromptChip,
+  type ReadingAgentRequest,
+  type ReadingScope,
+} from '@/features/agent/agentApi'
+import type { AssistantCitation, AssistantStep } from '@/features/assistant/assistantApi'
 import type { ParseJobStatus } from '@/features/book/types'
+import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
+import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
 import { ApiError } from '@/shared/api/api-error'
 import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
 
 import {
   chatSessionsQuery,
   getChatConversation,
-  streamBookChat,
+  type ChatCitation,
   type ChatConversation,
   type ChatMessageDetail,
-  type ChatStreamRequest,
 } from './chatApi'
 
 const props = defineProps<{
   bookId: number
   parseStatus: ParseJobStatus | null
+  spineIndex?: number
+  chapterFraction?: number
+  pageAnchorExcerpt?: string
+  selectionAsk?: SelectionAskRequest | null
 }>()
 const emit = defineEmits<{
   jump: [spineIndex: number]
+  jumpCfi: [cfi: string]
+  consumeSelectionAsk: []
 }>()
+
+interface CitationDisplay {
+  label: string
+  chapterTitle: string
+  spineIndex: number | null
+  cfi?: string | null
+  bookId?: number | null
+  bookTitle?: string | null
+  excerpt: string
+}
+
 const queryClient = useQueryClient()
 const selectedSessionId = ref<number | null>(null)
+const selectedScope = ref<BookDrawerScopeLevel>('READ_SO_FAR')
+const activeSelection = ref<SelectionAskRequest['selection'] | null>(null)
 const question = ref('')
 const pendingQuestion = ref('')
 const partial = ref('')
+const streamNote = ref('')
+const streamSteps = ref<AssistantStep[]>([])
 const streamError = ref('')
 const active = shallowRef<AbortController>()
 const scrollArea = ref<HTMLElement | null>(null)
-let lastRequest: ChatStreamRequest | null = null
+const messageActions = ref<Record<string, AgentActionProposal[]>>({})
+const messageCitationsMeta = ref<Record<string, CitationDisplay[]>>({})
+const proposalState = ref<Record<number, 'confirming' | 'confirmed' | 'rejected' | 'error'>>({})
+let lastRequest: ReadingAgentRequest | null = null
 let initializedSelection = false
 
 const sessions = useQuery(chatSessionsQuery(props.bookId))
@@ -60,6 +101,12 @@ const canSend = computed(() => (
   && !hasUnresolvedRequest.value
   && question.value.trim().length > 0
 ))
+const activeScopeOption = computed(() => (
+  BOOK_SCOPE_OPTIONS.find((item) => item.value === selectedScope.value) ?? BOOK_SCOPE_OPTIONS[0]!
+))
+const effectiveSpoilerGuard = computed(() => (
+  activeSelection.value ? true : activeScopeOption.value.spoilerGuard
+))
 const sessionsError = computed(() => (
   sessions.error.value instanceof ApiError
     ? sessions.error.value.message
@@ -73,16 +120,38 @@ const conversationError = computed(() => (
 
 watch(() => sessions.data.value, (items) => {
   if (initializedSelection || selectedSessionId.value !== null || !items?.length) return
-  selectedSessionId.value = items[0].id
+  selectedSessionId.value = items[0]!.id
   initializedSelection = true
 }, { immediate: true })
 
 watch(
-  () => [messages.value.length, pendingQuestion.value, partial.value],
+  () => [messages.value.length, pendingQuestion.value, partial.value, streamSteps.value.length],
   async () => {
     await nextTick()
     if (scrollArea.value) scrollArea.value.scrollTop = scrollArea.value.scrollHeight
   },
+)
+
+watch(
+  () => [props.selectionAsk, ready.value] as const,
+  ([incoming, isReady]) => {
+    if (!incoming) return
+    activeSelection.value = incoming.selection
+    if (incoming.autoSend && isReady && !streaming.value && !hasUnresolvedRequest.value) {
+      const req = buildRequest(incoming.question, incoming.intentHint, incoming.selection)
+      activeSelection.value = null
+      emit('consumeSelectionAsk')
+      lastRequest = req
+      void runStream(req)
+    } else if (!incoming.autoSend) {
+      question.value = incoming.question
+      emit('consumeSelectionAsk')
+    } else if (!isReady) {
+      question.value = incoming.question
+      emit('consumeSelectionAsk')
+    }
+  },
+  { immediate: true },
 )
 
 function sessionLabel(preview: string | null, updatedAt: string): string {
@@ -97,6 +166,8 @@ function sessionLabel(preview: string | null, updatedAt: string): string {
 function selectSession(): void {
   pendingQuestion.value = ''
   partial.value = ''
+  streamNote.value = ''
+  streamSteps.value = []
   streamError.value = ''
   lastRequest = null
 }
@@ -107,9 +178,15 @@ function startNewConversation(): void {
   selectedSessionId.value = null
   pendingQuestion.value = ''
   partial.value = ''
+  streamNote.value = ''
+  streamSteps.value = []
   streamError.value = ''
   lastRequest = null
   question.value = ''
+}
+
+function clearActiveSelection(): void {
+  activeSelection.value = null
 }
 
 function streamMessage(cause: unknown): string {
@@ -121,24 +198,124 @@ function streamMessage(cause: unknown): string {
   return cause.message || '生成中断，请重试'
 }
 
-function userMessage(request: ChatStreamRequest): ChatMessageDetail {
+function buildScope(
+  selectionOverride?: SelectionAskRequest['selection'] | null,
+  scopeOverride?: BookDrawerScopeLevel,
+): ReadingScope {
+  const selection = selectionOverride ?? activeSelection.value
+  if (selection) {
+    return {
+      level: 'SELECTION',
+      bookId: props.bookId,
+      spineIndex: props.spineIndex ?? null,
+      spoilerGuard: true,
+      chapterFraction: props.chapterFraction ?? null,
+      pageAnchorExcerpt: props.pageAnchorExcerpt ?? null,
+      selection: {
+        quote: selection.quoteText,
+        cfi: selection.cfiRange,
+        beforeContext: selection.beforeContext ?? null,
+        afterContext: selection.afterContext ?? null,
+      },
+    }
+  }
+  const level = scopeOverride ?? selectedScope.value
+  const option = BOOK_SCOPE_OPTIONS.find((item) => item.value === level) ?? BOOK_SCOPE_OPTIONS[0]!
+  return {
+    level,
+    bookId: props.bookId,
+    spineIndex: props.spineIndex ?? null,
+    spoilerGuard: option.spoilerGuard,
+    chapterFraction: props.chapterFraction ?? null,
+    pageAnchorExcerpt: props.pageAnchorExcerpt ?? null,
+  }
+}
+
+function buildRequest(
+  text: string,
+  intentHint?: string,
+  selectionOverride?: SelectionAskRequest['selection'] | null,
+  scopeOverride?: BookDrawerScopeLevel,
+): ReadingAgentRequest {
+  const request: ReadingAgentRequest = {
+    requestId: crypto.randomUUID(),
+    question: text,
+    scope: buildScope(selectionOverride, scopeOverride),
+  }
+  if (selectedSessionId.value !== null) {
+    request.sessionId = selectedSessionId.value
+  }
+  if (intentHint) {
+    request.intentHint = intentHint
+  }
+  return request
+}
+
+function toChatCitations(citations: AssistantCitation[]): ChatCitation[] {
+  return citations.map((item) => ({
+    label: item.label,
+    chunkId: item.refId,
+    chapterTitle: item.chapterTitle ?? item.bookTitle ?? '',
+    spineIndex: item.spineIndex ?? 1,
+    chunkIndex: 0,
+    excerpt: item.excerpt,
+  }))
+}
+
+function toDisplayCitations(citations: AssistantCitation[]): CitationDisplay[] {
+  return citations.map((item) => ({
+    label: item.label,
+    chapterTitle: item.chapterTitle
+      ? (item.bookTitle && item.bookId !== props.bookId ? `${item.bookTitle} · ${item.chapterTitle}` : item.chapterTitle)
+      : (item.bookTitle ?? '原文依据'),
+    spineIndex: item.spineIndex,
+    cfi: item.cfi,
+    bookId: item.bookId,
+    bookTitle: item.bookTitle,
+    excerpt: item.excerpt,
+  }))
+}
+
+function citationsForMessage(message: ChatMessageDetail): CitationDisplay[] {
+  if (message.role !== 'ASSISTANT') return []
+  const enriched = messageCitationsMeta.value[message.requestId]
+  if (enriched) return enriched
+  return message.citations.map((item) => ({
+    label: item.label,
+    chapterTitle: item.chapterTitle,
+    spineIndex: item.spineIndex,
+    excerpt: item.excerpt,
+  }))
+}
+
+function jumpToCitation(citation: CitationDisplay): void {
+  if (citation.cfi && (citation.bookId == null || citation.bookId === props.bookId)) {
+    emit('jumpCfi', citation.cfi)
+    return
+  }
+  if (citation.spineIndex != null) {
+    emit('jump', citation.spineIndex)
+  }
+}
+
+function userMessage(request: ReadingAgentRequest): ChatMessageDetail {
   return {
     id: -Date.now(),
     requestId: request.requestId,
     role: 'USER',
     content: request.question,
     status: 'COMPLETED',
-    reviewSpineIndex: request.reviewSpineIndex ?? null,
-    maxChunkIndex: request.maxChunkIndex ?? null,
+    reviewSpineIndex: null,
+    maxChunkIndex: null,
     createdAt: new Date().toISOString(),
     citations: [],
   }
 }
 
 function assistantMessage(
-  request: ChatStreamRequest,
+  request: ReadingAgentRequest,
   answer: string,
-  citations: ChatMessageDetail['citations'],
+  citations: ChatCitation[],
 ): ChatMessageDetail {
   return {
     id: -Date.now() - 1,
@@ -153,23 +330,54 @@ function assistantMessage(
   }
 }
 
-async function runStream(request: ChatStreamRequest): Promise<void> {
+async function runStream(request: ReadingAgentRequest): Promise<void> {
   if (active.value) return
   const controller = new AbortController()
   active.value = controller
   pendingQuestion.value = request.question
   partial.value = ''
+  streamNote.value = request.scope.spoilerGuard
+    ? `正在「${SCOPE_LEVEL_LABELS[request.scope.level]}」范围内检索（已开启防剧透）…`
+    : `正在「${SCOPE_LEVEL_LABELS[request.scope.level]}」范围内检索…`
+  streamSteps.value = []
   streamError.value = ''
   try {
-    const done = await streamBookChat(props.bookId, request, controller.signal, {
+    const done = await streamReadingAgent(request, controller.signal, {
       onMeta: (meta) => {
         if (lastRequest) lastRequest.sessionId = meta.sessionId
+      },
+      onStep: (step) => {
+        if (controller.signal.aborted) return
+        streamSteps.value = [...streamSteps.value, step]
+        streamNote.value = `${step.label} · ${step.summary}`
+      },
+      onContext: (context) => {
+        if (controller.signal.aborted) return
+        const guardText = context.spoilerGuard ? ' · 防剧透已开启' : ''
+        streamNote.value = context.evidence > 0
+          ? `已定位 ${context.evidence} 条依据${guardText}`
+          : `按当前阅读进度作答${guardText}`
       },
       onText: (text) => {
         if (!controller.signal.aborted) partial.value += text
       },
     })
     if (controller.signal.aborted) return
+    const resolvedCitations = done.citations ?? []
+    const resolvedActions = done.actions ?? []
+    const answerText = done.content ?? ''
+    if (resolvedCitations.length > 0) {
+      messageCitationsMeta.value = {
+        ...messageCitationsMeta.value,
+        [request.requestId]: toDisplayCitations(resolvedCitations),
+      }
+    }
+    if (resolvedActions.length > 0) {
+      messageActions.value = {
+        ...messageActions.value,
+        [request.requestId]: resolvedActions,
+      }
+    }
     const current = queryClient.getQueryData<ChatConversation>([
       'chat-conversation',
       props.bookId,
@@ -190,7 +398,7 @@ async function runStream(request: ChatStreamRequest): Promise<void> {
         messages: [
           ...conversationValue.messages,
           userMessage(request),
-          assistantMessage(request, done.answer, done.citations),
+          assistantMessage(request, answerText, toChatCitations(resolvedCitations)),
         ],
       },
     )
@@ -198,9 +406,12 @@ async function runStream(request: ChatStreamRequest): Promise<void> {
     initializedSelection = true
     pendingQuestion.value = ''
     partial.value = ''
+    streamNote.value = ''
+    streamSteps.value = []
     lastRequest = null
     await queryClient.invalidateQueries({ queryKey: ['chat-sessions', props.bookId] })
   } catch (cause) {
+    streamNote.value = ''
     streamError.value = controller.signal.aborted ? '已停止生成' : streamMessage(cause)
   } finally {
     if (active.value === controller) active.value = undefined
@@ -210,12 +421,19 @@ async function runStream(request: ChatStreamRequest): Promise<void> {
 function submit(): void {
   const text = question.value.trim()
   if (!text || streaming.value || !ready.value || hasUnresolvedRequest.value) return
-  lastRequest = {
-    requestId: crypto.randomUUID(),
-    question: text,
-    sessionId: selectedSessionId.value ?? undefined,
-  }
+  lastRequest = buildRequest(text)
   question.value = ''
+  activeSelection.value = null
+  void runStream(lastRequest)
+}
+
+function triggerQuickPrompt(chip: QuickPromptChip): void {
+  if (!ready.value || streaming.value || hasUnresolvedRequest.value) return
+  if (chip.recommendedScope) {
+    selectedScope.value = chip.recommendedScope
+  }
+  activeSelection.value = null
+  lastRequest = buildRequest(chip.question, chip.intentHint, null, chip.recommendedScope)
   void runStream(lastRequest)
 }
 
@@ -227,6 +445,8 @@ function retry(): void {
 function discardPending(): void {
   pendingQuestion.value = ''
   partial.value = ''
+  streamNote.value = ''
+  streamSteps.value = []
   streamError.value = ''
   lastRequest = null
 }
@@ -236,9 +456,30 @@ function stop(): void {
 }
 
 function handleComposerKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Enter' || event.shiftKey) return
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
   event.preventDefault()
   submit()
+}
+
+function actionLabel(type: string): string {
+  if (type === 'PLAN_PROPOSAL') return '阅读计划调整建议'
+  if (type === 'SAVE_ANNOTATION') return '建议保存为批注'
+  if (type === 'DRAFT_REFLECTION') return '读书札记草稿'
+  if (type === 'GRAPH_LINK') return '建议建立跨书关联'
+  return '伴读行动建议'
+}
+
+async function decidePlanProposal(action: AgentActionProposal, accept: boolean): Promise<void> {
+  if (action.proposalId == null) return
+  proposalState.value[action.proposalId] = 'confirming'
+  try {
+    if (accept) await confirmPlanProposal(action.proposalId)
+    else await rejectPlanProposal(action.proposalId)
+    proposalState.value[action.proposalId] = accept ? 'confirmed' : 'rejected'
+    await queryClient.invalidateQueries({ queryKey: ['active-reading-plan'] })
+  } catch {
+    proposalState.value[action.proposalId] = 'error'
+  }
 }
 
 onBeforeUnmount(() => active.value?.abort())
@@ -286,9 +527,21 @@ onBeforeUnmount(() => active.value?.abort())
       </div>
 
       <div v-else-if="!messages.length && !pendingQuestion" class="grid min-h-64 place-items-center text-center">
-        <div>
+        <div class="w-full max-w-sm">
           <BookOpen class="mx-auto text-[#9A968F]" :size="28" :stroke-width="1.2" aria-hidden="true" />
-          <p class="mt-4 font-serif text-xl">问整本书一个问题</p>
+          <p class="mt-4 font-serif text-xl">和这本书聊点什么</p>
+          <p class="mt-1.5 text-xs text-[#8C8881]">默认仅检索你已读进度，避免剧透后续内容</p>
+          <div v-if="ready" class="mt-5 grid grid-cols-2 gap-2" data-testid="book-quick-prompts">
+            <button
+              v-for="chip in BOOK_QUICK_PROMPTS"
+              :key="chip.id"
+              type="button"
+              class="focus-ring rounded border border-[#E5E2DC] bg-[#FCFBF9] px-3 py-2 text-left text-xs text-[#3F3D39] transition-colors hover:border-[#B8894A] hover:bg-[#FBF6EC]"
+              @click="triggerQuickPrompt(chip)"
+            >
+              {{ chip.label }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -309,13 +562,13 @@ onBeforeUnmount(() => active.value?.abort())
           <p v-else class="mt-2 whitespace-pre-wrap text-sm leading-7 [overflow-wrap:anywhere]">
             {{ message.content }}
           </p>
-          <div v-if="message.citations.length" class="mt-3 space-y-2 text-left">
+          <div v-if="citationsForMessage(message).length" class="mt-3 space-y-2 text-left">
             <button
-              v-for="citation in message.citations"
+              v-for="citation in citationsForMessage(message)"
               :key="citation.label"
               type="button"
               class="focus-ring block w-full border-l-2 border-[#C9C3B9] pl-3 text-left hover:border-[#777168]"
-              @click="emit('jump', citation.spineIndex)"
+              @click="jumpToCitation(citation)"
             >
               <span class="flex items-center gap-1 text-[10px] text-[#7A7770]">
                 [{{ citation.label }}] {{ citation.chapterTitle }}
@@ -324,15 +577,68 @@ onBeforeUnmount(() => active.value?.abort())
               <span class="mt-1 block line-clamp-3 text-xs leading-5 text-[#6F6A62]">{{ citation.excerpt }}</span>
             </button>
           </div>
+
+          <div
+            v-for="(action, idx) in (message.role === 'ASSISTANT' ? (messageActions[message.requestId] ?? []) : [])"
+            :key="`${message.requestId}-${action.type}-${action.proposalId ?? idx}`"
+            class="mt-3 rounded border border-[#E8D9BF] bg-[#FBF6EC] p-3 text-left"
+            data-testid="book-agent-proposal"
+          >
+            <p class="flex items-center gap-1.5 text-[11px] font-medium text-[#7A5A2E]">
+              <CalendarClock v-if="action.type === 'PLAN_PROPOSAL'" :size="13" aria-hidden="true" />
+              <Sparkles v-else :size="13" aria-hidden="true" />
+              {{ actionLabel(action.type) }}
+            </p>
+            <p v-if="action.summary" class="mt-1.5 text-xs leading-5 text-[#3F3D39]">{{ action.summary }}</p>
+            <template v-if="action.type === 'PLAN_PROPOSAL' && action.proposalId != null">
+              <p v-if="proposalState[action.proposalId] === 'confirmed'" class="mt-2 text-xs text-[#5F7F6A]">已采用，新计划已生效。</p>
+              <p v-else-if="proposalState[action.proposalId] === 'rejected'" class="mt-2 text-xs text-[#7A7770]">已保留原计划。</p>
+              <template v-else>
+                <p v-if="proposalState[action.proposalId] === 'error'" role="alert" class="mt-1.5 text-xs text-[#8B4940]">操作失败，请到阅读进程查看。</p>
+                <div class="mt-2.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    class="focus-ring h-7 rounded bg-[#1A1918] px-3 text-xs text-white disabled:opacity-60"
+                    :disabled="proposalState[action.proposalId] === 'confirming'"
+                    @click="decidePlanProposal(action, true)"
+                  >
+                    采用调整
+                  </button>
+                  <button
+                    type="button"
+                    class="focus-ring h-7 rounded border border-[#D8D4CC] px-3 text-xs text-[#5F5C56]"
+                    :disabled="proposalState[action.proposalId] === 'confirming'"
+                    @click="decidePlanProposal(action, false)"
+                  >
+                    保留原计划
+                  </button>
+                </div>
+              </template>
+            </template>
+          </div>
         </article>
 
         <article v-if="pendingQuestion" class="ml-8 border-r-2 border-[#D8D4CC] pr-3 text-right">
           <p class="text-[10px] tracking-[0.08em] text-[#9A968F]">你</p>
           <p class="mt-2 whitespace-pre-wrap text-sm leading-7 [overflow-wrap:anywhere]">{{ pendingQuestion }}</p>
         </article>
-        <article v-if="partial" class="mr-4">
+        <article v-if="streaming || partial" class="mr-4">
           <p class="text-[10px] tracking-[0.08em] text-[#9A968F]">伴读</p>
-          <MarkdownContent :content="partial" size="compact" class="mt-2" />
+          <p v-if="streamNote" class="mt-1.5 flex items-center gap-1.5 text-[11px] text-[#8C8881]" data-testid="book-agent-status">
+            <LoaderCircle v-if="streaming" :size="12" class="shrink-0 animate-spin" aria-hidden="true" />
+            <span class="truncate">{{ streamNote }}</span>
+          </p>
+          <ol v-if="streamSteps.length" class="mt-2 flex flex-wrap gap-1.5" aria-label="检索步骤" data-testid="book-agent-steps">
+            <li
+              v-for="(step, idx) in streamSteps"
+              :key="`${step.node}-${idx}`"
+              :title="step.summary"
+              class="rounded border border-[#EFECE6] bg-white px-2 py-0.5 text-[10px] text-[#7A7770]"
+            >
+              {{ step.label }}
+            </li>
+          </ol>
+          <MarkdownContent v-if="partial" :content="partial" size="compact" class="mt-2" />
         </article>
 
         <div v-if="streamError" class="border-l-2 border-[#8B4940] pl-3 text-xs text-[#8B4940]" role="alert">
@@ -349,12 +655,73 @@ onBeforeUnmount(() => active.value?.abort())
       <p v-if="!ready" class="mb-3 text-xs text-[#7A7770]" role="status">
         {{ parseStatus === 'FAILED' ? '书籍解析失败，暂时无法提问。' : '书籍解析完成后即可提问。' }}
       </p>
+
+      <div
+        v-if="activeSelection"
+        class="mb-2.5 flex items-start justify-between gap-2 rounded border border-[#E8D9BF] bg-[#FBF6EC] px-2.5 py-2 text-xs"
+        data-testid="book-selection-banner"
+      >
+        <div class="min-w-0">
+          <p class="text-[10px] font-medium text-[#7A5A2E]">针对选中片段提问（防剧透）</p>
+          <p class="mt-0.5 line-clamp-2 text-xs text-[#3F3D39]">「{{ activeSelection.quoteText }}」</p>
+        </div>
+        <button
+          type="button"
+          class="focus-ring grid size-6 shrink-0 place-items-center rounded text-[#7A5A2E] hover:bg-[#F3EBDD]"
+          aria-label="取消选中片段"
+          @click="clearActiveSelection"
+        >
+          <X :size="12" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-1.5">
+        <div class="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="检索范围" data-testid="book-scope-switcher">
+          <button
+            v-for="option in BOOK_SCOPE_OPTIONS"
+            :key="option.value"
+            type="button"
+            role="radio"
+            :aria-checked="selectedScope === option.value"
+            :title="option.hint"
+            :disabled="streaming"
+            class="focus-ring rounded-full border px-2.5 py-0.5 text-[11px] transition-colors disabled:opacity-50"
+            :class="selectedScope === option.value
+              ? 'border-[#B8894A] bg-[#F3EBDD] text-[#7A5A2E]'
+              : 'border-[#E5E2DC] bg-transparent text-[#6F6C65] hover:border-[#C9C4BA]'"
+            @click="selectedScope = option.value"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+        <span
+          v-if="effectiveSpoilerGuard"
+          class="inline-flex items-center gap-1 text-[10px] text-[#5F7F6A]"
+          data-testid="spoiler-guard-badge"
+        >
+          <ShieldCheck :size="11" aria-hidden="true" />
+          防剧透
+        </span>
+      </div>
+
+      <div v-if="ready && messages.length > 0 && !streaming" class="mb-2 flex flex-wrap gap-1.5">
+        <button
+          v-for="chip in BOOK_QUICK_PROMPTS"
+          :key="chip.id"
+          type="button"
+          class="focus-ring rounded border border-[#EFECE6] bg-[#F7F5F0] px-2 py-0.5 text-[11px] text-[#5F5C56] hover:border-[#B8894A] hover:text-[#1A1918]"
+          @click="triggerQuickPrompt(chip)"
+        >
+          {{ chip.label }}
+        </button>
+      </div>
+
       <label class="block">
         <span class="sr-only">向书籍提问</span>
         <textarea
           v-model="question"
           rows="3"
-          maxlength="4000"
+          maxlength="2000"
           class="focus-ring block w-full resize-none border border-[#E5E2DC] bg-transparent p-3 text-sm leading-6 placeholder:text-[#8C8881] disabled:opacity-50"
           placeholder="向这本书提问"
           :disabled="!ready || streaming || hasUnresolvedRequest"
@@ -362,7 +729,7 @@ onBeforeUnmount(() => active.value?.abort())
         />
       </label>
       <div class="mt-3 flex items-center justify-between gap-3">
-        <span class="text-[10px] tabular-nums text-[#9A968F]">{{ question.length }}/4000</span>
+        <span class="text-[10px] tabular-nums text-[#9A968F]">{{ question.length }}/2000</span>
         <button v-if="streaming" type="button" class="focus-ring inline-flex h-9 items-center gap-2 rounded border border-[#D8D4CC] px-4 text-xs" @click="stop">
           <Square :size="13" aria-hidden="true" />
           停止生成

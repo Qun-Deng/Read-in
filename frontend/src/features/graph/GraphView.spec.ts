@@ -90,6 +90,7 @@ describe('GraphView', () => {
     await button(wrapper, '人是否拥有自由意志').trigger('click')
     expect(wrapper.get('[data-testid="graph-detail"]').text()).toContain('向前延伸')
     expect(wrapper.get('[data-testid="graph-detail"] a').attributes('href')).toBe('/reader/3?cfi=epubcfi(/6/2)')
+    expect(wrapper.get('[data-testid="graph-node-ask"]').attributes('href')).toContain('/assistant?mode=IDEA_SYNTHESIS')
   })
 
   it('removes a relation after confirmation and reloads the graph', async () => {

@@ -119,6 +119,19 @@ test('manages preferences in settings and creates an active reading plan', async
   await page.route('**/api/memories', route => route.fulfill({
     json: { code: 200, message: 'ok', data: [] },
   }))
+  await page.route('**/api/memory/brief', route => route.fulfill({
+    json: {
+      code: 200,
+      message: 'ok',
+      data: {
+        version: 1,
+        contentMd: '## 显式偏好（最高优先级）\n- 偏爱社会议题',
+        tokenCount: 32,
+        userEditedAt: null,
+        updatedAt: '2026-12-07T08:00:00Z',
+      },
+    },
+  }))
   await page.route('**/api/profile', route => route.fulfill({
     json: { code: 200, message: 'ok', data: profile },
   }))

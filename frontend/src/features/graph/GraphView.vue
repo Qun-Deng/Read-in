@@ -11,8 +11,10 @@ import {
   communityAssistantLocation,
   communityColor,
   DEFAULT_CONCEPTS,
+  edgeAssistantLocation,
   getGraph,
   NODE_TYPE_LABELS,
+  nodeAssistantLocation,
   nodeLocation,
   rebuildGraphCommunities,
   RELATION_LABELS,
@@ -250,10 +252,19 @@ async function confirmRemove(): Promise<void> {
             主题簇：{{ selectedNodeCommunity.title }}
           </button>
           <p v-if="place(selectedNode) && selectedNode.type !== 'BOOK'" class="mt-1 text-[11px] text-[#8C8881]">{{ place(selectedNode) }}</p>
-          <RouterLink v-if="nodeLocation(selectedNode)" :to="nodeLocation(selectedNode)!" class="focus-ring mt-3 inline-flex items-center gap-1 text-xs text-[#4F6D8B] hover:underline">
-            {{ selectedNode.type === 'BOOK' ? '打开本书图谱' : selectedNode.type === 'REFLECTION' ? '查看札记' : '回到原文' }}
-            <ArrowUpRight :size="12" aria-hidden="true" />
-          </RouterLink>
+          <div class="mt-3 flex flex-wrap items-center gap-3">
+            <RouterLink v-if="nodeLocation(selectedNode)" :to="nodeLocation(selectedNode)!" class="focus-ring inline-flex items-center gap-1 text-xs text-[#4F6D8B] hover:underline">
+              {{ selectedNode.type === 'BOOK' ? '打开本书图谱' : selectedNode.type === 'REFLECTION' ? '查看札记' : '回到原文' }}
+              <ArrowUpRight :size="12" aria-hidden="true" />
+            </RouterLink>
+            <RouterLink
+              :to="nodeAssistantLocation(selectedNode)"
+              class="focus-ring inline-flex items-center gap-1 rounded border border-[#E8D9BF] bg-[#FBF6EC] px-2 py-1 text-xs text-[#7A5A2E] hover:border-[#B8894A] hover:bg-[#F3EBDD]"
+              data-testid="graph-node-ask"
+            >
+              <Sparkles :size="11" aria-hidden="true" />问伴读
+            </RouterLink>
+          </div>
           <h4 v-if="neighbours.length" class="mt-5 text-[11px] text-[#8C8881]">相连的 {{ neighbours.length }} 项</h4>
           <ul class="mt-2 space-y-2">
             <li v-for="item in neighbours" :key="item.edge.id" class="rounded border border-[#EFECE6] p-2.5">
@@ -282,9 +293,18 @@ async function confirmRemove(): Promise<void> {
             </button>
           </div>
           <p v-if="selectedEdge.explanation" class="mt-3 text-xs leading-5 text-[#5F5C56]">{{ selectedEdge.explanation }}</p>
-          <button v-if="selectedEdge.linkId" type="button" class="focus-ring mt-3 flex items-center gap-1 text-xs text-[#8B4940]" @click="removing = selectedEdge">
-            <Unlink :size="12" aria-hidden="true" />移除关联
-          </button>
+          <div class="mt-3 flex flex-wrap items-center gap-3">
+            <RouterLink
+              :to="edgeAssistantLocation(selectedEdge, nodesById.get(selectedEdge.source), nodesById.get(selectedEdge.target))"
+              class="focus-ring inline-flex items-center gap-1 rounded border border-[#E8D9BF] bg-[#FBF6EC] px-2.5 py-1 text-xs text-[#7A5A2E] hover:border-[#B8894A] hover:bg-[#F3EBDD]"
+              data-testid="graph-edge-ask"
+            >
+              <Sparkles :size="11" aria-hidden="true" />与伴读深聊这段关联
+            </RouterLink>
+            <button v-if="selectedEdge.linkId" type="button" class="focus-ring flex items-center gap-1 text-xs text-[#8B4940]" @click="removing = selectedEdge">
+              <Unlink :size="12" aria-hidden="true" />移除关联
+            </button>
+          </div>
         </template>
         <template v-else-if="activeCommunity">
           <div data-testid="graph-community-detail">

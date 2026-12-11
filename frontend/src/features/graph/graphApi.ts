@@ -109,6 +109,54 @@ export function communityAssistantLocation(community: GraphCommunity): RouteLoca
   return { name: 'assistant', query: { mode: 'IDEA_SYNTHESIS', prompt } }
 }
 
+export function nodeAssistantLocation(node: GraphNode): RouteLocationRaw {
+  if (node.type === 'CONCEPT') {
+    return {
+      name: 'assistant',
+      query: {
+        mode: 'IDEA_SYNTHESIS',
+        prompt: `请结合我读过的书与划线，梳理「${node.label}」这个概念在不同书里的讨论、呼应与分歧。`,
+      },
+    }
+  }
+  if (node.type === 'BOOK') {
+    return {
+      name: 'assistant',
+      query: {
+        mode: 'IDEA_SYNTHESIS',
+        prompt: `请结合我在《${node.label}》中的划线、札记和知识图谱，梳理它与我书架上其他书之间的思想联系。`,
+      },
+    }
+  }
+  const bookPrefix = node.bookTitle ? `在《${node.bookTitle}》中` : ''
+  return {
+    name: 'assistant',
+    query: {
+      mode: 'IDEA_SYNTHESIS',
+      prompt: `请围绕我${bookPrefix}留下的这段${NODE_TYPE_LABELS[node.type]}「${node.label}」，延伸探讨它背后的观点以及与其他书的互文关系。`,
+    },
+  }
+}
+
+export function edgeAssistantLocation(
+  edge: GraphEdge,
+  source?: GraphNode,
+  target?: GraphNode,
+): RouteLocationRaw {
+  const relationText = edge.relationType ? RELATION_LABELS[edge.relationType] : '关联'
+  const pair = source && target
+    ? `「${source.label}」与「${target.label}」`
+    : '这两个节点'
+  const detail = edge.explanation ? `（图谱说明：${edge.explanation}）` : ''
+  return {
+    name: 'assistant',
+    query: {
+      mode: 'IDEA_SYNTHESIS',
+      prompt: `请深入分析${pair}之间的「${relationText}」关系${detail}，并结合相关原文与我的笔记展开讨论。`,
+    },
+  }
+}
+
 export function listNoteLinks(noteId: number): Promise<RelatedLink[]> {
   return apiRequest({ method: 'GET', url: `/notes/${noteId}/links` })
 }
