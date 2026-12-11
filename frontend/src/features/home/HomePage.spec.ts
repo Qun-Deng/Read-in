@@ -31,8 +31,6 @@ async function mountPage() {
     routes: [
       { path: '/', component: stub },
       { path: '/books', component: stub },
-      { path: '/reflections', component: stub },
-      { path: '/graph', component: stub },
       { path: '/progress', name: 'progress', component: stub },
       { path: '/books/:bookId', name: 'book', component: stub },
       { path: '/read/:bookId', name: 'reader', component: stub },

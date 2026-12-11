@@ -56,4 +56,18 @@ describe('ProgressPage', () => {
     expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toContain('统计与回顾')
     expect(apiRequest).not.toHaveBeenCalledWith(expect.objectContaining({ url: '/plans/active' }))
   })
+
+  it('requests the library graph only after opening its tab', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (config) =>
+      config.url === '/graph' ? { nodes: [], edges: [], pendingSources: 0, truncated: false } : null)
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(apiRequest).not.toHaveBeenCalledWith(expect.objectContaining({ url: '/graph' }))
+    await wrapper.findAll('[role="tab"]').find((tab) => tab.text() === '互文图谱')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.$route.fullPath).toBe('/progress?tab=graph')
+    expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe('互文图谱')
+    expect(apiRequest).toHaveBeenCalledWith({ method: 'GET', url: '/graph', params: { bookId: undefined, concepts: 40 } })
+    expect(wrapper.find('[data-testid="graph-empty"]').exists()).toBe(true)
+  })
 })

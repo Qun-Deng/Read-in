@@ -277,7 +277,7 @@ async function refreshInferred(): Promise<void> {
             <RefreshCw :size="14" :class="{ 'animate-spin': refreshing }" aria-hidden="true" />
             {{ refreshing ? '正在刷新' : '刷新推断' }}
           </button>
-          <RouterLink to="/graph" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
+          <RouterLink :to="{ name: 'progress', query: { tab: 'graph' } }" class="focus-ring inline-flex items-center gap-1.5 text-xs text-[#7A7770] hover:text-[#1A1918]">
             <Waypoints :size="14" aria-hidden="true" />
             互文图谱
           </RouterLink>

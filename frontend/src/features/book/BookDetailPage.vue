@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowLeft, BookOpen, Download, Feather, Highlighter, LoaderCircle, PenLine, Trash2, Waypoints } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, BookOpen, Download, Feather, Highlighter, LoaderCircle, PenLine, Trash2, Waypoints } from 'lucide-vue-next'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -182,6 +182,11 @@ async function confirmDelete(): Promise<void> {
       </nav>
 
       <section v-if="activeTab === 'graph'" class="mt-6" aria-label="本书图谱">
+        <div class="mb-4 flex justify-end">
+          <RouterLink :to="{ name: 'progress', query: { tab: 'graph' } }" class="focus-ring inline-flex items-center gap-1 text-xs text-[#5F5C56] hover:underline">
+            查看全书架图谱<ArrowRight :size="13" aria-hidden="true" />
+          </RouterLink>
+        </div>
         <GraphView :book-id="book.id" />
       </section>
 

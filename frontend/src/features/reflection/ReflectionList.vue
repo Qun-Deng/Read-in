@@ -12,18 +12,11 @@ import { deleteReflection, listReflections, type Reflection } from './reflection
 
 const PAGE_SIZE = 20
 
-const props = withDefaults(defineProps<{
-  /** Limit to one book (book detail page); omit for every book. */
-  bookId?: number
-  grouping?: 'time' | 'book'
-}>(), {
-  bookId: undefined,
-  grouping: 'time',
-})
+const props = defineProps<{ bookId: number }>()
 
 const queryClient = useQueryClient()
 const query = useInfiniteQuery({
-  queryKey: computed(() => ['reflections', props.bookId ?? 'all']),
+  queryKey: computed(() => ['reflections', props.bookId]),
   queryFn: ({ pageParam }) => listReflections({ bookId: props.bookId, page: pageParam, size: PAGE_SIZE }),
   initialPageParam: 1,
   getNextPageParam: (last) => (last.page < last.pages ? last.page + 1 : undefined),
@@ -31,16 +24,6 @@ const query = useInfiniteQuery({
 
 const reflections = computed(() => query.data.value?.pages.flatMap((page) => page.records) ?? [])
 const total = computed(() => query.data.value?.pages[0]?.total ?? 0)
-const groups = computed(() => {
-  if (props.grouping === 'time') return [{ key: 'all', title: '', items: reflections.value }]
-  const byBook = new Map<number, { key: string; title: string; items: Reflection[] }>()
-  for (const reflection of reflections.value) {
-    const group = byBook.get(reflection.bookId) ?? { key: `book-${reflection.bookId}`, title: reflection.bookTitle, items: [] }
-    group.items.push(reflection)
-    byBook.set(reflection.bookId, group)
-  }
-  return [...byBook.values()]
-})
 
 const editing = ref<Reflection | null>(null)
 const deleteTarget = ref<Reflection | null>(null)
@@ -71,7 +54,6 @@ async function confirmDelete(): Promise<void> {
   }
 }
 
-defineExpose({ total })
 </script>
 
 <template>
@@ -92,25 +74,18 @@ defineExpose({ total })
     </div>
 
     <template v-else>
-      <section v-for="group in groups" :key="group.key" class="mt-6 first:mt-0" :aria-label="group.title || undefined">
-        <h3 v-if="group.title" class="mb-3 flex items-center gap-3 text-xs tracking-[0.12em] text-[#7A7770]">
-          《{{ group.title }}》
-          <span class="h-px flex-1 bg-[#E5E2DC]" aria-hidden="true" />
-          <span class="text-[10px] text-[#9A968F]">{{ group.items.length }}</span>
-        </h3>
-        <div class="grid gap-4 lg:grid-cols-2">
-          <ReflectionCard v-for="reflection in group.items" :key="reflection.id" :reflection="reflection" :show-book="!bookId && grouping === 'time'">
-            <template #actions>
-              <button type="button" class="focus-ring grid size-7 place-items-center text-[#9A968F] hover:text-[#1A1918]" :aria-label="`修改札记 ${reflection.id}`" @click="editing = reflection">
-                <Pencil :size="13" aria-hidden="true" />
-              </button>
-              <button type="button" class="focus-ring grid size-7 place-items-center text-[#9A968F] hover:text-[#8B4940]" :aria-label="`删除札记 ${reflection.id}`" @click="deleteTarget = reflection">
-                <Trash2 :size="14" aria-hidden="true" />
-              </button>
-            </template>
-          </ReflectionCard>
-        </div>
-      </section>
+      <div class="grid gap-4 lg:grid-cols-2">
+        <ReflectionCard v-for="reflection in reflections" :key="reflection.id" :reflection="reflection">
+          <template #actions>
+            <button type="button" class="focus-ring grid size-7 place-items-center text-[#9A968F] hover:text-[#1A1918]" :aria-label="`修改札记 ${reflection.id}`" @click="editing = reflection">
+              <Pencil :size="13" aria-hidden="true" />
+            </button>
+            <button type="button" class="focus-ring grid size-7 place-items-center text-[#9A968F] hover:text-[#8B4940]" :aria-label="`删除札记 ${reflection.id}`" @click="deleteTarget = reflection">
+              <Trash2 :size="14" aria-hidden="true" />
+            </button>
+          </template>
+        </ReflectionCard>
+      </div>
       <p class="sr-only" role="status">共 {{ total }} 篇札记</p>
       <div v-if="query.hasNextPage.value" class="mt-8 text-center">
         <button type="button" class="focus-ring text-sm text-[#5F5C56] underline underline-offset-4" :disabled="query.isFetchingNextPage.value" @click="query.fetchNextPage()">

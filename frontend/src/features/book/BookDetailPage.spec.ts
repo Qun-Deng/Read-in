@@ -8,7 +8,7 @@ import { deleteNote, exportBookNotes, listNotes } from '@/features/note/noteApi'
 import { getProgress } from '@/features/reader/readerApi'
 import { getBook } from './book-api'
 import BookDetailPage from './BookDetailPage.vue'
-import { listReflections } from '@/features/reflection/reflectionApi'
+import { createReflection, deleteReflection, listReflections, updateReflection } from '@/features/reflection/reflectionApi'
 
 vi.mock('./book-api', () => ({ getBook: vi.fn() }))
 vi.mock('@/features/reader/readerApi', () => ({ getProgress: vi.fn() }))
@@ -16,6 +16,9 @@ vi.mock('@/features/note/noteApi', () => ({ listNotes: vi.fn(), deleteNote: vi.f
 vi.mock('@/features/reflection/reflectionApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/reflection/reflectionApi')>()),
   listReflections: vi.fn(),
+  createReflection: vi.fn(),
+  updateReflection: vi.fn(),
+  deleteReflection: vi.fn(),
 }))
 
 const book = { id: 4, title: '夜的图书馆', author: 'Read/In Demo', fileName: 'night.epub', fileSize: 1, status: 'READING' as const, createdAt: '2026-12-06T08:00:00Z' }
@@ -31,7 +34,7 @@ async function mountPage(path = '/books/4') {
       { path: '/', component: { template: '<div />' } },
       { path: '/books/:bookId', name: 'book', component: { template: '<div />' } },
       { path: '/read/:bookId', name: 'reader', component: { template: '<div />' } },
-      { path: '/reflections', name: 'reflections', component: { template: '<div />' } },
+      { path: '/progress', name: 'progress', component: { template: '<div />' } },
     ],
   })
   await router.push(path)
@@ -119,5 +122,27 @@ describe('BookDetailPage', () => {
     expect(wrapper.text()).toContain('读完第二章。')
     expect(wrapper.text()).toContain('写全书札记')
     expect(wrapper.find('section[aria-label="划线批注"]').exists()).toBe(false)
+
+    const button = (label: string) => wrapper.findAll('button').find((b) => b.text() === label)!
+    await button('写全书札记').trigger('click')
+    await wrapper.get('textarea').setValue('   ')
+    expect(button('保存').attributes('disabled')).toBeDefined()
+    await wrapper.get('textarea').setValue('全书读后。')
+    await button('保存').trigger('click')
+    await flushPromises()
+    expect(createReflection).toHaveBeenCalledWith(4, { spineIndex: null, chapterTitle: null, content: '全书读后。' })
+    expect(wrapper.find('textarea').exists()).toBe(false)
+
+    await wrapper.get('[aria-label="修改札记 7"]').trigger('click')
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('读完第二章。')
+    await wrapper.get('textarea').setValue('再读第二章。')
+    await button('保存').trigger('click')
+    await flushPromises()
+    expect(updateReflection).toHaveBeenCalledWith(7, '再读第二章。')
+
+    await wrapper.get('[aria-label="删除札记 7"]').trigger('click')
+    await button('删除').trigger('click')
+    await flushPromises()
+    expect(deleteReflection).toHaveBeenCalledWith(7)
   })
 })
