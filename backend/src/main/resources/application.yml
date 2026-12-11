@@ -34,6 +34,10 @@ spring:
           multiplier: 2
           max-interval: 10s
   ai:
+    chat:
+      observations:
+        log-prompt: false
+        log-completion: false
     openai:
       api-key: ${OPENAI_API_KEY:local-not-configured}
       base-url: ${OPENAI_BASE_URL:https://api.openai.com}
@@ -47,6 +51,41 @@ spring:
       chat:
         options:
           model: ${CHAT_MODEL:gpt-4o-mini}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  tracing:
+    enabled: ${OTEL_TRACING_ENABLED:false}
+    sampling:
+      probability: ${OTEL_TRACING_SAMPLING_PROBABILITY:1.0}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+      export:
+        enabled: ${OTEL_TRACING_ENABLED:false}
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      llm:
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 60
+        wait-duration-in-open-state: 30s
+        permitted-number-of-calls-in-half-open-state: 3
+        ignore-exceptions:
+          - com.readingagent.common.exception.BusinessException
+      embedding:
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 60
+        wait-duration-in-open-state: 20s
+        permitted-number-of-calls-in-half-open-state: 3
+        ignore-exceptions:
+          - com.readingagent.common.exception.BusinessException
 
 pipeline:
   rabbit:

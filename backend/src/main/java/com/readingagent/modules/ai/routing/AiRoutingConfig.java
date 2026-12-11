@@ -1,8 +1,10 @@
 package com.readingagent.modules.ai.routing;
 
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.resilience.LlmResilienceGuard;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import java.util.Optional;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,8 +17,10 @@ public class AiRoutingConfig {
 
     @Bean
     @Primary
-    public ChatModel userScopedChatModel(UserAiModelRouter router) {
-        return new UserScopedChatModel(router);
+    public ChatModel userScopedChatModel(
+            UserAiModelRouter router,
+            Optional<LlmResilienceGuard> resilienceGuard) {
+        return new UserScopedChatModel(router, resilienceGuard.orElse(null));
     }
 
     @PostConstruct
