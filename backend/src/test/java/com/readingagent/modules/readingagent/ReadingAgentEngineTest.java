@@ -1,0 +1,169 @@
+package com.readingagent.modules.readingagent;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.modules.assistant.tool.ConceptGraphTool;
+import com.readingagent.modules.assistant.tool.LibraryNoteSearchTool;
+import com.readingagent.modules.assistant.tool.ReadingOverviewTool;
+import com.readingagent.modules.pipeline.parser.SourceAnchor;
+import com.readingagent.modules.rag.model.RetrievedChunk;
+import com.readingagent.modules.rag.service.RagRetrievalService;
+import com.readingagent.modules.readingagent.context.GranularContextAssembler;
+import com.readingagent.modules.readingagent.engine.ReadingAgentEngine;
+import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
+import com.readingagent.modules.readingagent.model.ReadingScope;
+import com.readingagent.modules.readingagent.model.ResolvedScope;
+import com.readingagent.modules.readingagent.model.ScopeLevel;
+import com.readingagent.modules.readingagent.tool.ReaderActionProposalTools;
+import com.readingagent.modules.readingagent.tool.ReaderKnowledgeTools;
+import com.readingagent.modules.readingagent.tool.ReadingRetrievalTools;
+import com.readingagent.modules.readingagent.tool.ScopeAwareToolBinder;
+import com.readingagent.modules.retrieval.digest.ChapterDigestService;
+import com.readingagent.modules.retrieval.service.LibraryPassageRetrievalService;
+import com.readingagent.modules.retrieval.service.ReadingPositionResolver;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.jdbc.core.JdbcTemplate;
+import reactor.core.publisher.Flux;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class ReadingAgentEngineTest {
+
+    @Test
+    void multiRoundQueryRewriteRecoversFromInitialMissAndHydratesEvidence() {
+        ChatModel chatModel = mock(ChatModel.class);
+        RagRetrievalService rag = mock(RagRetrievalService.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList(any(String.class), eq(String.class), any())).thenReturn(List.of());
+
+        // Round 1 misses with misspelled/verbose name; Round 2 rewrites and hits!
+        when(rag.findFirstMentions(eq(10L), eq("萨拉玛诺老头子"), eq(20), anyInt(), anyInt()))
+                .thenReturn(List.of());
+        when(rag.findFirstMentions(eq(10L), eq("萨拉玛诺"), eq(20), anyInt(), anyInt()))
+                .thenReturn(List.of(new RetrievedChunk(
+                        701L, 10L, "萨拉玛诺老头养了一条患皮肤病的老狗，每天早晚牵它散步。",
+                        new SourceAnchor("第三章", 3, 12, "萨拉玛诺老头"))));
+
+        ChatResponse round1 = toolCallResponse(List.of(new ToolCall(
+                "call-1", "function", "search_passages",
+                "{\"query\":\"萨拉玛诺老头子\",\"mode\":\"FIRST_MENTION\"}")));
+        ChatResponse round2 = toolCallResponse(List.of(new ToolCall(
+                "call-2", "function", "search_passages",
+                "{\"query\":\"萨拉玛诺\",\"mode\":\"FIRST_MENTION\"}")));
+        ChatResponse round3Done = textResponse("已找到相关资料，准备回答。");
+
+        when(chatModel.call(any(Prompt.class))).thenReturn(round1, round2, round3Done);
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(
+                textResponse("萨拉玛诺是默尔索同楼层的老邻居，"),
+                textResponse("每天早晚牵老狗散步 [C1]。")));
+
+        ReadingAgentEngine engine = buildEngine(chatModel, rag, jdbc);
+        ResolvedScope scope = new ResolvedScope(
+                1L, ScopeLevel.SELECTION, 10L, "局外人", 3, true, 20, null, null,
+                ZoneId.of("Asia/Shanghai"), UUID.randomUUID());
+        ReadingAgentRequest req = new ReadingAgentRequest(
+                null, scope.requestId(), "萨拉玛诺老头子是谁？", "WHO_IS_THIS", ReadingScope.library());
+
+        var result = engine.execute(scope, 100L, req, List.of(), null);
+
+        String answer = String.join("", result.tokenStream().collectList().block());
+        assertThat(result.decisionRounds()).isEqualTo(3);
+        assertThat(result.toolCalls()).isEqualTo(2);
+        assertThat(result.registry().evidenceCount()).isEqualTo(1);
+        assertThat(answer).contains("萨拉玛诺").contains("[C1]");
+        verify(chatModel, times(3)).call(any(Prompt.class));
+        verify(chatModel, times(1)).stream(any(Prompt.class));
+    }
+
+    @Test
+    void zeroToolDirectAnswerFastPathSkipsRedundantSecondModelCall() {
+        ChatModel chatModel = mock(ChatModel.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList(any(String.class), eq(String.class), any())).thenReturn(List.of());
+        when(chatModel.call(any(Prompt.class))).thenReturn(textResponse("你好！随时可以问我任何关于在读书籍的问题。"));
+
+        ReadingAgentEngine engine = buildEngine(chatModel, mock(RagRetrievalService.class), jdbc);
+        ResolvedScope scope = new ResolvedScope(
+                1L, ScopeLevel.LIBRARY, null, null, null, false, null, null, null,
+                ZoneId.of("Asia/Shanghai"), UUID.randomUUID());
+        ReadingAgentRequest req = new ReadingAgentRequest(null, scope.requestId(), "你好", null, ReadingScope.library());
+
+        var result = engine.execute(scope, 100L, req, List.of(), null);
+        String answer = String.join("", result.tokenStream().collectList().block());
+
+        assertThat(result.toolCalls()).isZero();
+        assertThat(answer).contains("你好");
+        verify(chatModel, times(1)).call(any(Prompt.class));
+        verify(chatModel, never()).stream(any(Prompt.class));
+    }
+
+    @Test
+    void rejectsDisallowedToolOutsideActiveScopeWhitelist() {
+        ChatModel chatModel = mock(ChatModel.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList(any(String.class), eq(String.class), any())).thenReturn(List.of());
+
+        // LLM tries to call propose_plan_adjustment inside SELECTION scope (not permitted!)
+        ChatResponse round1 = toolCallResponse(List.of(new ToolCall(
+                "call-bad", "function", "propose_plan_adjustment", "{\"targetDailyMinutes\":60}")));
+        ChatResponse round2 = textResponse("ok");
+        when(chatModel.call(any(Prompt.class))).thenReturn(round1, round2);
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(textResponse("仅就当前选段为你解答。")));
+
+        ReadingAgentEngine engine = buildEngine(chatModel, mock(RagRetrievalService.class), jdbc);
+        ResolvedScope scope = new ResolvedScope(
+                1L, ScopeLevel.SELECTION, 10L, "局外人", 2, true, 10, null, null,
+                ZoneId.of("Asia/Shanghai"), UUID.randomUUID());
+        ReadingAgentRequest req = new ReadingAgentRequest(null, scope.requestId(), "解释一下", null, ReadingScope.library());
+
+        var result = engine.execute(scope, 100L, req, List.of(), null);
+        assertThat(result.registry().actions()).isEmpty();
+        assertThat(String.join("", result.tokenStream().collectList().block())).contains("当前选段");
+    }
+
+    private ReadingAgentEngine buildEngine(ChatModel chatModel, RagRetrievalService rag, JdbcTemplate jdbc) {
+        ScopeAwareToolBinder binder = new ScopeAwareToolBinder(
+                new ReadingRetrievalTools(rag, mock(LibraryPassageRetrievalService.class),
+                        mock(ChapterDigestService.class), jdbc),
+                new ReaderKnowledgeTools(mock(LibraryNoteSearchTool.class), mock(ConceptGraphTool.class),
+                        mock(ReadingOverviewTool.class), jdbc),
+                new ReaderActionProposalTools(jdbc, Optional.empty()));
+        return new ReadingAgentEngine(
+                Optional.of(chatModel),
+                binder,
+                new GranularContextAssembler(new ObjectMapper()),
+                mock(ReadingPositionResolver.class),
+                jdbc);
+    }
+
+    private static ChatResponse toolCallResponse(List<ToolCall> calls) {
+        AssistantMessage message = AssistantMessage.builder()
+                .content("")
+                .properties(Map.of())
+                .toolCalls(calls)
+                .build();
+        return new ChatResponse(List.of(new Generation(message)));
+    }
+
+    private static ChatResponse textResponse(String text) {
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(text))));
+    }
+}
