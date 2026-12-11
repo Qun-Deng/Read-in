@@ -57,7 +57,7 @@ test('shows the 仪表盘 and leads into reading', async ({ page }, info) => {
   await page.screenshot({ path: info.outputPath('home.png'), fullPage: true })
 
   await page.getByRole('link', { name: '打开互文图谱' }).click()
-  await expect(page).toHaveURL(/\/graph$/)
+  await expect(page).toHaveURL(/\/progress\?tab=graph$/)
   await page.goBack()
   await page.getByRole('link', { name: '我的书架' }).first().click()
   await expect(page).toHaveURL(/\/books$/)

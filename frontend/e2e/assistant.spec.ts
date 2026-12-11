@@ -49,7 +49,7 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
   await page.goto('/assistant')
   await expect(page.getByRole('heading', { name: '伴读助手', level: 1 })).toBeVisible()
   const nav = page.getByRole('navigation').first()
-  await expect(nav.getByRole('link')).toHaveText([/仪表盘/, /伴读助手/, /我的书架/, /读后札记/, /互文图谱/, /阅读进程/])
+  await expect(nav.getByRole('link')).toHaveText([/仪表盘/, /伴读助手/, /我的书架/, /阅读进程/])
   await expect(page.getByTestId('assistant-welcome')).toBeVisible()
 
   await page.getByRole('radio', { name: '跨书综合' }).click()

@@ -158,7 +158,6 @@ const subtitle = computed(() => {
       <section class="flex flex-col rounded border border-[#E5E2DC] p-5" aria-labelledby="home-reflection">
         <div class="flex items-center justify-between">
           <h2 id="home-reflection" class="text-[11px] tracking-[0.14em] text-[#8C8881]">最新札记</h2>
-          <RouterLink to="/reflections" class="focus-ring text-[11px] text-[#7A7770] hover:text-[#1A1918]">全部札记</RouterLink>
         </div>
         <template v-if="home.latestReflection">
           <p class="mt-3 line-clamp-6 whitespace-pre-line font-serif text-sm leading-6">{{ home.latestReflection.content }}</p>
@@ -191,7 +190,7 @@ const subtitle = computed(() => {
             <Waypoints :size="13" class="mr-1 inline text-[#B8894A]" aria-hidden="true" />
             {{ home.linksThisWeek > 0 ? `本周新发现 ${home.linksThisWeek} 处书与书之间的呼应` : '本周还没有新的呼应' }}
           </p>
-          <RouterLink to="/graph" class="focus-ring inline-flex items-center gap-1 text-xs text-[#1A1918] hover:underline">
+          <RouterLink :to="{ name: 'progress', query: { tab: 'graph' } }" class="focus-ring inline-flex items-center gap-1 text-xs text-[#1A1918] hover:underline">
             打开互文图谱<ArrowRight :size="12" aria-hidden="true" />
           </RouterLink>
         </div>

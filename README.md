@@ -86,6 +86,13 @@ Set matching environment variables in the shell that starts Compose and Spring B
 
 ## Models
 
+An authenticated reader can override the server chat model in **个人设置 → AI 模型**
+with a personal DeepSeek API key. Chat uses the official DeepSeek endpoint; embeddings
+continue using the server's embedding configuration. Removing the key restores system chat.
+Keys are encrypted at rest using a key derived from the backend JWT secret: keep that secret
+stable and backed up. Use HTTPS outside localhost. Changing the secret requires re-entering
+stored keys. Saving a key does not make a billable test call.
+
 Chat and embeddings use OpenAI-compatible APIs and can come from different providers.
 
 | Variable | Default | Purpose |
@@ -182,6 +189,9 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | GET | `/api/graph?bookId=&concepts=40` | 互文图谱: without `bookId`, books, the concepts they share and book-to-book relation counts; with `bookId`, that book's notes, reflections, concepts and relations (far ends included). `concepts` is 1–120 |
 | GET | `/api/notes/{noteId}/links` | Relations of one owned note, seen from that note |
 | DELETE | `/api/graph/links/{linkId}` | Remove a relation; the same pair is not suggested again |
+| GET | `/api/settings/deepseek` | Return whether personal DeepSeek chat is enabled, selected model and key suffix |
+| PUT | `/api/settings/deepseek` | Save or update personal DeepSeek model (`deepseek-flash` / `deepseek-v4-pro`) and encrypted API key |
+| DELETE | `/api/settings/deepseek` | Remove personal DeepSeek API key and restore the system chat model |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.
