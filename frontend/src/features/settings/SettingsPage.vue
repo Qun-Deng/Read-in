@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router'
 
 import { useAuthSession } from '@/features/auth/useAuthSession'
 import MemoryPanel from '@/features/memory/MemoryPanel.vue'
+import DeepSeekSettings from './DeepSeekSettings.vue'
 import ProfilePanel from '@/features/profile/ProfilePanel.vue'
 import { READER_FONT_MAX, READER_FONT_MIN, READER_THEME_OPTIONS } from '@/features/reader/readerThemes'
 import { useReaderPreferences } from '@/features/reader/useReaderPreferences'
@@ -53,6 +54,8 @@ onMounted(async () => {
         </button>
       </div>
     </section>
+
+    <DeepSeekSettings />
 
     <section id="reader" class="scroll-mt-6 border-b border-[#E5E2DC] py-7" aria-labelledby="reader-heading">
       <h2 id="reader-heading" class="font-serif text-2xl">阅读器默认</h2>
