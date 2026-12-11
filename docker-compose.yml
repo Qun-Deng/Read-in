@@ -1,6 +1,8 @@
 services:
   postgres:
-    image: pgvector/pgvector:pg17
+    build:
+      context: ./infra/postgres
+    image: readin-postgres:pg17-pgroonga
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-reading_agent}
       POSTGRES_USER: ${POSTGRES_USER:-reading_agent}
