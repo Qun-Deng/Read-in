@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.ai.tokenizer.JTokkitTokenCountEstimator;
 import org.springframework.ai.tokenizer.TokenCountEstimator;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -58,6 +59,7 @@ public class GranularContextAssembler {
     private final ObjectMapper objectMapper;
     private final TokenCountEstimator tokenEstimator;
 
+    @Autowired
     public GranularContextAssembler(ObjectMapper objectMapper) {
         this(objectMapper, new JTokkitTokenCountEstimator());
     }
