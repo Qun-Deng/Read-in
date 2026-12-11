@@ -98,7 +98,7 @@ class EpubParserServiceTest {
         assertThat(chunks).hasSizeGreaterThan(1);
         assertThat(chunks.getFirst().content()).endsWith("。");
         assertThat(chunks.getFirst().embeddingText("局外人"))
-                .startsWith("[局外人 | 第一章]\n" + chunks.getFirst().content());
+                .startsWith("[局外人 | 第一章 | 正文]\n" + chunks.getFirst().content());
         assertThat(chunks.getFirst().embeddingText(null))
                 .isEqualTo(chunks.getFirst().content());
     }

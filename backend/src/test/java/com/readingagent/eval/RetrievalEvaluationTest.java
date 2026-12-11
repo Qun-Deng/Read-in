@@ -5,8 +5,6 @@ import com.readingagent.eval.EvalDataset.Book;
 import com.readingagent.eval.EvalDataset.Question;
 import com.readingagent.eval.EvalDataset.Ref;
 import com.readingagent.eval.RetrievalReport.QuestionResult;
-import com.readingagent.modules.echo.tool.CrossBookChunkSearchInput;
-import com.readingagent.modules.echo.tool.CrossBookChunkSearchTool;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
 import com.readingagent.modules.pipeline.embedding.SpringAiEmbeddingClient;
 import com.readingagent.modules.pipeline.indexing.ChunkIndexWriter;
@@ -15,6 +13,8 @@ import com.readingagent.modules.pipeline.job.mapper.ParseJobMapper;
 import com.readingagent.modules.pipeline.parser.EpubParserService;
 import com.readingagent.modules.pipeline.parser.ParsedChunk;
 import com.readingagent.modules.rag.service.RagRetrievalService;
+import com.readingagent.modules.retrieval.service.LibraryPassageRetrievalService;
+import com.readingagent.testsupport.PostgresTestContainers;
 import io.jsonwebtoken.Jwts;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -58,7 +58,9 @@ class RetrievalEvaluationTest {
 
     @Container
     @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("pgvector/pgvector:pg17");
+    static final PostgreSQLContainer<?> POSTGRES = Boolean.getBoolean("eval.pgroonga")
+            ? PostgresTestContainers.pgVectorGroonga()
+            : PostgresTestContainers.pgVector();
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -90,7 +92,7 @@ class RetrievalEvaluationTest {
     @Autowired ParseJobMapper jobMapper;
     @Autowired EmbeddingClient embeddings;
     @Autowired RagRetrievalService bookRetrieval;
-    @Autowired CrossBookChunkSearchTool libraryRetrieval;
+    @Autowired LibraryPassageRetrievalService libraryRetrieval;
     @Value("${pipeline.embedding.pipeline-version}") String pipelineVersion;
     @Value("${pipeline.embedding.batch-size}") int embeddingBatch;
 
@@ -233,7 +235,7 @@ class RetrievalEvaluationTest {
     private List<Retrieved> retrieve(Question question, int k, Integer maxChunkIndex,
                                      Map<String, Long> bookIds, Map<Long, String> bookNames) {
         if (question.libraryScope()) {
-            return libraryRetrieval.execute(new CrossBookChunkSearchInput(question.question(), null, k)).stream()
+            return libraryRetrieval.search(question.question(), null, k).stream()
                     .map(r -> new Retrieved(bookNames.get(r.bookId()), r.content()))
                     .toList();
         }
