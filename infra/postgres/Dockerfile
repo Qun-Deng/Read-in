@@ -1,5 +1,5 @@
-# PostgreSQL 17 with pgvector and PGroonga (CJK-native full-text search without tokenizer tuning).
-FROM pgvector/pgvector:pg17
+# PostgreSQL 17 (Debian Bookworm) with pgvector and PGroonga (CJK-native full-text search).
+FROM pgvector/pgvector:pg17-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -14,8 +14,8 @@ RUN set -eux; \
     }; \
     retry apt-get $apt_opts update; \
     retry apt-get $apt_opts install -y --no-install-recommends ca-certificates wget; \
-    sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
-    sed -i 's|http://apt.postgresql.org|https://apt.postgresql.org|g' /etc/apt/sources.list.d/pgdg.list; \
+    [ -f /etc/apt/sources.list.d/debian.sources ] && sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+    [ -f /etc/apt/sources.list.d/pgdg.list ] && sed -i 's|http://apt.postgresql.org|https://apt.postgresql.org|g' /etc/apt/sources.list.d/pgdg.list; \
     retry wget -q --tries=5 https://packages.groonga.org/debian/groonga-apt-source-latest-bookworm.deb; \
     retry apt-get $apt_opts install -y --no-install-recommends ./groonga-apt-source-latest-bookworm.deb; \
     rm -f groonga-apt-source-latest-bookworm.deb; \
