@@ -14,6 +14,7 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -31,6 +32,8 @@ import java.util.List;
 import java.nio.charset.StandardCharsets;
 import com.readingagent.modules.assistant.agent.AssistantAnswerGenerator;
 import com.readingagent.modules.assistant.agent.AssistantPlanner;
+import com.readingagent.modules.assistant.agent.AssistantSessionTitleGenerator;
+import com.readingagent.modules.assistant.service.AssistantSessionTitleService;
 import com.readingagent.modules.assistant.model.AssistantContext;
 import com.readingagent.modules.assistant.model.AssistantPlan;
 import com.readingagent.modules.assistant.model.AssistantPlan.ToolName;
@@ -73,8 +76,10 @@ class AssistantIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired AssistantSessionTitleService titleService;
     @MockitoBean AssistantPlanner planner;
     @MockitoBean AssistantAnswerGenerator generator;
+    @MockitoBean AssistantSessionTitleGenerator titleGenerator;
     @MockitoBean com.readingagent.modules.plan.replan.PlanReplanService replans;
 
     @Test
@@ -299,6 +304,76 @@ class AssistantIntegrationTest {
                 "SELECT mode FROM agent_runs WHERE user_id = ? AND request_id = ?",
                 String.class, reader.id(), requestId);
         assertThat(savedMode).isEqualTo("SOCRATIC_DIALOGUE");
+    }
+
+    @Test
+    void renamesAutoTitlesAndDeletesOwnedLibrarySessionsWithUserIsolation() throws Exception {
+        AuthenticatedUser reader = registerAndLogin("asst_mgmt_a_" + shortId());
+        AuthenticatedUser stranger = registerAndLogin("asst_mgmt_b_" + shortId());
+        when(planner.plan(anyString(), anyList())).thenReturn(new AssistantPlan(List.of(), false));
+        when(generator.stream(anyString(), anyList(), any())).thenReturn(Flux.just("《西线无战事》写了战争的日常化。"));
+        when(titleGenerator.generateTitle(anyString(), anyString()))
+                .thenReturn(java.util.Optional.of("《西线无战事》战争日常化"));
+
+        ask(reader, null, UUID.randomUUID(), "我最近读的书里，有哪些反复出现的主题？");
+        long sessionId = jdbc.queryForObject(
+                "SELECT id FROM chat_sessions WHERE user_id = ? AND scope = 'LIBRARY'", Long.class, reader.id());
+
+        // Auto-titling fills title when absent, and never overwrites once set.
+        assertThat(titleService.generateAndSaveIfAbsent(
+                reader.id(), sessionId, "我最近读的书里，有哪些反复出现的主题？", "《西线无战事》写了战争的日常化。"))
+                .contains("《西线无战事》战争日常化");
+        mvc.perform(get("/api/assistant/sessions").header(HttpHeaders.AUTHORIZATION, bearer(reader)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].title").value("《西线无战事》战争日常化"))
+                .andExpect(jsonPath("$.data[0].preview").value("我最近读的书里，有哪些反复出现的主题？"));
+
+        // Manual rename updates the title and validates input.
+        mvc.perform(patch("/api/assistant/sessions/{id}", sessionId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(reader))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("title", "   "))))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(patch("/api/assistant/sessions/{id}", sessionId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(reader))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("title", "  西线无战事主题复盘  "))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(sessionId))
+                .andExpect(jsonPath("$.data.title").value("西线无战事主题复盘"));
+
+        mvc.perform(get("/api/assistant/sessions/{id}", sessionId).header(HttpHeaders.AUTHORIZATION, bearer(reader)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.title").value("西线无战事主题复盘"));
+
+        // Subsequent auto-title attempts never overwrite manual rename.
+        assertThat(titleService.generateAndSaveIfAbsent(reader.id(), sessionId, "问题", "回答")).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT title FROM chat_sessions WHERE id = ?", String.class, sessionId))
+                .isEqualTo("西线无战事主题复盘");
+
+        // Another user cannot rename or delete this session.
+        mvc.perform(patch("/api/assistant/sessions/{id}", sessionId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(stranger))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("title", "偷改标题"))))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete("/api/assistant/sessions/{id}", sessionId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(stranger)))
+                .andExpect(status().isNotFound());
+
+        // Owner deletes the session; messages cascade and agent_runs keep history with NULL session_id.
+        mvc.perform(delete("/api/assistant/sessions/{id}", sessionId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(reader)))
+                .andExpect(status().isOk());
+        mvc.perform(delete("/api/assistant/sessions/{id}", sessionId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(reader)))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/assistant/sessions").header(HttpHeaders.AUTHORIZATION, bearer(reader)))
+                .andExpect(jsonPath("$.data", hasSize(0)));
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM chat_messages WHERE session_id = ?", Long.class, sessionId))
+                .isZero();
     }
 
     private String ask(AuthenticatedUser user, Long sessionId, UUID requestId, String question) throws Exception {

@@ -126,7 +126,7 @@ public class AssistantConversationStore {
 
     public List<AssistantSessionVO> sessions(long userId) {
         return jdbc.query("""
-                SELECT s.id, s.created_at, s.updated_at,
+                SELECT s.id, s.title, s.created_at, s.updated_at,
                        (SELECT q.content FROM chat_messages q WHERE q.session_id = s.id AND q.role = 'USER'
                         ORDER BY q.id LIMIT 1) AS preview,
                        (SELECT COUNT(*) FROM chat_messages q WHERE q.session_id = s.id AND q.role = 'USER') AS questions
@@ -134,23 +134,80 @@ public class AssistantConversationStore {
                 WHERE s.user_id = ? AND s.scope = 'LIBRARY'
                 ORDER BY s.updated_at DESC, s.id DESC
                 LIMIT ?
-                """, (rs, i) -> new AssistantSessionVO(rs.getLong("id"), rs.getString("preview"),
+                """, (rs, i) -> new AssistantSessionVO(rs.getLong("id"), rs.getString("title"), rs.getString("preview"),
                 rs.getInt("questions"), rs.getObject("created_at", OffsetDateTime.class),
                 rs.getObject("updated_at", OffsetDateTime.class)), userId, SESSION_LIST_LIMIT);
     }
 
     public AssistantConversationVO conversation(long userId, long sessionId) {
         List<AssistantConversationVO> found = jdbc.query("""
-                SELECT id, created_at, updated_at FROM chat_sessions WHERE id = ? AND user_id = ? AND scope = 'LIBRARY'
-                """, (rs, i) -> new AssistantConversationVO(rs.getLong("id"),
+                SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = ? AND user_id = ? AND scope = 'LIBRARY'
+                """, (rs, i) -> new AssistantConversationVO(rs.getLong("id"), rs.getString("title"),
                 rs.getObject("created_at", OffsetDateTime.class), rs.getObject("updated_at", OffsetDateTime.class),
                 List.of()), sessionId, userId);
         if (found.isEmpty()) {
             throw new BusinessException(404, "Conversation not found");
         }
         AssistantConversationVO session = found.getFirst();
-        return new AssistantConversationVO(session.id(), session.createdAt(), session.updatedAt(),
+        return new AssistantConversationVO(session.id(), session.title(), session.createdAt(), session.updatedAt(),
                 messages(userId, sessionId, null));
+    }
+
+    public boolean hasTitle(long userId, long sessionId) {
+        List<String> titles = jdbc.query("""
+                SELECT title FROM chat_sessions WHERE id = ? AND user_id = ? AND scope = 'LIBRARY'
+                """, (rs, i) -> rs.getString("title"), sessionId, userId);
+        return titles.isEmpty() || (titles.getFirst() != null && !titles.getFirst().isBlank());
+    }
+
+    public boolean setTitleIfAbsent(long userId, long sessionId, String title) {
+        String normalized = title == null ? "" : title.strip();
+        if (normalized.isEmpty()) {
+            return false;
+        }
+        if (normalized.length() > 100) {
+            normalized = normalized.substring(0, 100).strip();
+        }
+        int updated = jdbc.update("""
+                UPDATE chat_sessions SET title = ?
+                WHERE id = ? AND user_id = ? AND scope = 'LIBRARY' AND title IS NULL
+                """, normalized, sessionId, userId);
+        return updated > 0;
+    }
+
+    @Transactional
+    public AssistantSessionVO renameSession(long userId, long sessionId, String title) {
+        String normalized = title == null ? "" : title.strip();
+        if (normalized.isEmpty() || normalized.length() > 100) {
+            throw new BusinessException(400, "title must be between 1 and 100 characters");
+        }
+        int updated = jdbc.update("""
+                UPDATE chat_sessions SET title = ?
+                WHERE id = ? AND user_id = ? AND scope = 'LIBRARY'
+                """, normalized, sessionId, userId);
+        if (updated == 0) {
+            throw new BusinessException(404, "Conversation not found");
+        }
+        return jdbc.queryForObject("""
+                SELECT s.id, s.title, s.created_at, s.updated_at,
+                       (SELECT q.content FROM chat_messages q WHERE q.session_id = s.id AND q.role = 'USER'
+                        ORDER BY q.id LIMIT 1) AS preview,
+                       (SELECT COUNT(*) FROM chat_messages q WHERE q.session_id = s.id AND q.role = 'USER') AS questions
+                FROM chat_sessions s
+                WHERE s.id = ? AND s.user_id = ? AND s.scope = 'LIBRARY'
+                """, (rs, i) -> new AssistantSessionVO(rs.getLong("id"), rs.getString("title"), rs.getString("preview"),
+                rs.getInt("questions"), rs.getObject("created_at", OffsetDateTime.class),
+                rs.getObject("updated_at", OffsetDateTime.class)), sessionId, userId);
+    }
+
+    @Transactional
+    public void deleteSession(long userId, long sessionId) {
+        int deleted = jdbc.update("""
+                DELETE FROM chat_sessions WHERE id = ? AND user_id = ? AND scope = 'LIBRARY'
+                """, sessionId, userId);
+        if (deleted == 0) {
+            throw new BusinessException(404, "Conversation not found");
+        }
     }
 
     private List<AssistantMessageVO> messages(long userId, long sessionId, Long onlyMessageId) {

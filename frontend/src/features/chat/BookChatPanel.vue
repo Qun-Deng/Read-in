@@ -12,6 +12,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import type { ParseJobStatus } from '@/features/book/types'
 import { ApiError } from '@/shared/api/api-error'
+import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
 
 import {
   chatSessionsQuery,
@@ -299,7 +300,13 @@ onBeforeUnmount(() => active.value?.abort())
           :class="message.role === 'USER' ? 'ml-8 border-r-2 border-[#D8D4CC] pr-3 text-right' : 'mr-4'"
         >
           <p class="text-[10px] tracking-[0.08em] text-[#9A968F]">{{ message.role === 'USER' ? '你' : '伴读' }}</p>
-          <p class="mt-2 whitespace-pre-wrap text-sm leading-7 [overflow-wrap:anywhere]" :class="message.role === 'ASSISTANT' ? 'font-serif text-base' : ''">
+          <MarkdownContent
+            v-if="message.role === 'ASSISTANT' && message.content"
+            :content="message.content"
+            size="compact"
+            class="mt-2"
+          />
+          <p v-else class="mt-2 whitespace-pre-wrap text-sm leading-7 [overflow-wrap:anywhere]">
             {{ message.content }}
           </p>
           <div v-if="message.citations.length" class="mt-3 space-y-2 text-left">
@@ -325,7 +332,7 @@ onBeforeUnmount(() => active.value?.abort())
         </article>
         <article v-if="partial" class="mr-4">
           <p class="text-[10px] tracking-[0.08em] text-[#9A968F]">伴读</p>
-          <p class="mt-2 whitespace-pre-wrap font-serif text-base leading-7 [overflow-wrap:anywhere]">{{ partial }}</p>
+          <MarkdownContent :content="partial" size="compact" class="mt-2" />
         </article>
 
         <div v-if="streamError" class="border-l-2 border-[#8B4940] pl-3 text-xs text-[#8B4940]" role="alert">

@@ -68,6 +68,7 @@ export interface AssistantMessage {
 
 export interface AssistantSession {
   id: number
+  title: string | null
   preview: string | null
   questionCount: number
   createdAt: string
@@ -76,6 +77,7 @@ export interface AssistantSession {
 
 export interface AssistantConversation {
   id: number
+  title: string | null
   createdAt: string
   updatedAt: string
   messages: AssistantMessage[]
@@ -95,6 +97,28 @@ export function listAssistantSessions(): Promise<AssistantSession[]> {
 
 export function getAssistantConversation(sessionId: number): Promise<AssistantConversation> {
   return apiRequest({ method: 'GET', url: `/assistant/sessions/${sessionId}` })
+}
+
+export function renameAssistantSession(sessionId: number, title: string): Promise<AssistantSession> {
+  return apiRequest({
+    method: 'PATCH',
+    url: `/assistant/sessions/${sessionId}`,
+    data: { title },
+  })
+}
+
+export function deleteAssistantSession(sessionId: number): Promise<null> {
+  return apiRequest({
+    method: 'DELETE',
+    url: `/assistant/sessions/${sessionId}`,
+  })
+}
+
+export function sessionDisplayTitle(session: Pick<AssistantSession, 'title' | 'preview'>): string {
+  const custom = session.title?.trim()
+  if (custom) return custom
+  const preview = session.preview?.replace(/\s+/g, ' ').trim()
+  return preview || '未命名对话'
 }
 
 export function askAssistant(

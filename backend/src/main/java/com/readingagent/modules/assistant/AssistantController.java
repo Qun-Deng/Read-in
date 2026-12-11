@@ -8,6 +8,7 @@ import com.readingagent.modules.agent.graph.AgentMetricsVO;
 import com.readingagent.modules.agent.graph.AgentRunVO;
 import com.readingagent.modules.agent.graph.AgentTraceQueryService;
 import com.readingagent.modules.assistant.model.AssistantQuestionRequest;
+import com.readingagent.modules.assistant.model.RenameAssistantSessionRequest;
 import com.readingagent.modules.assistant.model.vo.AssistantConversationVO;
 import com.readingagent.modules.assistant.model.vo.AssistantSessionVO;
 import com.readingagent.modules.assistant.service.AssistantConversationStore;
@@ -20,7 +21,9 @@ import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -78,6 +81,19 @@ public class AssistantController {
     @GetMapping("/sessions/{sessionId}")
     public Result<AssistantConversationVO> conversation(@PathVariable Long sessionId) {
         return Result.success(store.conversation(UserContext.getUserId(), sessionId));
+    }
+
+    @PatchMapping("/sessions/{sessionId}")
+    public Result<AssistantSessionVO> renameSession(
+            @PathVariable Long sessionId,
+            @Valid @RequestBody RenameAssistantSessionRequest request) {
+        return Result.success(store.renameSession(UserContext.getUserId(), sessionId, request.title()));
+    }
+
+    @DeleteMapping("/sessions/{sessionId}")
+    public Result<Void> deleteSession(@PathVariable Long sessionId) {
+        store.deleteSession(UserContext.getUserId(), sessionId);
+        return Result.success(null);
     }
 
     @GetMapping("/runs")

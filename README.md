@@ -186,6 +186,8 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | GET | `/api/home?tz=Asia/Shanghai` | 仪表盘 summary: books to continue, reading rhythm (today, last 7 days, streak) in the reader's zone, counts, latest notes and reflection, top concepts, new relations this week |
 | POST | `/api/assistant/stream?tz=` | 伴读助手 (SSE: `meta`, `context`, `token`, `done` \| `error`): one bounded, read-only agent run over the whole library — notes, reflections, passages, reading overview, knowledge graph — answered with `[N#]`/`[R#]`/`[C#]` citations; plan changes come back as a proposal to confirm |
 | GET | `/api/assistant/sessions`, `/api/assistant/sessions/{id}` | 伴读助手 conversations and their messages with citations and proposed actions |
+| PATCH | `/api/assistant/sessions/{id}` | Rename an owned 伴读助手 conversation (`title`, 1–100 chars) |
+| DELETE | `/api/assistant/sessions/{id}` | Delete an owned 伴读助手 conversation and its messages |
 | GET | `/api/graph?bookId=&concepts=40` | 互文图谱: without `bookId`, books, the concepts they share and book-to-book relation counts; with `bookId`, that book's notes, reflections, concepts and relations (far ends included). `concepts` is 1–120 |
 | GET | `/api/notes/{noteId}/links` | Relations of one owned note, seen from that note |
 | DELETE | `/api/graph/links/{linkId}` | Remove a relation; the same pair is not suggested again |

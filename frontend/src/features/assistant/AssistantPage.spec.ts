@@ -1,0 +1,224 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+
+import AssistantPage from './AssistantPage.vue'
+import * as assistantApi from './assistantApi'
+
+vi.mock('./assistantApi', async () => {
+  const actual = await vi.importActual<typeof import('./assistantApi')>('./assistantApi')
+  return {
+    ...actual,
+    listAssistantSessions: vi.fn(),
+    getAssistantConversation: vi.fn(),
+    renameAssistantSession: vi.fn(),
+    deleteAssistantSession: vi.fn(),
+    askAssistant: vi.fn(),
+  }
+})
+
+const mockedList = vi.mocked(assistantApi.listAssistantSessions)
+const mockedConversation = vi.mocked(assistantApi.getAssistantConversation)
+const mockedRename = vi.mocked(assistantApi.renameAssistantSession)
+const mockedDelete = vi.mocked(assistantApi.deleteAssistantSession)
+const mockedAsk = vi.mocked(assistantApi.askAssistant)
+
+async function mountPage(initialPath = '/assistant') {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', name: 'root', component: { template: '<div />' } },
+      { path: '/assistant', name: 'assistant', component: AssistantPage },
+      { path: '/home', name: 'home', component: { template: '<div />' } },
+      { path: '/books', name: 'books', component: { template: '<div />' } },
+      { path: '/books/:bookId', name: 'book', component: { template: '<div />' } },
+      { path: '/progress', name: 'progress', component: { template: '<div />' } },
+      { path: '/read/:bookId', name: 'reader', component: { template: '<div />' } },
+      { path: '/settings', name: 'settings', component: { template: '<div />' } },
+    ],
+  })
+  await router.push(initialPath)
+  await router.isReady()
+
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+
+  const wrapper = mount(AssistantPage, {
+    attachTo: document.body,
+    global: {
+      plugins: [createPinia(), router, [VueQueryPlugin, { queryClient }]],
+    },
+  })
+  await flushPromises()
+  return { wrapper, router }
+}
+
+describe('AssistantPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    window.localStorage.clear()
+    document.body.innerHTML = ''
+    mockedList.mockResolvedValue([
+      {
+        id: 11,
+        title: '《西线无战事》主题梳理',
+        preview: '我最近读的书里，有哪些反复出现的主题？',
+        questionCount: 1,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      {
+        id: 12,
+        title: null,
+        preview: '帮我回顾一下这周读了什么',
+        questionCount: 1,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ])
+    mockedConversation.mockResolvedValue({
+      id: 11,
+      title: '《西线无战事》主题梳理',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messages: [
+        {
+          id: 1,
+          requestId: 'req-1',
+          role: 'USER',
+          content: '我最近读的书里，有哪些反复出现的主题？',
+          status: 'COMPLETED',
+          createdAt: new Date().toISOString(),
+          citations: [],
+          actions: [],
+        },
+        {
+          id: 2,
+          requestId: 'req-1',
+          role: 'ASSISTANT',
+          content: '### 主题群\n\n**一、战争作为日常**[N1]——「战争」与「战报」。',
+          status: 'COMPLETED',
+          createdAt: new Date().toISOString(),
+          citations: [
+            {
+              label: 'N1',
+              type: 'NOTE',
+              refId: 5,
+              bookId: 1,
+              bookTitle: '西线无战事',
+              chapterTitle: '第一章',
+              excerpt: '战报变得冰冷而日常。',
+              cfi: 'epubcfi(/6/4)',
+              spineIndex: null,
+            },
+          ],
+          actions: [],
+        },
+      ],
+    })
+  })
+
+  it('toggles and persists collapsible sidebar state', async () => {
+    const { wrapper } = await mountPage()
+
+    expect(wrapper.find('[data-testid="assistant-sidebar"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="assistant-sidebar-collapse"]').trigger('click')
+    expect(wrapper.find('[data-testid="assistant-sidebar"]').exists()).toBe(false)
+    expect(window.localStorage.getItem('readin.assistant.sidebarCollapsed')).toBe('1')
+
+    await wrapper.get('[data-testid="assistant-sidebar-expand"]').trigger('click')
+    expect(wrapper.find('[data-testid="assistant-sidebar"]').exists()).toBe(true)
+    expect(window.localStorage.getItem('readin.assistant.sidebarCollapsed')).toBe('0')
+    wrapper.unmount()
+  })
+
+  it('renders Markdown answers with citation buttons and prefers session title over preview', async () => {
+    const { wrapper } = await mountPage('/assistant?session=11')
+
+    expect(wrapper.get('[data-testid="assistant-active-title"]').text()).toBe('《西线无战事》主题梳理')
+    const answer = wrapper.get('[data-testid="assistant-answer-completed"]')
+    expect(answer.find('h3').text()).toBe('主题群')
+    expect(answer.find('strong').text()).toContain('一、战争作为日常')
+    expect(answer.text()).not.toContain('**')
+    expect(answer.find('button[aria-label="依据 N1：西线无战事"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('renames a session inline from the sidebar', async () => {
+    mockedRename.mockResolvedValue({
+      id: 12,
+      title: '本周阅读复盘',
+      preview: '帮我回顾一下这周读了什么',
+      questionCount: 1,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    })
+
+    const { wrapper } = await mountPage()
+    await wrapper.get('button[aria-label="重命名对话：帮我回顾一下这周读了什么"]').trigger('click')
+    const input = wrapper.get('input[aria-label="对话标题"]')
+    await input.setValue('本周阅读复盘')
+    await input.trigger('submit')
+    await flushPromises()
+
+    expect(mockedRename).toHaveBeenCalledWith(12, '本周阅读复盘')
+    expect(wrapper.text()).toContain('本周阅读复盘')
+    wrapper.unmount()
+  })
+
+  it('deletes the active session after confirmation and resets to a new conversation', async () => {
+    mockedDelete.mockResolvedValue(null)
+    const { wrapper, router } = await mountPage('/assistant?session=11')
+
+    await wrapper.get('button[aria-label="删除对话：《西线无战事》主题梳理"]').trigger('click')
+    await flushPromises()
+
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog).toBeTruthy()
+    const confirmBtn = Array.from(dialog!.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '删除',
+    )
+    expect(confirmBtn).toBeTruthy()
+    confirmBtn!.click()
+    await flushPromises()
+
+    expect(mockedDelete).toHaveBeenCalledWith(11)
+    expect(router.currentRoute.value.query.session).toBeUndefined()
+    expect(wrapper.find('[data-testid="assistant-welcome"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('adds a newly started conversation to the sidebar immediately on meta before stream finishes', async () => {
+    let resolveAnswer!: (value: assistantApi.AssistantAnswer) => void
+    mockedAsk.mockImplementation((request, _signal, handlers) => {
+      handlers.onMeta({ sessionId: 99, requestId: request.requestId })
+      return new Promise((resolve) => {
+        resolveAnswer = resolve
+      })
+    })
+
+    const { wrapper } = await mountPage('/assistant')
+    const textarea = wrapper.get('textarea[aria-label="向伴读助手提问"]')
+    await textarea.setValue('局外人里的荒诞感是什么？')
+    await textarea.element.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushPromises()
+
+    // Session appears in the sidebar immediately while the response is still streaming.
+    const sidebar = wrapper.get('[data-testid="assistant-sidebar"]')
+    expect(sidebar.text()).toContain('局外人里的荒诞感是什么？')
+    expect(wrapper.get('[data-testid="assistant-active-title"]').text()).toBe('局外人里的荒诞感是什么？')
+
+    resolveAnswer({
+      sessionId: 99,
+      requestId: 'req',
+      answer: '荒诞感来自追问与沉默之间的张力。',
+      citations: [],
+      actions: [],
+    })
+    await flushPromises()
+    wrapper.unmount()
+  })
+})

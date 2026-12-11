@@ -7,7 +7,7 @@ const citations = [
   { label: 'N1', type: 'NOTE', refId: 11, bookId: 1, bookTitle: '夜航西飞', chapterTitle: '第三章', excerpt: '独自飞行，是一种孤独而又完整的体验', cfi: 'epubcfi(/6/8)', spineIndex: null },
   { label: 'R1', type: 'REFLECTION', refId: 5, bookId: 2, bookTitle: '看不见的城市', chapterTitle: '第二章', excerpt: '每座城市都藏着一个孤独的旅人', cfi: null, spineIndex: 2 },
 ]
-const answer = '你这周读得不多，但划线都围绕着孤独[N1]，札记里也写到了[R1]。我起草了一份更轻松的计划，请在下方确认。'
+const answer = '你这周读得不多，但划线都围绕着**孤独**[N1]，札记里也写到了[R1]。我起草了一份更轻松的计划，请在下方确认。'
 
 test('asks 伴读助手 about the library and confirms a plan change', async ({ page, isMobile }, info) => {
   await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
@@ -56,6 +56,8 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
   await page.getByRole('button', { name: '最近有点忙，帮我把阅读计划放慢一点' }).click()
   const reply = page.getByTestId('assistant-answer-completed')
   await expect(reply).toContainText('划线都围绕着孤独')
+  await expect(reply.locator('strong')).toHaveText('孤独')
+  await expect(reply).not.toContainText('**')
   await expect(reply.getByTestId('assistant-mode-badge')).toHaveText('跨书综合')
   await expect(reply.getByTestId('assistant-steps')).toContainText('并行检索书架')
   expect(asked).toMatchObject({ question: '最近有点忙，帮我把阅读计划放慢一点', mode: 'IDEA_SYNTHESIS' })
@@ -71,6 +73,10 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
     await expect(page.getByRole('combobox', { name: '历史对话' })).toHaveValue('9')
   } else {
     await expect(page.getByRole('link', { name: '最近有点忙，帮我把阅读计划放慢一点' })).toHaveAttribute('aria-current', 'page')
+    await page.getByTestId('assistant-sidebar-collapse').click()
+    await expect(page.getByTestId('assistant-sidebar')).toBeHidden()
+    await page.getByTestId('assistant-sidebar-expand').click()
+    await expect(page.getByTestId('assistant-sidebar')).toBeVisible()
   }
 
   const proposal = page.getByTestId('assistant-plan-proposal')
