@@ -10,7 +10,7 @@ import AiCompanionDrawer from '@/features/chat/AiCompanionDrawer.vue'
 import { EpubEngine, type ReaderTheme, type RelocateEvent, type SelectionEvent, type TocItem } from './engine/EpubEngine'
 import { getBookArrayBuffer, getBookInfo, getProgress } from './readerApi'
 import { listNotes, type BookNote } from '@/features/note/noteApi'
-import HighlightPopover from './components/HighlightPopover.vue'
+import HighlightPopover, { type SelectionAskRequest } from './components/HighlightPopover.vue'
 import HighlightEditor from './components/HighlightEditor.vue'
 import ReaderTopBar from './components/ReaderTopBar.vue'
 import TocDrawer from './components/TocDrawer.vue'
@@ -39,6 +39,7 @@ const percentage = ref(0)
 const tocItems = ref<TocItem[]>([])
 const tocOpen = ref(false)
 const companionOpen = ref(false)
+const pendingSelectionAsk = ref<SelectionAskRequest | null>(null)
 const location = ref<RelocateEvent | null>(null)
 const readingActive = ref(false)
 const selectionEvent = ref<SelectionEvent | null>(null)
@@ -187,9 +188,25 @@ function openCompanion() {
   companionOpen.value = true
 }
 
-async function jumpToSpine(spineIndex: number) {
+function handleAskSelection(request: SelectionAskRequest): void {
+  pendingSelectionAsk.value = request
+  closeHighlightPopover()
+  companionOpen.value = true
+}
+
+function closeCompanion(): void {
   companionOpen.value = false
+  pendingSelectionAsk.value = null
+}
+
+async function jumpToSpine(spineIndex: number) {
+  closeCompanion()
   await engine?.goToSpine(spineIndex)
+}
+
+async function jumpToCfiFromCompanion(cfi: string) {
+  closeCompanion()
+  await engine?.goTo(cfi)
 }
 
 async function nextPage(): Promise<void> {
@@ -383,9 +400,14 @@ function retry(): void {
       :book-id="bookId"
       :spine-index="location.spineIndex"
       :chapter-title="location.chapterTitle"
+      :chapter-fraction="location.chapterFraction"
+      :page-anchor-excerpt="location.pageAnchorExcerpt"
+      :selection-ask="pendingSelectionAsk"
       :parse-status="parseStatus"
-      @close="companionOpen = false"
+      @close="closeCompanion"
+      @consume-selection-ask="pendingSelectionAsk = null"
       @jump="jumpToSpine"
+      @jump-cfi="jumpToCfiFromCompanion"
     />
     <TocDrawer
       :open="tocOpen"
@@ -404,6 +426,7 @@ function retry(): void {
       :book-id="bookId"
       :selection="selectionEvent"
       @created="handleHighlightCreated"
+      @ask="handleAskSelection"
       @close="closeHighlightPopover"
     />
     <HighlightEditor

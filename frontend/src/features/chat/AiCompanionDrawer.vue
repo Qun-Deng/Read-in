@@ -1,25 +1,39 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { BookOpen, MessageSquareText, X } from 'lucide-vue-next'
 
 import type { ParseJobStatus } from '@/features/book/types'
 import ChapterReviewPanel from '@/features/reader/components/ChapterReviewPanel.vue'
+import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
 
 import BookChatPanel from './BookChatPanel.vue'
 
-defineProps<{
+const props = defineProps<{
   bookId: number
   spineIndex: number
   chapterTitle: string
   parseStatus: ParseJobStatus | null
+  chapterFraction?: number
+  pageAnchorExcerpt?: string
+  selectionAsk?: SelectionAskRequest | null
 }>()
 const emit = defineEmits<{
   close: []
   jump: [spineIndex: number]
+  jumpCfi: [cfi: string]
+  consumeSelectionAsk: []
 }>()
 
 const dialog = ref<HTMLDialogElement>()
 const activeTab = ref<'chat' | 'review'>('chat')
+
+watch(
+  () => props.selectionAsk,
+  (incoming) => {
+    if (incoming) activeTab.value = 'chat'
+  },
+  { immediate: true },
+)
 
 onMounted(() => dialog.value?.showModal())
 onBeforeUnmount(() => dialog.value?.close())
@@ -74,8 +88,14 @@ onBeforeUnmount(() => dialog.value?.close())
       <div id="book-chat-panel" v-show="activeTab === 'chat'" class="flex min-h-0 flex-1 flex-col" role="tabpanel">
         <BookChatPanel
           :book-id="bookId"
+          :spine-index="spineIndex"
+          :chapter-fraction="chapterFraction"
+          :page-anchor-excerpt="pageAnchorExcerpt"
+          :selection-ask="selectionAsk"
           :parse-status="parseStatus"
           @jump="emit('jump', $event)"
+          @jump-cfi="emit('jumpCfi', $event)"
+          @consume-selection-ask="emit('consumeSelectionAsk')"
         />
       </div>
       <div id="chapter-review-panel" v-show="activeTab === 'review'" class="flex min-h-0 flex-1 flex-col" role="tabpanel">
