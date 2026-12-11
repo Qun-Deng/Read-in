@@ -7,6 +7,8 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.entity.Book;
+import com.readingagent.modules.cache.ChapterChunkCache;
+import com.readingagent.modules.cache.QueryEmbeddingCache;
 import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
@@ -37,35 +39,54 @@ public class RagRetrievalService {
     private final ObjectMapper objectMapper;
     private final ChunkReranker reranker;
     private final LexicalSearchCapability lexicalCapability;
+    private final QueryEmbeddingCache queryEmbeddingCache;
+    private final ChapterChunkCache chapterChunkCache;
 
     public RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
                                BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
                                ObjectMapper objectMapper) {
         this(bookMapper, jobMapper, chunkMapper, embeddingClient, objectMapper,
-                new NoOpChunkReranker(), LexicalSearchCapability.fixed(false));
+                new NoOpChunkReranker(), LexicalSearchCapability.fixed(false), null, null);
     }
 
     public RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
                                BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
                                ObjectMapper objectMapper, ChunkReranker reranker) {
         this(bookMapper, jobMapper, chunkMapper, embeddingClient, objectMapper,
-                reranker, LexicalSearchCapability.fixed(false));
+                reranker, LexicalSearchCapability.fixed(false), null, null);
     }
 
-    @Autowired
     public RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
                                BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
                                ObjectMapper objectMapper, ChunkReranker reranker,
                                Optional<LexicalSearchCapability> lexicalCapability) {
         this(bookMapper, jobMapper, chunkMapper, embeddingClient, objectMapper,
                 reranker, lexicalCapability == null ? LexicalSearchCapability.fixed(false)
-                        : lexicalCapability.orElseGet(() -> LexicalSearchCapability.fixed(false)));
+                        : lexicalCapability.orElseGet(() -> LexicalSearchCapability.fixed(false)),
+                null, null);
+    }
+
+    @Autowired
+    public RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
+                               BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
+                               ObjectMapper objectMapper, ChunkReranker reranker,
+                               Optional<LexicalSearchCapability> lexicalCapability,
+                               Optional<QueryEmbeddingCache> queryEmbeddingCache,
+                               Optional<ChapterChunkCache> chapterChunkCache) {
+        this(bookMapper, jobMapper, chunkMapper, embeddingClient, objectMapper,
+                reranker,
+                lexicalCapability == null ? LexicalSearchCapability.fixed(false)
+                        : lexicalCapability.orElseGet(() -> LexicalSearchCapability.fixed(false)),
+                queryEmbeddingCache == null ? null : queryEmbeddingCache.orElse(null),
+                chapterChunkCache == null ? null : chapterChunkCache.orElse(null));
     }
 
     private RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
                                 BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
                                 ObjectMapper objectMapper, ChunkReranker reranker,
-                                LexicalSearchCapability lexicalCapability) {
+                                LexicalSearchCapability lexicalCapability,
+                                QueryEmbeddingCache queryEmbeddingCache,
+                                ChapterChunkCache chapterChunkCache) {
         this.bookMapper = bookMapper;
         this.jobMapper = jobMapper;
         this.chunkMapper = chunkMapper;
@@ -73,6 +94,8 @@ public class RagRetrievalService {
         this.objectMapper = objectMapper;
         this.reranker = reranker;
         this.lexicalCapability = lexicalCapability;
+        this.queryEmbeddingCache = queryEmbeddingCache;
+        this.chapterChunkCache = chapterChunkCache;
     }
 
     public List<RetrievedChunk> reviewChapter(Long bookId, int spineIndex, Integer maxChunkIndex) {
@@ -93,7 +116,10 @@ public class RagRetrievalService {
         Long userId = currentUserId();
         requireOwnedBook(userId, bookId);
         requireReadyIndex(userId, bookId);
-        List<BookChunk> full = chunkMapper.findChapterChunks(userId, bookId, spineIndex, maxChunkIndex);
+        List<BookChunk> full = chapterChunkCache != null
+                ? chapterChunkCache.getChapterChunks(userId, bookId, spineIndex, maxChunkIndex,
+                        () -> chunkMapper.findChapterChunks(userId, bookId, spineIndex, null))
+                : chunkMapper.findChapterChunks(userId, bookId, spineIndex, maxChunkIndex);
         int totalChars = full.stream().mapToInt(c -> c.getContent() == null ? 0 : c.getContent().length()).sum();
         if (totalChars <= maxChars) {
             return full.stream().map(this::toRetrievedChunk).toList();
@@ -117,8 +143,15 @@ public class RagRetrievalService {
         int boundedRecent = Math.max(0, Math.min(recentLimit, 5));
         requireOwnedBook(userId, bookId);
         requireReadyIndex(userId, bookId);
-        return chunkMapper.findFirstMentions(
-                        userId, bookId, term.trim(), maxChunkIndex, boundedEarliest, boundedRecent).stream()
+        String trimmedTerm = term.trim();
+        List<BookChunk> matches = chapterChunkCache != null
+                ? chapterChunkCache.getFirstMentions(userId, bookId, trimmedTerm, maxChunkIndex,
+                        boundedEarliest, boundedRecent,
+                        () -> chunkMapper.findFirstMentions(
+                                userId, bookId, trimmedTerm, maxChunkIndex, boundedEarliest, boundedRecent))
+                : chunkMapper.findFirstMentions(
+                        userId, bookId, trimmedTerm, maxChunkIndex, boundedEarliest, boundedRecent);
+        return matches.stream()
                 .map(this::toRetrievedChunk)
                 .toList();
     }
@@ -155,23 +188,7 @@ public class RagRetrievalService {
         }
 
         String normalizedQuery = query.trim();
-        List<float[]> vectors = modelClient.embed(List.of(EmbeddingClient.queryText(modelClient, normalizedQuery)));
-        if (vectors.size() != 1 || vectors.getFirst().length != VECTOR_DIMENSIONS) {
-            throw new IllegalStateException("Expected one 1536-dimensional query embedding");
-        }
-        float[] vector = vectors.getFirst();
-        boolean nonzero = false;
-        for (float value : vector) {
-            if (!Float.isFinite(value)) {
-                throw new IllegalStateException("Query embedding must contain only finite values");
-            }
-            nonzero |= value != 0;
-        }
-        if (!nonzero) {
-            throw new IllegalStateException("Query embedding must be nonzero for cosine retrieval");
-        }
-
-        String vectorJson = toJson(vector);
+        String vectorJson = embedQueryVectorJson(modelClient, normalizedQuery);
         boolean usePgroonga = lexicalCapability.isPgroongaAvailable();
         String pgroongaQuery = usePgroonga ? PgroongaQuerySanitizer.toQuery(normalizedQuery) : "";
         List<BookChunk> rawChunks = usePgroonga && !pgroongaQuery.isEmpty()
@@ -202,6 +219,28 @@ public class RagRetrievalService {
             throw new BusinessException(409, "Book index is not ready");
         }
         return job;
+    }
+
+    private String embedQueryVectorJson(EmbeddingClient modelClient, String normalizedQuery) {
+        if (queryEmbeddingCache != null) {
+            return queryEmbeddingCache.embedQueryVectorJson(modelClient, normalizedQuery);
+        }
+        List<float[]> vectors = modelClient.embed(List.of(EmbeddingClient.queryText(modelClient, normalizedQuery)));
+        if (vectors.size() != 1 || vectors.getFirst().length != VECTOR_DIMENSIONS) {
+            throw new IllegalStateException("Expected one 1536-dimensional query embedding");
+        }
+        float[] vector = vectors.getFirst();
+        boolean nonzero = false;
+        for (float value : vector) {
+            if (!Float.isFinite(value)) {
+                throw new IllegalStateException("Query embedding must contain only finite values");
+            }
+            nonzero |= value != 0;
+        }
+        if (!nonzero) {
+            throw new IllegalStateException("Query embedding must be nonzero for cosine retrieval");
+        }
+        return toJson(vector);
     }
 
     private String toJson(float[] vector) {

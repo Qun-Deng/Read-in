@@ -26,7 +26,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Build PGroonga PostgreSQL image
+        working-directory: .
+        run: docker build -t readin-postgres:pg17-pgroonga infra/postgres
       - name: Test
+        env:
+          TEST_POSTGRES_PGROONGA_IMAGE: readin-postgres:pg17-pgroonga
         run: ./mvnw -B test
 
   frontend:

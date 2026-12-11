@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.tool.CrossBookChunkRow;
+import com.readingagent.modules.cache.QueryEmbeddingCache;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
@@ -30,12 +31,21 @@ public class LibraryPassageRetrievalService {
     private final Optional<EmbeddingClient> embeddingClient;
     private final ObjectMapper objectMapper;
     private final LexicalSearchCapability lexicalCapability;
+    private final QueryEmbeddingCache queryEmbeddingCache;
 
     public LibraryPassageRetrievalService(
             BookChunkMapper chunkMapper,
             Optional<EmbeddingClient> embeddingClient,
             ObjectMapper objectMapper) {
-        this(chunkMapper, embeddingClient, objectMapper, LexicalSearchCapability.fixed(false));
+        this(chunkMapper, embeddingClient, objectMapper, LexicalSearchCapability.fixed(false), Optional.empty());
+    }
+
+    public LibraryPassageRetrievalService(
+            BookChunkMapper chunkMapper,
+            Optional<EmbeddingClient> embeddingClient,
+            ObjectMapper objectMapper,
+            LexicalSearchCapability lexicalCapability) {
+        this(chunkMapper, embeddingClient, objectMapper, lexicalCapability, Optional.empty());
     }
 
     @Autowired
@@ -43,13 +53,15 @@ public class LibraryPassageRetrievalService {
             BookChunkMapper chunkMapper,
             Optional<EmbeddingClient> embeddingClient,
             ObjectMapper objectMapper,
-            LexicalSearchCapability lexicalCapability) {
+            LexicalSearchCapability lexicalCapability,
+            Optional<QueryEmbeddingCache> queryEmbeddingCache) {
         this.chunkMapper = chunkMapper;
         this.embeddingClient = embeddingClient == null ? Optional.empty() : embeddingClient;
         this.objectMapper = objectMapper;
         this.lexicalCapability = lexicalCapability == null
                 ? LexicalSearchCapability.fixed(false)
                 : lexicalCapability;
+        this.queryEmbeddingCache = queryEmbeddingCache == null ? null : queryEmbeddingCache.orElse(null);
     }
 
     /**
@@ -70,18 +82,24 @@ public class LibraryPassageRetrievalService {
         EmbeddingClient client = embeddingClient
                 .orElseThrow(() -> new BusinessException(503, "Embedding model is not configured"));
         boolean usePgroonga = lexicalCapability.isPgroongaAvailable();
-        List<float[]> vectors;
+        String vectorJson;
         try {
-            vectors = client.embed(List.of(EmbeddingClient.queryText(client, query)));
+            if (queryEmbeddingCache != null) {
+                vectorJson = queryEmbeddingCache.embedQueryVectorJson(client, query);
+            } else {
+                List<float[]> vectors = client.embed(List.of(EmbeddingClient.queryText(client, query)));
+                if (vectors.size() != 1 || vectors.getFirst().length != VECTOR_DIMENSIONS) {
+                    throw new IllegalStateException("Expected one 1536-dimensional query embedding");
+                }
+                vectorJson = vectorJson(vectors.getFirst());
+            }
+        } catch (IllegalStateException exception) {
+            throw exception;
         } catch (RuntimeException exception) {
             log.warn("Cross-book query embedding failed, falling back to lexical search: {}",
                     exception.getClass().getSimpleName());
             return mapRows(lexicalSearch(userId, excludeBookId, query, limit, usePgroonga));
         }
-        if (vectors.size() != 1 || vectors.getFirst().length != VECTOR_DIMENSIONS) {
-            throw new IllegalStateException("Expected one 1536-dimensional query embedding");
-        }
-        String vectorJson = vectorJson(vectors.getFirst());
         String pgroongaQuery = usePgroonga ? PgroongaQuerySanitizer.toQuery(query) : "";
         List<CrossBookChunkRow> rows = usePgroonga && !pgroongaQuery.isEmpty()
                 ? chunkMapper.retrieveCrossBookPgroonga(

@@ -2,6 +2,7 @@ package com.readingagent.modules.graph.community;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.cache.GraphVersionCache;
 import com.readingagent.modules.graph.community.CommunitySummarizer.CommunitySummary;
 import com.readingagent.modules.graph.community.CommunitySummarizer.SummaryInput;
 import com.readingagent.modules.graph.community.LouvainCommunityDetector.DetectedCommunity;
@@ -17,9 +18,11 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -37,14 +40,25 @@ public class GraphCommunityService {
     private final NamedParameterJdbcTemplate jdbc;
     private final CommunitySummarizer summarizer;
     private final double resolution;
+    private final GraphVersionCache graphVersionCache;
 
     public GraphCommunityService(
             NamedParameterJdbcTemplate jdbc,
             CommunitySummarizer summarizer,
             @Value("${graph.community.resolution:1.0}") double resolution) {
+        this(jdbc, summarizer, resolution, Optional.empty());
+    }
+
+    @Autowired
+    public GraphCommunityService(
+            NamedParameterJdbcTemplate jdbc,
+            CommunitySummarizer summarizer,
+            @Value("${graph.community.resolution:1.0}") double resolution,
+            Optional<GraphVersionCache> graphVersionCache) {
         this.jdbc = jdbc;
         this.summarizer = summarizer;
         this.resolution = resolution > 0 ? resolution : 1.0;
+        this.graphVersionCache = graphVersionCache == null ? null : graphVersionCache.orElse(null);
     }
 
     @Transactional
@@ -73,6 +87,9 @@ public class GraphCommunityService {
 
         if (conceptNames.isEmpty()) {
             jdbc.update("DELETE FROM knowledge_communities WHERE user_id = :userId", userParam);
+            if (graphVersionCache != null) {
+                graphVersionCache.bump(userId);
+            }
             return List.of();
         }
 
@@ -181,11 +198,21 @@ public class GraphCommunityService {
                     List.copyOf(books)));
         }
 
+        if (graphVersionCache != null) {
+            graphVersionCache.bump(userId);
+        }
         return List.copyOf(persisted);
     }
 
     @Transactional(readOnly = true)
     public List<GraphCommunityVO> listCommunities(long userId) {
+        if (graphVersionCache != null) {
+            return graphVersionCache.getOrLoad(userId, "graph_communities", "list", () -> loadCommunities(userId));
+        }
+        return loadCommunities(userId);
+    }
+
+    private List<GraphCommunityVO> loadCommunities(long userId) {
         var params = new MapSqlParameterSource("userId", userId);
         List<CommunityRow> rows = jdbc.query("""
                 SELECT id, community_index, title, summary, concept_count, book_count, modularity_score
@@ -246,6 +273,14 @@ public class GraphCommunityService {
 
     @Transactional(readOnly = true)
     public Map<Long, Long> conceptToCommunityMap(long userId) {
+        if (graphVersionCache != null) {
+            return graphVersionCache.getOrLoad(userId, "graph_communities", "concept_map",
+                    () -> loadConceptToCommunityMap(userId));
+        }
+        return loadConceptToCommunityMap(userId);
+    }
+
+    private Map<Long, Long> loadConceptToCommunityMap(long userId) {
         Map<Long, Long> map = new HashMap<>();
         jdbc.query("""
                 SELECT concept_id, community_id

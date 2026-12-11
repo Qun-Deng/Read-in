@@ -2,6 +2,7 @@ package com.readingagent.modules.memory.service;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.cache.QueryEmbeddingCache;
 import com.readingagent.modules.memory.model.ReaderMemoryVO;
 import com.readingagent.modules.memory.repository.ReaderMemoryRepository;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
@@ -10,6 +11,7 @@ import java.util.Optional;
 import java.util.concurrent.Executor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -31,6 +33,7 @@ public class MemoryService {
     private final Optional<EmbeddingClient> embeddingClient;
     private final Executor executor;
     private final boolean consolidationEnabled;
+    private final QueryEmbeddingCache queryEmbeddingCache;
 
     public MemoryService(
             ReaderMemoryRepository repository,
@@ -38,11 +41,23 @@ public class MemoryService {
             Optional<EmbeddingClient> embeddingClient,
             @Qualifier("chatStreamExecutor") Executor executor,
             @Value("${memory.consolidation.enabled:true}") boolean consolidationEnabled) {
+        this(repository, consolidator, embeddingClient, executor, consolidationEnabled, Optional.empty());
+    }
+
+    @Autowired
+    public MemoryService(
+            ReaderMemoryRepository repository,
+            MemoryConsolidator consolidator,
+            Optional<EmbeddingClient> embeddingClient,
+            @Qualifier("chatStreamExecutor") Executor executor,
+            @Value("${memory.consolidation.enabled:true}") boolean consolidationEnabled,
+            Optional<QueryEmbeddingCache> queryEmbeddingCache) {
         this.repository = repository;
         this.consolidator = consolidator;
         this.embeddingClient = embeddingClient;
         this.executor = executor;
         this.consolidationEnabled = consolidationEnabled;
+        this.queryEmbeddingCache = queryEmbeddingCache == null ? null : queryEmbeddingCache.orElse(null);
     }
 
     public MemorySnapshot loadForTurn(long userId, long sessionId, String question) {
@@ -122,6 +137,9 @@ public class MemoryService {
     }
 
     private String embedQuerySafe(String text) {
+        if (queryEmbeddingCache != null) {
+            return queryEmbeddingCache.embedQueryVectorJsonSafe(embeddingClient, text).orElse(null);
+        }
         if (embeddingClient.isEmpty() || text == null || text.isBlank()) {
             return null;
         }

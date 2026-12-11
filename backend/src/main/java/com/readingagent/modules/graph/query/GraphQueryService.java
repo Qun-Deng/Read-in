@@ -2,6 +2,7 @@ package com.readingagent.modules.graph.query;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.cache.GraphVersionCache;
 import com.readingagent.modules.graph.community.GraphCommunityService;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -32,17 +33,26 @@ public class GraphQueryService {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final Optional<GraphCommunityService> communityService;
+    private final GraphVersionCache graphVersionCache;
 
     public GraphQueryService(NamedParameterJdbcTemplate jdbc) {
-        this(jdbc, Optional.empty());
+        this(jdbc, Optional.empty(), Optional.empty());
+    }
+
+    public GraphQueryService(
+            NamedParameterJdbcTemplate jdbc,
+            Optional<GraphCommunityService> communityService) {
+        this(jdbc, communityService, Optional.empty());
     }
 
     @Autowired
     public GraphQueryService(
             NamedParameterJdbcTemplate jdbc,
-            Optional<GraphCommunityService> communityService) {
+            Optional<GraphCommunityService> communityService,
+            Optional<GraphVersionCache> graphVersionCache) {
         this.jdbc = jdbc;
         this.communityService = communityService == null ? Optional.empty() : communityService;
+        this.graphVersionCache = graphVersionCache == null ? null : graphVersionCache.orElse(null);
     }
 
     @Transactional(readOnly = true)
@@ -69,13 +79,17 @@ public class GraphQueryService {
 
     @Transactional
     public void removeLink(Long linkId) {
-        var params = new MapSqlParameterSource("userId", currentUser()).addValue("id", linkId);
+        long userId = currentUser();
+        var params = new MapSqlParameterSource("userId", userId).addValue("id", linkId);
         int updated = jdbc.update("""
                 UPDATE knowledge_links SET removed_at = now(), updated_at = now()
                 WHERE id = :id AND user_id = :userId AND removed_at IS NULL
                 """, params);
         if (updated == 0) {
             throw new BusinessException(404, "Link not found");
+        }
+        if (graphVersionCache != null) {
+            graphVersionCache.bump(userId);
         }
     }
 

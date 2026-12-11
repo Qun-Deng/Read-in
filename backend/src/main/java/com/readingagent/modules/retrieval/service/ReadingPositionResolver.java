@@ -2,6 +2,7 @@ package com.readingagent.modules.retrieval.service;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.cache.ChapterChunkCache;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper.SpineChunkPositionRow;
 import com.readingagent.modules.reading.mapper.ReadingProgressMapper;
@@ -10,7 +11,9 @@ import com.readingagent.modules.retrieval.model.ReadingPositionQuery;
 import java.text.Normalizer;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -25,10 +28,20 @@ public class ReadingPositionResolver {
 
     private final BookChunkMapper chunkMapper;
     private final ReadingProgressMapper progressMapper;
+    private final ChapterChunkCache chapterChunkCache;
 
     public ReadingPositionResolver(BookChunkMapper chunkMapper, ReadingProgressMapper progressMapper) {
+        this(chunkMapper, progressMapper, Optional.empty());
+    }
+
+    @Autowired
+    public ReadingPositionResolver(
+            BookChunkMapper chunkMapper,
+            ReadingProgressMapper progressMapper,
+            Optional<ChapterChunkCache> chapterChunkCache) {
         this.chunkMapper = chunkMapper;
         this.progressMapper = progressMapper;
+        this.chapterChunkCache = chapterChunkCache == null ? null : chapterChunkCache.orElse(null);
     }
 
     public Integer resolveMaxChunkIndex(ReadingPositionQuery query) {
@@ -51,8 +64,10 @@ public class ReadingPositionResolver {
             return null;
         }
 
-        List<SpineChunkPositionRow> spineChunks = chunkMapper.findSpineChunksForPosition(
-                userId, query.bookId(), resolvedSpine);
+        List<SpineChunkPositionRow> spineChunks = chapterChunkCache != null
+                ? chapterChunkCache.getSpinePositionRows(userId, query.bookId(), resolvedSpine,
+                        () -> chunkMapper.findChapterChunks(userId, query.bookId(), resolvedSpine, null))
+                : chunkMapper.findSpineChunksForPosition(userId, query.bookId(), resolvedSpine);
         if (spineChunks == null || spineChunks.isEmpty()) {
             return chunkMapper.findMaxChunkIndexUpToSpine(userId, query.bookId(), resolvedSpine);
         }

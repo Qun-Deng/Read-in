@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.entity.Book;
+import com.readingagent.modules.cache.ChapterChunkCache;
 import com.readingagent.modules.pipeline.job.entity.ParseJob;
 import com.readingagent.modules.pipeline.job.mapper.ParseJobMapper;
 import com.readingagent.modules.pipeline.job.model.ParseJobStatus;
@@ -12,6 +13,8 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,13 +25,22 @@ public class ChunkIndexWriter {
     private final ObjectMapper objectMapper;
     private final BookMapper bookMapper;
     private final ParseJobMapper jobMapper;
+    private final ChapterChunkCache chapterChunkCache;
 
     public ChunkIndexWriter(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper,
                             BookMapper bookMapper, ParseJobMapper jobMapper) {
+        this(jdbcTemplate, objectMapper, bookMapper, jobMapper, Optional.empty());
+    }
+
+    @Autowired
+    public ChunkIndexWriter(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper,
+                            BookMapper bookMapper, ParseJobMapper jobMapper,
+                            Optional<ChapterChunkCache> chapterChunkCache) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
         this.bookMapper = bookMapper;
         this.jobMapper = jobMapper;
+        this.chapterChunkCache = chapterChunkCache == null ? null : chapterChunkCache.orElse(null);
     }
 
     @Transactional
@@ -77,6 +89,9 @@ public class ChunkIndexWriter {
                 .set(ParseJob::getUpdatedAt, OffsetDateTime.now(ZoneOffset.UTC)));
         if (updated == 0) {
             throw new IllegalStateException("Parse job disappeared before indexing completed");
+        }
+        if (chapterChunkCache != null) {
+            chapterChunkCache.evictBook(job.getUserId(), job.getBookId());
         }
         return chunks.size();
     }
