@@ -82,13 +82,24 @@ public class LibraryPassageRetrievalService {
             throw new IllegalStateException("Expected one 1536-dimensional query embedding");
         }
         String vectorJson = vectorJson(vectors.getFirst());
-        List<CrossBookChunkRow> rows = chunkMapper.retrieveCrossBook(
-                userId, excludeBookId, query, vectorJson, client.modelName(), limit);
+        String pgroongaQuery = usePgroonga ? PgroongaQuerySanitizer.toQuery(query) : "";
+        List<CrossBookChunkRow> rows = usePgroonga && !pgroongaQuery.isEmpty()
+                ? chunkMapper.retrieveCrossBookPgroonga(
+                        userId, excludeBookId, query, pgroongaQuery, vectorJson, client.modelName(), limit)
+                : chunkMapper.retrieveCrossBook(
+                        userId, excludeBookId, query, vectorJson, client.modelName(), limit);
         return mapRows(rows);
     }
 
     private List<CrossBookChunkRow> lexicalSearch(
             Long userId, Long excludeBookId, String query, int limit, boolean usePgroonga) {
+        if (usePgroonga) {
+            String pgroongaQuery = PgroongaQuerySanitizer.toQuery(query);
+            if (!pgroongaQuery.isEmpty()) {
+                return chunkMapper.retrieveCrossBookPgroongaLexical(
+                        userId, excludeBookId, query, pgroongaQuery, limit);
+            }
+        }
         return chunkMapper.retrieveCrossBookLexical(userId, excludeBookId, query, limit);
     }
 

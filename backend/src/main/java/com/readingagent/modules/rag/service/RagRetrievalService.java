@@ -17,6 +17,8 @@ import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.rag.rerank.ChunkReranker;
 import com.readingagent.modules.rag.rerank.NoOpChunkReranker;
+import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
+import com.readingagent.modules.retrieval.service.PgroongaQuerySanitizer;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,23 +36,43 @@ public class RagRetrievalService {
     private final Optional<EmbeddingClient> embeddingClient;
     private final ObjectMapper objectMapper;
     private final ChunkReranker reranker;
+    private final LexicalSearchCapability lexicalCapability;
 
     public RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
                                BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
                                ObjectMapper objectMapper) {
-        this(bookMapper, jobMapper, chunkMapper, embeddingClient, objectMapper, new NoOpChunkReranker());
+        this(bookMapper, jobMapper, chunkMapper, embeddingClient, objectMapper,
+                new NoOpChunkReranker(), LexicalSearchCapability.fixed(false));
+    }
+
+    public RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
+                               BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
+                               ObjectMapper objectMapper, ChunkReranker reranker) {
+        this(bookMapper, jobMapper, chunkMapper, embeddingClient, objectMapper,
+                reranker, LexicalSearchCapability.fixed(false));
     }
 
     @Autowired
     public RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
                                BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
-                               ObjectMapper objectMapper, ChunkReranker reranker) {
+                               ObjectMapper objectMapper, ChunkReranker reranker,
+                               Optional<LexicalSearchCapability> lexicalCapability) {
+        this(bookMapper, jobMapper, chunkMapper, embeddingClient, objectMapper,
+                reranker, lexicalCapability == null ? LexicalSearchCapability.fixed(false)
+                        : lexicalCapability.orElseGet(() -> LexicalSearchCapability.fixed(false)));
+    }
+
+    private RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
+                                BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
+                                ObjectMapper objectMapper, ChunkReranker reranker,
+                                LexicalSearchCapability lexicalCapability) {
         this.bookMapper = bookMapper;
         this.jobMapper = jobMapper;
         this.chunkMapper = chunkMapper;
         this.embeddingClient = embeddingClient;
         this.objectMapper = objectMapper;
         this.reranker = reranker;
+        this.lexicalCapability = lexicalCapability;
     }
 
     public List<RetrievedChunk> reviewChapter(Long bookId, int spineIndex, Integer maxChunkIndex) {
@@ -77,6 +99,26 @@ public class RagRetrievalService {
             return full.stream().map(this::toRetrievedChunk).toList();
         }
         return chunkMapper.sampleChapter(userId, bookId, spineIndex, maxChunkIndex, 6).stream()
+                .map(this::toRetrievedChunk)
+                .toList();
+    }
+
+    /**
+     * Spoiler-safe first-mention lookup for character names, places, or terms: returns earliest and
+     * most recent narrative occurrences strictly at or before {@code maxChunkIndex} in reading order.
+     */
+    public List<RetrievedChunk> findFirstMentions(
+            Long bookId, String term, Integer maxChunkIndex, int earliestLimit, int recentLimit) {
+        Long userId = currentUserId();
+        if (term == null || term.isBlank()) {
+            throw new BusinessException("Entity term must not be blank");
+        }
+        int boundedEarliest = Math.max(1, Math.min(earliestLimit, 5));
+        int boundedRecent = Math.max(0, Math.min(recentLimit, 5));
+        requireOwnedBook(userId, bookId);
+        requireReadyIndex(userId, bookId);
+        return chunkMapper.findFirstMentions(
+                        userId, bookId, term.trim(), maxChunkIndex, boundedEarliest, boundedRecent).stream()
                 .map(this::toRetrievedChunk)
                 .toList();
     }
@@ -129,8 +171,15 @@ public class RagRetrievalService {
             throw new IllegalStateException("Query embedding must be nonzero for cosine retrieval");
         }
 
-        List<RetrievedChunk> candidates = chunkMapper.retrieve(
-                        userId, bookId, normalizedQuery, toJson(vector), model, limit, maxChunkIndex).stream()
+        String vectorJson = toJson(vector);
+        boolean usePgroonga = lexicalCapability.isPgroongaAvailable();
+        String pgroongaQuery = usePgroonga ? PgroongaQuerySanitizer.toQuery(normalizedQuery) : "";
+        List<BookChunk> rawChunks = usePgroonga && !pgroongaQuery.isEmpty()
+                ? chunkMapper.retrievePgroonga(
+                        userId, bookId, normalizedQuery, pgroongaQuery, vectorJson, model, limit, maxChunkIndex)
+                : chunkMapper.retrieve(
+                        userId, bookId, normalizedQuery, vectorJson, model, limit, maxChunkIndex);
+        List<RetrievedChunk> candidates = rawChunks.stream()
                 .map(this::toRetrievedChunk)
                 .toList();
         return reranker.rerank(normalizedQuery, candidates, candidates.size());

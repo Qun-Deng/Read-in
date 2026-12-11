@@ -18,16 +18,17 @@ public record ParsedChunk(
     }
 
     /**
-     * Contextualized text for vector embedding: prepends book and chapter context
+     * Contextualized text for vector embedding: prepends book, chapter, and structural section role
      * without mutating the stored source passage used for grounded citations.
      */
     public String embeddingText(String bookTitle) {
         if (bookTitle == null || bookTitle.isBlank()) {
             return content;
         }
+        String role = sectionRole.displayLabel();
         String header = (chapterTitle == null || chapterTitle.isBlank())
-                ? "[" + bookTitle.trim() + "]"
-                : "[" + bookTitle.trim() + " | " + chapterTitle.trim() + "]";
+                ? "[" + bookTitle.trim() + " | " + role + "]"
+                : "[" + bookTitle.trim() + " | " + chapterTitle.trim() + " | " + role + "]";
         return header + "\n" + content;
     }
 }

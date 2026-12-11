@@ -9,6 +9,8 @@ import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.assistant.model.ToolResult;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
+import com.readingagent.modules.retrieval.service.PgroongaQuerySanitizer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -52,19 +54,31 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
     private final JdbcTemplate jdbc;
     private final Optional<EmbeddingClient> embeddingClient;
     private final ObjectMapper objectMapper;
+    private final LexicalSearchCapability lexicalCapability;
 
     public LibraryNoteSearchTool(JdbcTemplate jdbc) {
-        this(jdbc, Optional.empty(), new ObjectMapper());
+        this(jdbc, Optional.empty(), new ObjectMapper(), Optional.empty());
+    }
+
+    public LibraryNoteSearchTool(
+            JdbcTemplate jdbc,
+            Optional<EmbeddingClient> embeddingClient,
+            ObjectMapper objectMapper) {
+        this(jdbc, embeddingClient, objectMapper, Optional.empty());
     }
 
     @Autowired
     public LibraryNoteSearchTool(
             JdbcTemplate jdbc,
             Optional<EmbeddingClient> embeddingClient,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            Optional<LexicalSearchCapability> lexicalCapability) {
         this.jdbc = jdbc;
         this.embeddingClient = embeddingClient == null ? Optional.empty() : embeddingClient;
         this.objectMapper = objectMapper == null ? new ObjectMapper() : objectMapper;
+        this.lexicalCapability = lexicalCapability == null
+                ? LexicalSearchCapability.fixed(false)
+                : lexicalCapability.orElseGet(() -> LexicalSearchCapability.fixed(false));
     }
 
     @Override
@@ -91,6 +105,100 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
     }
 
     private List<LexicalHit> searchLexicalFullLibrary(long userId, String query) {
+        if (lexicalCapability.isPgroongaAvailable()) {
+            String pgroongaQuery = PgroongaQuerySanitizer.toQuery(query);
+            if (!pgroongaQuery.isEmpty()) {
+                return searchLexicalWithPgroonga(userId, query, pgroongaQuery);
+            }
+        }
+        return searchLexicalWithTrgm(userId, query);
+    }
+
+    private List<LexicalHit> searchLexicalWithPgroonga(long userId, String query, String pgroongaQuery) {
+        String lower = query.toLowerCase(Locale.ROOT);
+        String likePattern = "%" + escapeLike(lower) + "%";
+        List<LexicalHit> hits = jdbc.query("""
+                WITH matched_notes AS (
+                    SELECT 'NOTE' AS type, n.id, n.book_id, b.title, n.chapter_title,
+                           concat_ws(E'\\n', n.quote, n.content) AS text, n.cfi, NULL::INTEGER AS spine_index,
+                           n.created_at,
+                           (lower(COALESCE(n.quote, '')) LIKE ? ESCAPE '\\'
+                             OR lower(COALESCE(n.content, '')) LIKE ? ESCAPE '\\'
+                             OR lower(b.title) LIKE ? ESCAPE '\\'
+                             OR lower(COALESCE(n.chapter_title, '')) LIKE ? ESCAPE '\\') AS literal_hit,
+                           pgroonga_score(n.tableoid, n.ctid) AS pgroonga_score
+                    FROM reading_notes n
+                    JOIN books b ON b.id = n.book_id AND b.user_id = n.user_id
+                    WHERE n.user_id = ?
+                      AND (
+                          n.quote &@~ ?
+                          OR n.content &@~ ?
+                          OR lower(b.title) LIKE ? ESCAPE '\\'
+                          OR lower(COALESCE(n.chapter_title, '')) LIKE ? ESCAPE '\\'
+                      )
+                    ORDER BY literal_hit DESC, pgroonga_score DESC, n.created_at DESC
+                    LIMIT ?
+                ),
+                matched_reflections AS (
+                    SELECT 'REFLECTION' AS type, r.id, r.book_id, b.title, r.chapter_title,
+                           r.content AS text, NULL::TEXT AS cfi, r.spine_index,
+                           r.created_at,
+                           (lower(r.content) LIKE ? ESCAPE '\\'
+                             OR lower(b.title) LIKE ? ESCAPE '\\'
+                             OR lower(COALESCE(r.chapter_title, '')) LIKE ? ESCAPE '\\') AS literal_hit,
+                           pgroonga_score(r.tableoid, r.ctid) AS pgroonga_score
+                    FROM reading_reflections r
+                    JOIN books b ON b.id = r.book_id AND b.user_id = r.user_id
+                    WHERE r.user_id = ?
+                      AND (
+                          r.content &@~ ?
+                          OR lower(b.title) LIKE ? ESCAPE '\\'
+                          OR lower(COALESCE(r.chapter_title, '')) LIKE ? ESCAPE '\\'
+                      )
+                    ORDER BY literal_hit DESC, pgroonga_score DESC, r.created_at DESC
+                    LIMIT ?
+                )
+                SELECT type, id, book_id, title, chapter_title, text, cfi, spine_index, literal_hit, pgroonga_score
+                FROM matched_notes
+                UNION ALL
+                SELECT type, id, book_id, title, chapter_title, text, cfi, spine_index, literal_hit, pgroonga_score
+                FROM matched_reflections
+                """, (rs, i) -> {
+            boolean note = "NOTE".equals(rs.getString("type"));
+            long id = rs.getLong("id");
+            EvidenceItem item = new EvidenceItem(
+                    null,
+                    note ? EvidenceType.NOTE : EvidenceType.REFLECTION,
+                    note ? id : null,
+                    note ? null : id,
+                    null,
+                    rs.getLong("book_id"),
+                    rs.getString("title"),
+                    rs.getString("chapter_title"),
+                    rs.getString("text"),
+                    rs.getString("cfi"),
+                    rs.getObject("spine_index") == null ? null : rs.getInt("spine_index"));
+            boolean literal = rs.getBoolean("literal_hit");
+            double groonga = rs.getDouble("pgroonga_score");
+            double bigram = textScore(query, item);
+            double combined = Math.max(bigram, groonga / (1.0 + groonga)) + (literal ? 0.5 : 0.0);
+            return new LexicalHit(item, combined, literal);
+        },
+                likePattern, likePattern, likePattern, likePattern,
+                userId,
+                pgroongaQuery, pgroongaQuery, likePattern, likePattern,
+                LEXICAL_POOL,
+                likePattern, likePattern, likePattern,
+                userId,
+                pgroongaQuery, likePattern, likePattern,
+                LEXICAL_POOL / 2);
+
+        return hits.stream()
+                .sorted(Comparator.comparingDouble(LexicalHit::score).reversed())
+                .toList();
+    }
+
+    private List<LexicalHit> searchLexicalWithTrgm(long userId, String query) {
         String lower = query.toLowerCase(Locale.ROOT);
         String likePattern = "%" + escapeLike(lower) + "%";
         List<LexicalHit> hits = jdbc.query("""
