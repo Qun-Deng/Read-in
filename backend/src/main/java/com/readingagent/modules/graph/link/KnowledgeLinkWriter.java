@@ -1,5 +1,6 @@
 package com.readingagent.modules.graph.link;
 
+import com.readingagent.modules.cache.GraphVersionCache;
 import com.readingagent.modules.echo.model.EchoCandidate;
 import com.readingagent.modules.echo.model.EchoCandidateType;
 import com.readingagent.modules.echo.model.EchoJudgement;
@@ -9,6 +10,8 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,12 +24,22 @@ import org.springframework.stereotype.Service;
 public class KnowledgeLinkWriter {
     private final JdbcTemplate jdbc;
     private final double minConfidence;
+    private final GraphVersionCache graphVersionCache;
 
     public KnowledgeLinkWriter(
             JdbcTemplate jdbc,
             @Value("${graph.link.min-confidence:0.6}") double minConfidence) {
+        this(jdbc, minConfidence, Optional.empty());
+    }
+
+    @Autowired
+    public KnowledgeLinkWriter(
+            JdbcTemplate jdbc,
+            @Value("${graph.link.min-confidence:0.6}") double minConfidence,
+            Optional<GraphVersionCache> graphVersionCache) {
         this.jdbc = jdbc;
         this.minConfidence = minConfidence;
+        this.graphVersionCache = graphVersionCache == null ? null : graphVersionCache.orElse(null);
     }
 
     /** @return how many links were added. */
@@ -52,6 +65,9 @@ public class KnowledgeLinkWriter {
                     judgement.relationType().name(), judgement.explanation().trim(),
                     Math.min(1.0, Math.max(0.0, judgement.confidence())),
                     dedupKey(source.noteId(), candidate));
+        }
+        if (added > 0 && graphVersionCache != null) {
+            graphVersionCache.bump(userId);
         }
         return added;
     }

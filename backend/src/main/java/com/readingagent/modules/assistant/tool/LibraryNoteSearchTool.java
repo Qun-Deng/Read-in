@@ -8,6 +8,7 @@ import com.readingagent.modules.agent.tool.ReadOnlyAgentTool;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.assistant.model.ToolResult;
+import com.readingagent.modules.cache.QueryEmbeddingCache;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
 import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
 import com.readingagent.modules.retrieval.service.PgroongaQuerySanitizer;
@@ -55,16 +56,25 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
     private final Optional<EmbeddingClient> embeddingClient;
     private final ObjectMapper objectMapper;
     private final LexicalSearchCapability lexicalCapability;
+    private final QueryEmbeddingCache queryEmbeddingCache;
 
     public LibraryNoteSearchTool(JdbcTemplate jdbc) {
-        this(jdbc, Optional.empty(), new ObjectMapper(), Optional.empty());
+        this(jdbc, Optional.empty(), new ObjectMapper(), Optional.empty(), Optional.empty());
     }
 
     public LibraryNoteSearchTool(
             JdbcTemplate jdbc,
             Optional<EmbeddingClient> embeddingClient,
             ObjectMapper objectMapper) {
-        this(jdbc, embeddingClient, objectMapper, Optional.empty());
+        this(jdbc, embeddingClient, objectMapper, Optional.empty(), Optional.empty());
+    }
+
+    public LibraryNoteSearchTool(
+            JdbcTemplate jdbc,
+            Optional<EmbeddingClient> embeddingClient,
+            ObjectMapper objectMapper,
+            Optional<LexicalSearchCapability> lexicalCapability) {
+        this(jdbc, embeddingClient, objectMapper, lexicalCapability, Optional.empty());
     }
 
     @Autowired
@@ -72,13 +82,15 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
             JdbcTemplate jdbc,
             Optional<EmbeddingClient> embeddingClient,
             ObjectMapper objectMapper,
-            Optional<LexicalSearchCapability> lexicalCapability) {
+            Optional<LexicalSearchCapability> lexicalCapability,
+            Optional<QueryEmbeddingCache> queryEmbeddingCache) {
         this.jdbc = jdbc;
         this.embeddingClient = embeddingClient == null ? Optional.empty() : embeddingClient;
         this.objectMapper = objectMapper == null ? new ObjectMapper() : objectMapper;
         this.lexicalCapability = lexicalCapability == null
                 ? LexicalSearchCapability.fixed(false)
                 : lexicalCapability.orElseGet(() -> LexicalSearchCapability.fixed(false));
+        this.queryEmbeddingCache = queryEmbeddingCache == null ? null : queryEmbeddingCache.orElse(null);
     }
 
     @Override
@@ -413,6 +425,9 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
     }
 
     private String embedQuery(String query) {
+        if (queryEmbeddingCache != null) {
+            return queryEmbeddingCache.embedQueryVectorJsonSafe(embeddingClient, query).orElse(null);
+        }
         if (embeddingClient.isEmpty()) {
             return null;
         }

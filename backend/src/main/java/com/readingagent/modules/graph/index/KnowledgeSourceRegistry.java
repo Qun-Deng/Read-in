@@ -1,7 +1,10 @@
 package com.readingagent.modules.graph.index;
 
+import com.readingagent.modules.cache.GraphVersionCache;
 import com.readingagent.modules.event.outbox.DomainOutboxWriter;
+import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -13,10 +16,20 @@ import org.springframework.stereotype.Service;
 public class KnowledgeSourceRegistry {
     private final JdbcTemplate jdbc;
     private final DomainOutboxWriter outboxWriter;
+    private final GraphVersionCache graphVersionCache;
 
     public KnowledgeSourceRegistry(JdbcTemplate jdbc, DomainOutboxWriter outboxWriter) {
+        this(jdbc, outboxWriter, Optional.empty());
+    }
+
+    @Autowired
+    public KnowledgeSourceRegistry(
+            JdbcTemplate jdbc,
+            DomainOutboxWriter outboxWriter,
+            Optional<GraphVersionCache> graphVersionCache) {
         this.jdbc = jdbc;
         this.outboxWriter = outboxWriter;
+        this.graphVersionCache = graphVersionCache == null ? null : graphVersionCache.orElse(null);
     }
 
     public void noteSaved(Long userId, Long bookId, Long noteId) {
@@ -25,6 +38,9 @@ public class KnowledgeSourceRegistry {
                 VALUES (?, ?, 'NOTE', ?) ON CONFLICT (note_id) DO NOTHING
                 """, userId, bookId, noteId);
         enqueue(KnowledgeSourceType.NOTE, noteId, userId);
+        if (graphVersionCache != null && userId != null) {
+            graphVersionCache.bump(userId);
+        }
     }
 
     public void reflectionSaved(Long userId, Long bookId, Long reflectionId) {
@@ -33,6 +49,9 @@ public class KnowledgeSourceRegistry {
                 VALUES (?, ?, 'REFLECTION', ?) ON CONFLICT (reflection_id) DO NOTHING
                 """, userId, bookId, reflectionId);
         enqueue(KnowledgeSourceType.REFLECTION, reflectionId, userId);
+        if (graphVersionCache != null && userId != null) {
+            graphVersionCache.bump(userId);
+        }
     }
 
     public void enqueue(KnowledgeSourceType type, Long refId, Long userId) {

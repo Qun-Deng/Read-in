@@ -16,15 +16,19 @@ import com.readingagent.modules.book.model.vo.BookVO;
 import com.readingagent.modules.book.service.BookService;
 import com.readingagent.modules.book.service.EpubFileValidator;
 import com.readingagent.modules.book.service.EpubFileValidator.ValidatedEpub;
+import com.readingagent.modules.cache.ChapterChunkCache;
+import com.readingagent.modules.cache.GraphVersionCache;
 import com.readingagent.modules.pipeline.service.PipelineService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -42,15 +46,29 @@ public class BookServiceImpl implements BookService {
     private final FileStorageService fileStorageService;
     private final EpubFileValidator epubFileValidator;
     private final PipelineService pipelineService;
+    private final ChapterChunkCache chapterChunkCache;
+    private final GraphVersionCache graphVersionCache;
 
     public BookServiceImpl(BookMapper bookMapper,
                            FileStorageService fileStorageService,
                            EpubFileValidator epubFileValidator,
                            PipelineService pipelineService) {
+        this(bookMapper, fileStorageService, epubFileValidator, pipelineService, Optional.empty(), Optional.empty());
+    }
+
+    @Autowired
+    public BookServiceImpl(BookMapper bookMapper,
+                           FileStorageService fileStorageService,
+                           EpubFileValidator epubFileValidator,
+                           PipelineService pipelineService,
+                           Optional<ChapterChunkCache> chapterChunkCache,
+                           Optional<GraphVersionCache> graphVersionCache) {
         this.bookMapper = bookMapper;
         this.fileStorageService = fileStorageService;
         this.epubFileValidator = epubFileValidator;
         this.pipelineService = pipelineService;
+        this.chapterChunkCache = chapterChunkCache == null ? null : chapterChunkCache.orElse(null);
+        this.graphVersionCache = graphVersionCache == null ? null : graphVersionCache.orElse(null);
     }
 
     @Override
@@ -171,6 +189,12 @@ public class BookServiceImpl implements BookService {
                 .eq(Book::getUserId, userId));
         if (deleted == 0) {
             throw bookNotFound();
+        }
+        if (chapterChunkCache != null) {
+            chapterChunkCache.evictBook(userId, bookId);
+        }
+        if (graphVersionCache != null) {
+            graphVersionCache.bump(userId);
         }
     }
 

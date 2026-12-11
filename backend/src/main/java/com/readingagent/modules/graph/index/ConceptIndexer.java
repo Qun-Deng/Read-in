@@ -1,5 +1,6 @@
 package com.readingagent.modules.graph.index;
 
+import com.readingagent.modules.cache.GraphVersionCache;
 import com.readingagent.modules.graph.concept.ConceptExtractor;
 import com.readingagent.modules.graph.concept.ConceptNormalizer;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
@@ -13,6 +14,7 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -33,16 +35,28 @@ public class ConceptIndexer {
     private final ConceptExtractor extractor;
     private final ObjectProvider<EmbeddingClient> embeddingClient;
     private final double mergeSimilarity;
+    private final GraphVersionCache graphVersionCache;
 
     public ConceptIndexer(
             JdbcTemplate jdbc,
             ConceptExtractor extractor,
             ObjectProvider<EmbeddingClient> embeddingClient,
             @Value("${graph.concept.merge-similarity:0.9}") double mergeSimilarity) {
+        this(jdbc, extractor, embeddingClient, mergeSimilarity, Optional.empty());
+    }
+
+    @Autowired
+    public ConceptIndexer(
+            JdbcTemplate jdbc,
+            ConceptExtractor extractor,
+            ObjectProvider<EmbeddingClient> embeddingClient,
+            @Value("${graph.concept.merge-similarity:0.9}") double mergeSimilarity,
+            Optional<GraphVersionCache> graphVersionCache) {
         this.jdbc = jdbc;
         this.extractor = extractor;
         this.embeddingClient = embeddingClient;
         this.mergeSimilarity = mergeSimilarity;
+        this.graphVersionCache = graphVersionCache == null ? null : graphVersionCache.orElse(null);
     }
 
     record Source(long id, long userId, String text, String contentHash, boolean indexed) {
@@ -82,6 +96,9 @@ public class ConceptIndexer {
                 DELETE FROM knowledge_concepts c WHERE c.user_id = ?
                   AND NOT EXISTS (SELECT 1 FROM knowledge_mentions m WHERE m.concept_id = c.id)
                 """, userId);
+        if (graphVersionCache != null) {
+            graphVersionCache.bump(userId);
+        }
         return true;
     }
 

@@ -6,6 +6,7 @@ import com.readingagent.modules.agent.tool.ReadOnlyAgentTool;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.assistant.model.ToolResult;
+import com.readingagent.modules.cache.GraphVersionCache;
 import com.readingagent.modules.graph.community.GraphCommunityService;
 import com.readingagent.modules.graph.concept.ConceptNormalizer;
 import com.readingagent.modules.graph.query.GraphCommunityVO;
@@ -39,17 +40,26 @@ public class ConceptGraphTool implements ReadOnlyAgentTool<ConceptGraphTool.Inpu
 
     private final JdbcTemplate jdbc;
     private final Optional<GraphCommunityService> communityService;
+    private final GraphVersionCache graphVersionCache;
 
     public ConceptGraphTool(JdbcTemplate jdbc) {
-        this(jdbc, Optional.empty());
+        this(jdbc, Optional.empty(), Optional.empty());
+    }
+
+    public ConceptGraphTool(
+            JdbcTemplate jdbc,
+            Optional<GraphCommunityService> communityService) {
+        this(jdbc, communityService, Optional.empty());
     }
 
     @Autowired
     public ConceptGraphTool(
             JdbcTemplate jdbc,
-            Optional<GraphCommunityService> communityService) {
+            Optional<GraphCommunityService> communityService,
+            Optional<GraphVersionCache> graphVersionCache) {
         this.jdbc = jdbc;
         this.communityService = communityService == null ? Optional.empty() : communityService;
+        this.graphVersionCache = graphVersionCache == null ? null : graphVersionCache.orElse(null);
     }
 
     @Override
@@ -60,9 +70,15 @@ public class ConceptGraphTool implements ReadOnlyAgentTool<ConceptGraphTool.Inpu
         }
         String concept = input.concept() == null ? "" : input.concept().strip();
         if (concept.isEmpty()) {
-            return overview(userId);
+            return graphVersionCache != null
+                    ? graphVersionCache.getOrLoad(userId, "concept_graph_tool", "overview", () -> overview(userId))
+                    : overview(userId);
         }
-        return conceptNeighborhood(userId, concept);
+        String cacheKey = "concept:" + ConceptNormalizer.key(concept) + "|" + concept.toLowerCase(java.util.Locale.ROOT);
+        return graphVersionCache != null
+                ? graphVersionCache.getOrLoad(userId, "concept_graph_tool", cacheKey,
+                        () -> conceptNeighborhood(userId, concept))
+                : conceptNeighborhood(userId, concept);
     }
 
     private ToolResult overview(long userId) {
