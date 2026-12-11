@@ -1,6 +1,7 @@
 package com.readingagent.modules.graph.index;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.UserContext;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,7 +48,8 @@ public class KnowledgeBackfill {
         int indexed = 0;
         for (Pending source : pending) {
             try {
-                if (indexer.index(source.userId(), source.type(), source.refId())) {
+                if (UserContext.callAs(source.userId(),
+                        () -> indexer.index(source.userId(), source.type(), source.refId()))) {
                     indexed++;
                 }
             } catch (BusinessException exception) {

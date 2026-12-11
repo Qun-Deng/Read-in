@@ -133,6 +133,8 @@ memory:
     timeout-ms: ${MEMORY_CONSOLIDATION_TIMEOUT_MS:15000}
 
 ai:
+  deepseek:
+    base-url: ${AI_DEEPSEEK_BASE_URL:https://api.deepseek.com}
   rate-limit:
     enabled: ${AI_RATE_LIMIT_ENABLED:true}
     max-requests-per-minute: ${AI_RATE_LIMIT_MAX_PER_MINUTE:20}
