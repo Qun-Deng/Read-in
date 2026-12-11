@@ -210,21 +210,19 @@ public class ReaderMemoryBriefService {
     }
 
     private List<String> loadExplicitProfileFacts(long userId) {
-        try {
-            List<String> facts = new ArrayList<>();
-            jdbc.query("""
-                    SELECT field_key, value_text
-                    FROM user_profile_fields
-                    WHERE user_id = ? AND source = 'EXPLICIT' AND value_text IS NOT NULL AND btrim(value_text) <> ''
-                    ORDER BY updated_at DESC
-                    LIMIT 6
-                    """, rs -> {
-                facts.add(rs.getString("field_key") + "：" + rs.getString("value_text").strip());
-            }, userId);
-            return facts;
-        } catch (RuntimeException ignored) {
-            return List.of();
-        }
+        List<String> facts = new ArrayList<>();
+        jdbc.query("""
+                SELECT facet_type, stance, facet_value
+                FROM profile_facets
+                WHERE user_id = ? AND origin = 'EXPLICIT' AND status = 'ACTIVE'
+                  AND facet_value IS NOT NULL AND btrim(facet_value) <> ''
+                ORDER BY updated_at DESC, id DESC
+                LIMIT 8
+                """, rs -> {
+            String stance = "DISLIKE".equals(rs.getString("stance")) ? "回避" : "偏好";
+            facts.add(stance + "（" + rs.getString("facet_type") + "）：" + rs.getString("facet_value").strip());
+        }, userId);
+        return facts;
     }
 
     private static long currentUserId() {
