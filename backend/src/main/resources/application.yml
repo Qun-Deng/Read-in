@@ -162,6 +162,10 @@ assistant:
     max-tool-calls: ${ASSISTANT_AGENT_MAX_TOOL_CALLS:4}
     timeout-ms: ${ASSISTANT_AGENT_TIMEOUT_MS:30000}
     max-reflection-rounds: ${ASSISTANT_AGENT_MAX_REFLECTION_ROUNDS:1}
+
+readingagent:
+  max-decision-rounds: ${READING_AGENT_MAX_DECISION_ROUNDS:3}
+  max-tool-calls: ${READING_AGENT_MAX_TOOL_CALLS:6}
 graph:
   link:
     # Judged relations at or above this confidence join the knowledge graph without review.
