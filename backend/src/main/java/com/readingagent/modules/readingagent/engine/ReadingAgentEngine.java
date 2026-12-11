@@ -1,0 +1,430 @@
+package com.readingagent.modules.readingagent.engine;
+
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.agent.graph.StepListener;
+import com.readingagent.modules.agent.graph.StepTrace;
+import com.readingagent.modules.assistant.model.HistoryMessage;
+import com.readingagent.modules.memory.service.MemoryService;
+import com.readingagent.modules.profile.advisor.UserProfileAdvisor;
+import com.readingagent.modules.profile.advisor.UserProfileContext;
+import com.readingagent.modules.readingagent.context.EvidenceRegistry;
+import com.readingagent.modules.readingagent.context.GranularContextAssembler;
+import com.readingagent.modules.readingagent.context.PromptEnvelope;
+import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
+import com.readingagent.modules.readingagent.model.ReadingScope;
+import com.readingagent.modules.readingagent.model.ResolvedScope;
+import com.readingagent.modules.readingagent.model.ScopeLevel;
+import com.readingagent.modules.readingagent.tool.AgentToolContextKeys;
+import com.readingagent.modules.readingagent.tool.ScopeAwareToolBinder;
+import com.readingagent.modules.retrieval.model.ReadingPositionQuery;
+import com.readingagent.modules.retrieval.service.ReadingPositionResolver;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
+
+/**
+ * Unified Reading Agent engine running a controlled hybrid tool-calling loop on Spring AI 1.1:
+ * <ol>
+ *   <li>Resolves an immutable, server-verified {@link ResolvedScope} (book ownership + spoiler boundary).</li>
+ *   <li>Executes up to {@code maxDecisionRounds} non-streaming native tool-calling rounds with
+ *       {@code internalToolExecutionEnabled(false)} and parallel Java 21 virtual-thread tool execution,
+ *       feeding compact (&le; 60 char) index cards back to the LLM to prevent context bloat.</li>
+ *   <li>Hydrates full Top-K evidence via {@link GranularContextAssembler} and streams the grounded final answer.</li>
+ * </ol>
+ */
+@Service
+public class ReadingAgentEngine {
+    public static final String NODE_RESOLVE_SCOPE = "resolve_scope";
+    public static final String NODE_TOOL_ROUND = "tool_round";
+    public static final String NODE_HYDRATE_CONTEXT = "hydrate_context";
+    private static final Logger log = LoggerFactory.getLogger(ReadingAgentEngine.class);
+
+    public record ExecutionResult(
+            ResolvedScope scope,
+            EvidenceRegistry registry,
+            PromptEnvelope envelope,
+            Flux<String> tokenStream,
+            int decisionRounds,
+            int toolCalls,
+            List<StepTrace> steps) {
+    }
+
+    private final Optional<ChatModel> chatModel;
+    private final ScopeAwareToolBinder toolBinder;
+    private final GranularContextAssembler contextAssembler;
+    private final ReadingPositionResolver positionResolver;
+    private final JdbcTemplate jdbc;
+    private final Optional<UserProfileAdvisor> profileAdvisor;
+    private final Optional<MemoryService> memoryService;
+    private final int maxDecisionRounds;
+    private final int maxToolCalls;
+
+    public ReadingAgentEngine(
+            Optional<ChatModel> chatModel,
+            ScopeAwareToolBinder toolBinder,
+            GranularContextAssembler contextAssembler,
+            ReadingPositionResolver positionResolver,
+            JdbcTemplate jdbc) {
+        this(chatModel, toolBinder, contextAssembler, positionResolver, jdbc,
+                Optional.empty(), Optional.empty(), 3, 6);
+    }
+
+    @Autowired
+    public ReadingAgentEngine(
+            Optional<ChatModel> chatModel,
+            ScopeAwareToolBinder toolBinder,
+            GranularContextAssembler contextAssembler,
+            ReadingPositionResolver positionResolver,
+            JdbcTemplate jdbc,
+            Optional<UserProfileAdvisor> profileAdvisor,
+            Optional<MemoryService> memoryService,
+            @Value("${readingagent.max-decision-rounds:3}") int maxDecisionRounds,
+            @Value("${readingagent.max-tool-calls:6}") int maxToolCalls) {
+        this.chatModel = chatModel == null ? Optional.empty() : chatModel;
+        this.toolBinder = toolBinder;
+        this.contextAssembler = contextAssembler;
+        this.positionResolver = positionResolver;
+        this.jdbc = jdbc;
+        this.profileAdvisor = profileAdvisor == null ? Optional.empty() : profileAdvisor;
+        this.memoryService = memoryService == null ? Optional.empty() : memoryService;
+        this.maxDecisionRounds = Math.max(1, maxDecisionRounds);
+        this.maxToolCalls = Math.max(1, maxToolCalls);
+    }
+
+    public ResolvedScope resolveScope(long userId, ReadingAgentRequest request, ZoneId zoneId) {
+        ReadingScope raw = request.effectiveScope();
+        ScopeLevel level = raw.effectiveLevel();
+        Long bookId = raw.bookId();
+        if (level.requiresBook() && (bookId == null || bookId <= 0)) {
+            throw new BusinessException(400, "bookId is required for scope " + level.name());
+        }
+        String bookTitle = null;
+        if (bookId != null) {
+            List<String> titles = jdbc.queryForList(
+                    "SELECT title FROM books WHERE id = ? AND user_id = ?", String.class, bookId, userId);
+            if (titles.isEmpty()) {
+                throw new BusinessException(404, "书籍不存在");
+            }
+            bookTitle = titles.getFirst();
+        }
+        boolean spoilerGuard = raw.effectiveSpoilerGuard();
+        Integer maxChunkIndex = null;
+        if (spoilerGuard && bookId != null) {
+            maxChunkIndex = positionResolver.resolveMaxChunkIndex(
+                    userId,
+                    new ReadingPositionQuery(
+                            bookId,
+                            raw.maxChunkIndex(),
+                            raw.spineIndex(),
+                            raw.pageAnchorExcerpt(),
+                            raw.chapterFraction(),
+                            true));
+        }
+        return new ResolvedScope(
+                userId,
+                level,
+                bookId,
+                bookTitle,
+                raw.spineIndex(),
+                spoilerGuard,
+                maxChunkIndex,
+                raw.selection(),
+                raw.graphAnchor(),
+                zoneId,
+                request.requestId());
+    }
+
+    public ExecutionResult execute(
+            ResolvedScope scope,
+            long sessionId,
+            ReadingAgentRequest request,
+            List<HistoryMessage> history,
+            StepListener listener) {
+        ChatModel model = chatModel
+                .orElseThrow(() -> new BusinessException(503, "Language model is not configured"));
+
+        List<StepTrace> steps = new ArrayList<>();
+        AtomicInteger stepCounter = new AtomicInteger(0);
+        EvidenceRegistry registry = new EvidenceRegistry();
+
+        long scopeStart = System.nanoTime();
+        String memoryBriefMd = loadMemoryBriefSafe(scope.userId());
+        String profileGuidance = memoryBriefMd != null ? null : loadProfileGuidanceSafe(scope.userId());
+        MemoryService.MemorySnapshot memory = scope.level() == ScopeLevel.SELECTION
+                ? MemoryService.MemorySnapshot.empty()
+                : memoryService.map(svc -> svc.loadForTurn(scope.userId(), sessionId, request.question()))
+                        .orElseGet(MemoryService.MemorySnapshot::empty);
+        emitStep(steps, stepCounter, listener, NODE_RESOLVE_SCOPE,
+                "作用域 %s%s".formatted(scope.level().name(), scope.spoilerGuard() ? "（防剧透）" : ""),
+                elapsedMs(scopeStart));
+
+        List<ToolCallback> activeTools = toolBinder.bind(scope.level());
+        Map<String, ToolCallback> allowedByName = toolBinder.bindMap(scope.level());
+        Map<String, Object> toolContextMap = AgentToolContextKeys.asMap(scope, registry);
+        ToolContext toolContext = new ToolContext(toolContextMap);
+
+        String decisionSystem = contextAssembler.buildDecisionSystemPrompt(
+                scope.level(), memoryBriefMd, profileGuidance);
+        List<Message> loopMessages = new ArrayList<>();
+        loopMessages.add(new SystemMessage(decisionSystem));
+        loopMessages.add(new UserMessage(buildDecisionUserPrompt(scope, request, history, memory)));
+
+        ToolCallingChatOptions decisionOptions = ToolCallingChatOptions.builder()
+                .toolCallbacks(activeTools)
+                .toolContext(toolContextMap)
+                .internalToolExecutionEnabled(false)
+                .build();
+
+        int decisionRounds = 0;
+        int totalToolCalls = 0;
+        String directAnswer = null;
+
+        for (int round = 1; round <= maxDecisionRounds; round++) {
+            decisionRounds = round;
+            long roundStart = System.nanoTime();
+            ChatResponse response = model.call(new Prompt(List.copyOf(loopMessages), decisionOptions));
+            if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
+                break;
+            }
+            AssistantMessage assistantMsg = response.getResult().getOutput();
+            List<ToolCall> requestedCalls = assistantMsg.getToolCalls();
+            if (!response.hasToolCalls() || requestedCalls == null || requestedCalls.isEmpty()) {
+                directAnswer = assistantMsg.getText();
+                break;
+            }
+
+            int remainingBudget = maxToolCalls - totalToolCalls;
+            if (remainingBudget <= 0) {
+                break;
+            }
+            List<ToolCall> executableCalls = requestedCalls.size() <= remainingBudget
+                    ? requestedCalls
+                    : requestedCalls.subList(0, remainingBudget);
+
+            List<ToolResponse> toolResponses = executeToolRoundParallel(
+                    scope.userId(), executableCalls, allowedByName, toolContext);
+            totalToolCalls += executableCalls.size();
+
+            String calledNames = executableCalls.stream()
+                    .map(ToolCall::name)
+                    .distinct()
+                    .collect(Collectors.joining("、"));
+            emitStep(steps, stepCounter, listener, NODE_TOOL_ROUND,
+                    "第 %d 轮调用：%s（累计证据 %d 条）".formatted(round, calledNames, registry.evidenceCount()),
+                    elapsedMs(roundStart));
+
+            loopMessages.add(assistantMsg);
+            loopMessages.add(ToolResponseMessage.builder().responses(toolResponses).build());
+        }
+
+        long hydrateStart = System.nanoTime();
+        PromptEnvelope envelope = contextAssembler.assemble(
+                scope,
+                request.question(),
+                request.intentHint(),
+                history,
+                registry,
+                memoryBriefMd,
+                profileGuidance,
+                memory.rollingSummary(),
+                memory.episodicMemories());
+        emitStep(steps, stepCounter, listener, NODE_HYDRATE_CONTEXT,
+                "装配 %s 上下文（证据 %d 条，约 %d tokens）".formatted(
+                        envelope.topologyLabel(),
+                        envelope.hydratedEvidence().size(),
+                        envelope.estimatedEvidenceTokens()),
+                elapsedMs(hydrateStart));
+
+        Flux<String> tokenStream;
+        if (totalToolCalls == 0 && directAnswer != null && !directAnswer.isBlank()) {
+            // Fast path: 0 tools invoked and decision turn already produced a complete answer.
+            tokenStream = Flux.just(directAnswer);
+        } else {
+            Prompt finalPrompt = new Prompt(List.of(
+                    new SystemMessage(envelope.staticPrefixSystemPrompt()),
+                    new UserMessage(envelope.dynamicUserPrompt())));
+            tokenStream = model.stream(finalPrompt)
+                    .mapNotNull(chatResponse -> {
+                        if (chatResponse == null || chatResponse.getResult() == null
+                                || chatResponse.getResult().getOutput() == null) {
+                            return null;
+                        }
+                        return chatResponse.getResult().getOutput().getText();
+                    })
+                    .filter(text -> text != null && !text.isEmpty());
+        }
+
+        return new ExecutionResult(scope, registry, envelope, tokenStream, decisionRounds, totalToolCalls, List.copyOf(steps));
+    }
+
+    private List<ToolResponse> executeToolRoundParallel(
+            long userId,
+            List<ToolCall> calls,
+            Map<String, ToolCallback> allowedByName,
+            ToolContext toolContext) {
+        if (calls.size() == 1) {
+            return List.of(invokeOneTool(userId, calls.getFirst(), allowedByName, toolContext));
+        }
+        try (ExecutorService virtual = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<ToolResponse>> futures = new ArrayList<>(calls.size());
+            for (ToolCall call : calls) {
+                futures.add(virtual.submit(() -> invokeOneTool(userId, call, allowedByName, toolContext)));
+            }
+            List<ToolResponse> responses = new ArrayList<>(calls.size());
+            for (int i = 0; i < futures.size(); i++) {
+                ToolCall call = calls.get(i);
+                try {
+                    responses.add(futures.get(i).get());
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    responses.add(new ToolResponse(call.id(), call.name(), "Tool interrupted."));
+                } catch (ExecutionException executionException) {
+                    Throwable cause = executionException.getCause();
+                    log.warn("ReadingAgent tool {} failed: {}", call.name(),
+                            cause == null ? "unknown" : cause.getClass().getSimpleName());
+                    responses.add(new ToolResponse(call.id(), call.name(),
+                            "Tool execution failed cleanly; proceed with available evidence."));
+                }
+            }
+            return responses;
+        }
+    }
+
+    private ToolResponse invokeOneTool(
+            long userId,
+            ToolCall call,
+            Map<String, ToolCallback> allowedByName,
+            ToolContext toolContext) {
+        ToolCallback callback = allowedByName.get(call.name());
+        if (callback == null) {
+            return new ToolResponse(call.id(), call.name(),
+                    "Tool '" + call.name() + "' is not permitted in the active reading scope.");
+        }
+        return UserContext.callAs(userId, () -> {
+            try {
+                String args = call.arguments() == null || call.arguments().isBlank() ? "{}" : call.arguments();
+                String output = callback.call(args, toolContext);
+                return new ToolResponse(call.id(), call.name(), output == null ? "" : output);
+            } catch (RuntimeException exception) {
+                log.warn("ReadingAgent tool {} degraded cleanly: {}", call.name(), exception.getMessage());
+                return new ToolResponse(call.id(), call.name(),
+                        "Tool unavailable: " + exception.getMessage());
+            }
+        });
+    }
+
+    private String buildDecisionUserPrompt(
+            ResolvedScope scope,
+            ReadingAgentRequest request,
+            List<HistoryMessage> history,
+            MemoryService.MemorySnapshot memory) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<scope level=\"").append(scope.level().name())
+                .append("\" spoilerGuard=\"").append(scope.spoilerGuard()).append("\"");
+        if (scope.bookId() != null) {
+            sb.append(" bookId=\"").append(scope.bookId()).append("\"");
+        }
+        if (scope.bookTitle() != null && !scope.bookTitle().isBlank()) {
+            sb.append(" bookTitle=\"").append(scope.bookTitle().replace("\"", "")).append("\"");
+        }
+        if (scope.spineIndex() != null) {
+            sb.append(" spineIndex=\"").append(scope.spineIndex()).append("\"");
+        }
+        if (request.intentHint() != null && !request.intentHint().isBlank()) {
+            sb.append(" intentHint=\"").append(request.intentHint().trim()).append("\"");
+        }
+        sb.append("/>\n");
+        if (scope.selection() != null && scope.selection().quote() != null && !scope.selection().quote().isBlank()) {
+            sb.append("<selection_quote>").append(scope.selection().quote().strip()).append("</selection_quote>\n");
+        }
+        if (scope.graphAnchor() != null && scope.graphAnchor().concept() != null
+                && !scope.graphAnchor().concept().isBlank()) {
+            sb.append("<graph_anchor concept=\"").append(scope.graphAnchor().concept().strip()).append("\"/>\n");
+        }
+        if (memory.rollingSummary() != null && !memory.rollingSummary().isBlank()) {
+            sb.append("<summary>").append(memory.rollingSummary().strip()).append("</summary>\n");
+        }
+        if (history != null && !history.isEmpty()) {
+            sb.append("<recent_history>\n");
+            for (HistoryMessage msg : history.stream().skip(Math.max(0, history.size() - 4)).toList()) {
+                sb.append(msg.role()).append(": ").append(msg.content()).append('\n');
+            }
+            sb.append("</recent_history>\n");
+        }
+        sb.append("<question>").append(request.question().strip()).append("</question>");
+        return sb.toString();
+    }
+
+    private String loadMemoryBriefSafe(long userId) {
+        try {
+            List<String> rows = jdbc.queryForList(
+                    "SELECT content_md FROM reader_memory_briefs WHERE user_id = ?", String.class, userId);
+            if (!rows.isEmpty() && rows.getFirst() != null && !rows.getFirst().isBlank()) {
+                return rows.getFirst();
+            }
+        } catch (RuntimeException exception) {
+            log.debug("reader_memory_briefs lookup skipped: {}", exception.getMessage());
+        }
+        return null;
+    }
+
+    private String loadProfileGuidanceSafe(long userId) {
+        if (profileAdvisor.isEmpty()) {
+            return null;
+        }
+        try {
+            UserProfileContext profile = UserContext.callAs(userId, () -> profileAdvisor.get().advise());
+            return profile == null ? null : profile.systemGuidance();
+        } catch (RuntimeException exception) {
+            log.debug("Profile guidance degraded cleanly: {}", exception.getMessage());
+            return null;
+        }
+    }
+
+    private static void emitStep(
+            List<StepTrace> steps,
+            AtomicInteger counter,
+            StepListener listener,
+            String node,
+            String summary,
+            long durationMs) {
+        StepTrace trace = new StepTrace(counter.incrementAndGet(), node, summary, durationMs);
+        steps.add(trace);
+        if (listener != null) {
+            listener.onStep(trace);
+        }
+    }
+
+    private static long elapsedMs(long startNanos) {
+        return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+    }
+}

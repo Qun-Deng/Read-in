@@ -1,0 +1,211 @@
+package com.readingagent.modules.readingagent;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.pipeline.parser.SourceAnchor;
+import io.jsonwebtoken.Jwts;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import javax.crypto.SecretKey;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import reactor.core.publisher.Flux;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * End-to-end integration test for {@code POST /api/agent/stream}:
+ * verifies ReadingPositionResolver spoiler boundary enforcement, real SQL first-mention tool execution,
+ * live CitationFilter stripping of forged citations, V27 message scope metadata persistence, and
+ * idempotent requestId replay.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Testcontainers
+class ReadingAgentStreamIntegrationTest {
+    private static final String MODEL = "test-embedding";
+    private static final SecretKey JWT_KEY = Jwts.SIG.HS256.key().build();
+
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("pgvector/pgvector:pg17");
+
+    @DynamicPropertySource
+    static void jwtProperties(DynamicPropertyRegistry registry) {
+        registry.add("jwt.secret", () -> Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()));
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+    @MockitoBean(name = "userScopedChatModel") ChatModel chatModel;
+    @MockitoBean EmbeddingClient embeddingClient;
+
+    @Test
+    void streamsSpoilerSafeSelectionAnswerPersistsScopeMetadataAndReplaysIdempotently() throws Exception {
+        String username = "agent_" + UUID.randomUUID().toString().substring(0, 8);
+        mvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("username", username, "password", "password123"))))
+                .andExpect(status().isOk());
+        String loginBody = mvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("username", username, "password", "password123"))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode loginData = json.readTree(loginBody).path("data");
+        long userId = loginData.path("userId").asLong();
+        String token = loginData.path("token").asText();
+
+        Long bookId = seedBook(userId, "局外人");
+        Long firstChunk = seedChunk(userId, bookId, 0, 1, "第一章", "BODY",
+                "萨拉玛诺老头住在同层，每天牵着老狗出门散步。");
+        seedChunk(userId, bookId, 1, 2, "第二章", "BODY",
+                "今天天气晴朗，我在阳台上看见萨拉玛诺走过街道。");
+        seedChunk(userId, bookId, 2, 3, "第三章", "BODY",
+                "剧透内容：后来萨拉玛诺的老狗彻底失踪了。");
+
+        jdbc.update("""
+                INSERT INTO reader_memory_briefs (user_id, version, content_md, token_count)
+                VALUES (?, 1, '## 显式偏好\n- 回答简明扼要', 20)
+                """, userId);
+
+        AssistantMessage toolCallMsg = AssistantMessage.builder()
+                .content("")
+                .properties(Map.of())
+                .toolCalls(List.of(new ToolCall(
+                        "call-fm", "function", "search_passages",
+                        "{\"query\":\"萨拉玛诺\",\"mode\":\"FIRST_MENTION\"}")))
+                .build();
+        when(chatModel.call(any(Prompt.class)))
+                .thenReturn(new ChatResponse(List.of(new Generation(toolCallMsg))))
+                .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage("done")))));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(
+                new ChatResponse(List.of(new Generation(new AssistantMessage("萨拉玛诺是同层邻居 [C1]")))),
+                new ChatResponse(List.of(new Generation(new AssistantMessage("，绝无虚假引用 [C99]。"))))));
+
+        UUID requestId = UUID.randomUUID();
+        Map<String, Object> payload = Map.of(
+                "requestId", requestId.toString(),
+                "question", "萨拉玛诺是谁？",
+                "intentHint", "WHO_IS_THIS",
+                "scope", Map.of(
+                        "level", "SELECTION",
+                        "bookId", bookId,
+                        "spineIndex", 2,
+                        "spoilerGuard", true,
+                        "pageAnchorExcerpt", "我在阳台上看见萨拉玛诺走过街道",
+                        "selection", Map.of(
+                                "quote", "萨拉玛诺",
+                                "beforeContext", "今天天气晴朗，我在阳台上看见",
+                                "afterContext", "走过街道。")));
+
+        String sseBody = performSse(token, payload);
+        assertThat(sseBody).contains("event:meta");
+        assertThat(sseBody).contains("event:step");
+        assertThat(sseBody).contains("event:context");
+        assertThat(sseBody).contains("event:token");
+        assertThat(sseBody).contains("event:done");
+        assertThat(sseBody).contains("[C1]");
+        assertThat(sseBody).doesNotContain("[C99]");
+        assertThat(sseBody).doesNotContain("彻底失踪");
+
+        // Verify V27 scope columns persisted cleanly on USER message
+        Map<String, Object> msgRow = jdbc.queryForMap("""
+                SELECT scope_level, spoiler_guard, selection_quote
+                FROM chat_messages
+                WHERE user_id = ? AND request_id = ? AND role = 'USER'
+                """, userId, requestId);
+        assertThat(msgRow.get("scope_level")).isEqualTo("SELECTION");
+        assertThat(msgRow.get("spoiler_guard")).isEqualTo(true);
+        assertThat(msgRow.get("selection_quote")).isEqualTo("萨拉玛诺");
+
+        // Verify citation persisted pointing to chunk 0 (firstChunk)
+        Long citedChunkId = jdbc.queryForObject("""
+                SELECT c.chunk_id
+                FROM chat_message_citations c
+                JOIN chat_messages m ON m.id = c.message_id
+                WHERE m.user_id = ? AND m.request_id = ? AND m.role = 'ASSISTANT'
+                """, Long.class, userId, requestId);
+        assertThat(citedChunkId).isEqualTo(firstChunk);
+
+        // Idempotent replay with same requestId does NOT invoke ChatModel again
+        String replayBody = performSse(token, payload);
+        assertThat(replayBody).contains("event:done").contains("[C1]");
+        verify(chatModel, times(2)).call(any(Prompt.class));
+        verify(chatModel, times(1)).stream(any(Prompt.class));
+    }
+
+    private String performSse(String token, Map<String, Object> payload) throws Exception {
+        MvcResult started = mvc.perform(post("/api/agent/stream")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.TEXT_EVENT_STREAM)
+                        .content(json.writeValueAsString(payload)))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        started.getAsyncResult(15000);
+        return mvc.perform(asyncDispatch(started))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+    }
+
+    private Long seedBook(Long ownerId, String title) {
+        String key = UUID.randomUUID().toString().replace("-", "");
+        Long bookId = jdbc.queryForObject("""
+                INSERT INTO books (user_id, title, original_filename, object_key, file_hash, file_size)
+                VALUES (?, ?, ?, ?, ?, 1024) RETURNING id
+                """, Long.class, ownerId, title, title + ".epub", "test/" + key + ".epub", key + key);
+        jdbc.update("""
+                INSERT INTO parse_jobs (user_id, book_id, status, total_chunks, embedding_model, pipeline_version)
+                VALUES (?, ?, 'READY', 3, ?, 'v1')
+                """, ownerId, bookId, MODEL);
+        return bookId;
+    }
+
+    private Long seedChunk(Long ownerId, Long bookId, int chunkIndex, int spineIndex,
+                           String chapterTitle, String sectionRole, String content) throws Exception {
+        float[] vec = new float[1536];
+        vec[0] = 1f;
+        SourceAnchor anchor = new SourceAnchor(chapterTitle, spineIndex, chunkIndex,
+                content.substring(0, Math.min(20, content.length())));
+        return jdbc.queryForObject("""
+                INSERT INTO book_chunks
+                    (user_id, book_id, chunk_index, chapter_title, section_role, anchor_json, content, embedding, embedding_model)
+                VALUES (?, ?, ?, ?, ?, CAST(? AS jsonb), ?, CAST(? AS vector), ?)
+                RETURNING id
+                """, Long.class, ownerId, bookId, chunkIndex, chapterTitle, sectionRole,
+                json.writeValueAsString(anchor), content, json.writeValueAsString(vec), MODEL);
+    }
+}

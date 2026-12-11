@@ -1,0 +1,73 @@
+package com.readingagent.modules.readingagent.controller;
+
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.AiRateLimiter;
+import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
+import com.readingagent.modules.readingagent.service.ReadingAgentStreamService;
+import jakarta.validation.Valid;
+import java.time.DateTimeException;
+import java.time.ZoneId;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+/**
+ * Unified Reading Agent endpoint handling all four reading granularities
+ * ({@code SELECTION}, {@code CHAPTER}, {@code READ_SO_FAR}, {@code WHOLE_BOOK}, {@code LIBRARY}).
+ */
+@RestController
+@RequestMapping("/api/agent")
+public class ReadingAgentController {
+    private final ReadingAgentStreamService streamService;
+    private final Optional<AiRateLimiter> rateLimiter;
+    private final ZoneId defaultZone;
+
+    @Autowired
+    public ReadingAgentController(
+            ReadingAgentStreamService streamService,
+            Optional<AiRateLimiter> rateLimiter,
+            @Value("${reading.default-zone:Asia/Shanghai}") String defaultZone) {
+        this.streamService = streamService;
+        this.rateLimiter = rateLimiter == null ? Optional.empty() : rateLimiter;
+        this.defaultZone = ZoneId.of(defaultZone);
+    }
+
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter stream(
+            @Valid @RequestBody ReadingAgentRequest request,
+            @RequestParam(required = false) String tz) {
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw new BusinessException(401, "Unauthorized");
+        }
+        ZoneId resolvedZone = resolveZone(tz);
+        AiRateLimiter.StreamPermit permit = rateLimiter
+                .map(limiter -> limiter.acquireStream(userId))
+                .orElseGet(AiRateLimiter.StreamPermit::noop);
+        try {
+            return streamService.start(userId, request, resolvedZone, permit::close);
+        } catch (RuntimeException exception) {
+            permit.close();
+            throw exception;
+        }
+    }
+
+    private ZoneId resolveZone(String tz) {
+        if (tz == null || tz.isBlank()) {
+            return defaultZone;
+        }
+        try {
+            return ZoneId.of(tz);
+        } catch (DateTimeException exception) {
+            throw new BusinessException("tz must be a valid IANA time zone");
+        }
+    }
+}
