@@ -224,8 +224,8 @@ async function confirmRemove(): Promise<void> {
           : '在这本书里划线、写批注或读后札记，书中的概念和前后呼应的段落会在这里连起来。' }}
       </p>
     </div>
-    <div v-else-if="graph" class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-      <div class="h-[420px] overflow-hidden rounded border border-[#E5E2DC] bg-[#FCFBF9] sm:h-[540px]">
+    <div v-else-if="graph" class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div class="h-[440px] overflow-hidden rounded border border-[#E5E2DC] bg-[#FCFBF9] sm:h-[580px] lg:h-[calc(100dvh-270px)] lg:min-h-[500px]">
         <KnowledgeGraphCanvas
           ref="canvas"
           :graph="graph"
@@ -236,7 +236,7 @@ async function confirmRemove(): Promise<void> {
         />
       </div>
 
-      <aside class="rounded border border-[#E5E2DC] p-4 text-sm lg:max-h-[540px] lg:overflow-y-auto" aria-live="polite" data-testid="graph-detail">
+      <aside class="rounded border border-[#E5E2DC] p-4 text-sm lg:max-h-[calc(100dvh-270px)] lg:min-h-[500px] lg:overflow-y-auto" aria-live="polite" data-testid="graph-detail">
         <template v-if="selectedNode">
           <p class="text-[10px] tracking-[0.16em] text-[#8C8881]">{{ NODE_TYPE_LABELS[selectedNode.type] }}</p>
           <h3 class="mt-2 font-serif text-base leading-6">{{ selectedNode.label }}</h3>

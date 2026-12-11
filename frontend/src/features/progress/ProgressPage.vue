@@ -29,7 +29,7 @@ function selectTab(tab: ProgressTab): void {
 
 <template>
   <AppShell active="progress">
-    <PageHeader eyebrow="READING PROGRESS" title="阅读进程">今天读什么 · 读了多少 · 读得怎样</PageHeader>
+    <PageHeader eyebrow="READING PROGRESS" title="阅读进程" />
 
     <nav class="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[#E5E2DC] sm:gap-x-7" role="tablist" aria-label="阅读进程">
       <button
@@ -49,7 +49,8 @@ function selectTab(tab: ProgressTab): void {
     </nav>
 
     <KeepAlive>
-      <component :is="activeTab === 'plan' ? PlanPanel : StatsPanel" v-if="activeTab !== 'graph'" />
+      <PlanPanel v-if="activeTab === 'plan'" key="plan" />
+      <StatsPanel v-else-if="activeTab === 'stats'" key="stats" />
     </KeepAlive>
     <GraphView v-if="activeTab === 'graph'" class="mt-6" aria-label="全书架互文图谱" />
   </AppShell>

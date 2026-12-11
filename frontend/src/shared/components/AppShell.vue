@@ -15,7 +15,7 @@ defineProps<{
     <AppSidebar class="max-md:hidden" :active="active" />
     <section class="min-w-0 flex-1 overflow-y-auto">
       <MobileNav class="md:hidden" :active="active" />
-      <div class="mx-auto max-w-[1120px] px-5 py-6 sm:px-8 lg:px-12 lg:py-8">
+      <div class="w-full px-5 py-6 sm:px-8 lg:px-10 lg:py-7">
         <slot />
       </div>
     </section>

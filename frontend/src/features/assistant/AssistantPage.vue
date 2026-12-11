@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowUp, BookOpen, CalendarClock, LoaderCircle, MessageSquarePlus, Sparkles, Square } from 'lucide-vue-next'
+import { ArrowUp, CalendarClock, LoaderCircle, MessageSquarePlus, Sparkles, Square } from 'lucide-vue-next'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -191,8 +191,10 @@ async function send(text = question.value): Promise<void> {
 }
 
 function friendly(error: ApiError): string {
+  if (error.code === 429) return '提问太频繁了，请稍等片刻再试'
   if (error.code === 503) return '还没有配置语言模型，伴读助手暂时不能回答'
   if (error.code === 504) return '回答超时了，换个更具体的问题试试'
+  if (error.code === 500 || error.code === 502) return '伴读助手暂时无法回答，请稍后再试'
   return error.message
 }
 
@@ -235,9 +237,9 @@ onBeforeUnmount(() => controller?.abort())
 
 <template>
   <AppShell active="assistant">
-    <PageHeader eyebrow="COMPANION" title="伴读助手">问问你的书架：读过的书、划过的线、写下的札记</PageHeader>
+    <PageHeader eyebrow="COMPANION" title="伴读助手" />
 
-    <div class="mt-6 grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+    <div class="mt-6 grid gap-6 lg:grid-cols-[248px_minmax(0,1fr)]">
       <aside class="hidden lg:block" aria-label="历史对话">
         <button type="button" class="focus-ring flex h-9 w-full items-center gap-2 rounded border border-[#E5E2DC] px-3 text-xs hover:border-[#1A1918]" @click="newConversation">
           <MessageSquarePlus :size="14" aria-hidden="true" />新对话
@@ -256,7 +258,7 @@ onBeforeUnmount(() => controller?.abort())
         </ul>
       </aside>
 
-      <section class="flex min-h-[560px] flex-col rounded border border-[#E5E2DC]" aria-label="对话">
+      <section class="flex min-h-[560px] flex-col rounded border border-[#E5E2DC] lg:h-[calc(100dvh-160px)]" aria-label="对话">
         <div class="flex items-center justify-between gap-3 border-b border-[#EFECE6] px-4 py-2.5 text-[11px] text-[#8C8881] lg:hidden">
           <select
             v-if="(sessionsQuery.data.value ?? []).length"
@@ -274,12 +276,11 @@ onBeforeUnmount(() => controller?.abort())
           </button>
         </div>
 
-        <div ref="scroller" class="flex-1 space-y-6 overflow-y-auto px-4 py-6 sm:px-6 lg:max-h-[calc(100dvh-280px)]" aria-live="polite">
-          <div v-if="turns.length === 0" class="mx-auto max-w-lg py-8 text-center" data-testid="assistant-welcome">
+        <div ref="scroller" class="flex-1 space-y-6 overflow-y-auto px-5 py-6 sm:px-8" aria-live="polite">
+          <div v-if="turns.length === 0" class="mx-auto max-w-2xl py-12 text-center" data-testid="assistant-welcome">
             <Sparkles :size="22" class="mx-auto text-[#B8894A]" aria-hidden="true" />
             <p class="mt-3 font-serif text-xl">今天想聊哪本书？</p>
-            <p class="mt-2 text-xs leading-5 text-[#7A7770]">伴读助手会翻阅你的划线、札记、书中原文和阅读记录来回答，并标出依据。它可以起草计划调整，但只有你确认后才会生效。</p>
-            <div class="mt-6 grid gap-2 sm:grid-cols-2">
+            <div class="mt-6 grid gap-2.5 sm:grid-cols-2">
               <button
                 v-for="suggestion in SUGGESTIONS"
                 :key="suggestion"
@@ -390,9 +391,6 @@ onBeforeUnmount(() => controller?.abort())
               <ArrowUp :size="16" aria-hidden="true" />
             </button>
           </div>
-          <p class="mt-2 flex items-center gap-1 text-[10px] text-[#9A968F]">
-            <BookOpen :size="11" aria-hidden="true" />想问某一本书的具体内容？在阅读器里打开「伴读助手 · 本书模式」更准确。
-          </p>
         </form>
       </section>
     </div>
