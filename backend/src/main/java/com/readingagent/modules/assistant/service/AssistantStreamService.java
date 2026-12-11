@@ -55,6 +55,7 @@ public class AssistantStreamService {
     private final PlanReplanService replans;
     private final Optional<MemoryService> memoryService;
     private final Optional<AgentTraceRecorder> traceRecorder;
+    private final Optional<AssistantSessionTitleService> titleService;
     private final Executor executor;
     private final long timeoutMs;
 
@@ -65,7 +66,7 @@ public class AssistantStreamService {
             PlanReplanService replans,
             Executor executor,
             long timeoutMs) {
-        this(store, skill, generator, replans, Optional.empty(), Optional.empty(), executor, timeoutMs);
+        this(store, skill, generator, replans, Optional.empty(), Optional.empty(), Optional.empty(), executor, timeoutMs);
     }
 
     @Autowired
@@ -76,6 +77,7 @@ public class AssistantStreamService {
             PlanReplanService replans,
             Optional<MemoryService> memoryService,
             Optional<AgentTraceRecorder> traceRecorder,
+            Optional<AssistantSessionTitleService> titleService,
             @Qualifier("chatStreamExecutor") Executor executor,
             @Value("${chat.stream.timeout-ms:90000}") long timeoutMs) {
         this.store = store;
@@ -84,6 +86,7 @@ public class AssistantStreamService {
         this.replans = replans;
         this.memoryService = memoryService == null ? Optional.empty() : memoryService;
         this.traceRecorder = traceRecorder == null ? Optional.empty() : traceRecorder;
+        this.titleService = titleService == null ? Optional.empty() : titleService;
         this.executor = executor;
         this.timeoutMs = timeoutMs;
     }
@@ -269,6 +272,8 @@ public class AssistantStreamService {
             finishTrace(runId, userId, gathered, "COMPLETED", elapsedMs(runStart), null);
             stream.done(new AssistantAnswerVO(turn.sessionId(), turn.requestId(), filtered.text(),
                     filtered.cited().stream().map(AssistantCitationVO::from).toList(), actions));
+            titleService.ifPresent(service -> service.scheduleAutoTitle(
+                    userId, turn.sessionId(), question, filtered.text()));
             memoryService.ifPresent(service -> {
                 List<Long> bookIds = context.evidence().stream()
                         .map(EvidenceItem::bookId)

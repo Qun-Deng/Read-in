@@ -93,6 +93,9 @@ echo:
 assistant:
   planner:
     timeout-ms: ${ASSISTANT_PLANNER_TIMEOUT_MS:15000}
+  title:
+    enabled: ${ASSISTANT_TITLE_ENABLED:true}
+    timeout-ms: ${ASSISTANT_TITLE_TIMEOUT_MS:10000}
   agent:
     # 伴读助手: StateGraph loop with planning, parallel read-only tools, and bounded reflection.
     max-steps: ${ASSISTANT_AGENT_MAX_STEPS:6}
