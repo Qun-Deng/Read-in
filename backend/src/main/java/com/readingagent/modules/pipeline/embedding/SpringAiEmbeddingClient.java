@@ -1,9 +1,12 @@
 package com.readingagent.modules.pipeline.embedding;
 
+import com.readingagent.modules.ai.resilience.LlmResilienceGuard;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -23,6 +26,7 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
     private final int dimensions;
     private final String queryInstruction;
     private final boolean zeroPad;
+    private final LlmResilienceGuard resilienceGuard;
 
     public SpringAiEmbeddingClient(
             EmbeddingModel embeddingModel,
@@ -30,16 +34,30 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
             @Value("${pipeline.embedding.expected-dimensions}") int dimensions,
             @Value("${pipeline.embedding.query-instruction:}") String queryInstruction,
             @Value("${pipeline.embedding.zero-pad:false}") boolean zeroPad) {
+        this(embeddingModel, modelName, dimensions, queryInstruction, zeroPad, Optional.empty());
+    }
+
+    @Autowired
+    public SpringAiEmbeddingClient(
+            EmbeddingModel embeddingModel,
+            @Value("${pipeline.embedding.model}") String modelName,
+            @Value("${pipeline.embedding.expected-dimensions}") int dimensions,
+            @Value("${pipeline.embedding.query-instruction:}") String queryInstruction,
+            @Value("${pipeline.embedding.zero-pad:false}") boolean zeroPad,
+            Optional<LlmResilienceGuard> resilienceGuard) {
         this.embeddingModel = embeddingModel;
         this.modelName = modelName;
         this.dimensions = dimensions;
         this.queryInstruction = queryInstruction == null ? "" : queryInstruction;
         this.zeroPad = zeroPad;
+        this.resilienceGuard = resilienceGuard == null ? null : resilienceGuard.orElse(null);
     }
 
     @Override
     public List<float[]> embed(List<String> texts) {
-        List<float[]> vectors = embeddingModel.embed(texts);
+        List<float[]> vectors = resilienceGuard != null
+                ? resilienceGuard.executeEmbedding("embedding.batch", () -> embeddingModel.embed(texts))
+                : embeddingModel.embed(texts);
         if (!zeroPad) {
             return vectors;
         }
