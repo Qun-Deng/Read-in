@@ -1,0 +1,171 @@
+package com.readingagent.modules.readingagent.context;
+
+import com.readingagent.modules.assistant.model.EvidenceItem;
+import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
+import com.readingagent.modules.readingagent.model.AgentActionProposal;
+import com.readingagent.modules.retrieval.digest.ChapterDigestVO;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Thread-safe, per-turn evidence store for two-stage evidence hydration:
+ * <ol>
+ *   <li>Tools register full evidence items here and return compact (&le; 60 char) index cards to the LLM
+ *       during the reasoning loop, avoiding multi-turn context bloat.</li>
+ *   <li>Before the final answer stream, {@link GranularContextAssembler} hydrates Top-K full items
+ *       using the stable {@code [C#]}, {@code [N#]}, {@code [R#]} labels assigned here.</li>
+ * </ol>
+ */
+public class EvidenceRegistry {
+    static final int INDEX_CARD_EXCERPT_CHARS = 36;
+
+    public record RegisteredEvidence(
+            EvidenceItem item,
+            Integer chunkIndex,
+            String sectionRole,
+            int registrationOrder) {
+    }
+
+    private final Map<String, RegisteredEvidence> byKey = new LinkedHashMap<>();
+    private final Map<Integer, ChapterDigestVO> digestsBySpine = new LinkedHashMap<>();
+    private final Set<String> facts = new LinkedHashSet<>();
+    private final List<AgentActionProposal> actions = new ArrayList<>();
+    private int chunkCounter = 0;
+    private int noteCounter = 0;
+    private int reflectionCounter = 0;
+    private int sequence = 0;
+
+    public synchronized RegisteredEvidence registerPassage(
+            Long chunkId,
+            Long bookId,
+            String bookTitle,
+            String chapterTitle,
+            String text,
+            Integer spineIndex,
+            Integer chunkIndex,
+            String sectionRole) {
+        if (chunkId == null || text == null || text.isBlank()) {
+            return null;
+        }
+        String key = "PASSAGE:" + chunkId;
+        RegisteredEvidence existing = byKey.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        String label = "C" + (++chunkCounter);
+        EvidenceItem item = new EvidenceItem(
+                label, EvidenceType.PASSAGE, null, null, chunkId,
+                bookId, bookTitle, chapterTitle, text, null, spineIndex);
+        RegisteredEvidence registered = new RegisteredEvidence(item, chunkIndex, sectionRole, ++sequence);
+        byKey.put(key, registered);
+        return registered;
+    }
+
+    public synchronized RegisteredEvidence registerItem(EvidenceItem raw) {
+        if (raw == null || raw.text() == null || raw.text().isBlank()) {
+            return null;
+        }
+        Long refId = switch (raw.type()) {
+            case NOTE -> raw.noteId();
+            case REFLECTION -> raw.reflectionId();
+            case PASSAGE -> raw.chunkId();
+        };
+        if (refId == null) {
+            return null;
+        }
+        String key = raw.type().name() + ":" + refId;
+        RegisteredEvidence existing = byKey.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        String label = switch (raw.type()) {
+            case NOTE -> "N" + (++noteCounter);
+            case REFLECTION -> "R" + (++reflectionCounter);
+            case PASSAGE -> "C" + (++chunkCounter);
+        };
+        EvidenceItem labeled = new EvidenceItem(
+                label, raw.type(), raw.noteId(), raw.reflectionId(), raw.chunkId(),
+                raw.bookId(), raw.bookTitle(), raw.chapterTitle(), raw.text(), raw.cfi(), raw.spineIndex());
+        RegisteredEvidence registered = new RegisteredEvidence(labeled, null, null, ++sequence);
+        byKey.put(key, registered);
+        return registered;
+    }
+
+    public synchronized void addDigest(ChapterDigestVO digest) {
+        if (digest != null) {
+            digestsBySpine.put(digest.spineIndex(), digest);
+        }
+    }
+
+    public synchronized void addFact(String fact) {
+        if (fact != null && !fact.isBlank()) {
+            facts.add(fact.strip());
+        }
+    }
+
+    public synchronized void addFacts(List<String> newFacts) {
+        if (newFacts != null) {
+            newFacts.forEach(this::addFact);
+        }
+    }
+
+    public synchronized void addAction(AgentActionProposal proposal) {
+        if (proposal != null) {
+            actions.add(proposal);
+        }
+    }
+
+    public synchronized List<RegisteredEvidence> allRegistered() {
+        return List.copyOf(byKey.values());
+    }
+
+    public synchronized List<EvidenceItem> allEvidence() {
+        return byKey.values().stream().map(RegisteredEvidence::item).toList();
+    }
+
+    public synchronized List<ChapterDigestVO> chapterDigests() {
+        return digestsBySpine.values().stream()
+                .sorted(java.util.Comparator.comparingInt(ChapterDigestVO::spineIndex))
+                .toList();
+    }
+
+    public synchronized List<String> facts() {
+        return List.copyOf(facts);
+    }
+
+    public synchronized List<AgentActionProposal> actions() {
+        return List.copyOf(actions);
+    }
+
+    public synchronized int evidenceCount() {
+        return byKey.size();
+    }
+
+    /**
+     * Compact (&le; 60 char) index card returned to the LLM inside ToolResponseMessage during
+     * reasoning turns so full passages are hydrated only once for the final answer.
+     */
+    public static String toCompactIndexCard(RegisteredEvidence entry) {
+        if (entry == null) {
+            return "";
+        }
+        EvidenceItem item = entry.item();
+        String book = item.bookTitle() == null || item.bookTitle().isBlank() ? "" : "《" + truncate(item.bookTitle(), 10) + "》";
+        String chapter = item.chapterTitle() == null || item.chapterTitle().isBlank() ? "" : "·" + truncate(item.chapterTitle(), 10);
+        String flat = item.text() == null ? "" : item.text().replaceAll("\\s+", " ").strip();
+        String snippet = truncate(flat, INDEX_CARD_EXCERPT_CHARS);
+        String card = "[" + item.label() + "] " + book + chapter + " \"" + snippet + "\"";
+        return card.length() <= 60 ? card : card.substring(0, 59) + "…";
+    }
+
+    private static String truncate(String text, int maxChars) {
+        if (text == null || text.length() <= maxChars) {
+            return text == null ? "" : text;
+        }
+        return text.substring(0, Math.max(1, maxChars - 1)) + "…";
+    }
+}
