@@ -73,4 +73,20 @@ describe('HighlightPopover', () => {
     }))
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
+
+  it('opens the ask-agent panel and emits a quick WHO_IS_THIS selection ask request', async () => {
+    const wrapper = mountPopover()
+    await wrapper.get('[data-testid="highlight-ask-trigger"]').trigger('click')
+    expect(wrapper.find('[data-testid="highlight-ask-panel"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="highlight-ask-who"]').trigger('click')
+    const emitted = wrapper.emitted('ask')
+    expect(emitted).toHaveLength(1)
+    expect(emitted![0]![0]).toEqual(expect.objectContaining({
+      selection,
+      intentHint: 'WHO_IS_THIS',
+      autoSend: true,
+    }))
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
 })

@@ -181,25 +181,31 @@ test('continues a book conversation and jumps from a citation', async ({ page },
       },
     },
   }))
-  await page.route('**/api/books/7/chat/stream', route => {
+  await page.route('**/api/agent/stream**', route => {
     const body = route.request().postDataJSON()
     requestBodies.push(body)
     const result = {
       sessionId: 33,
       requestId: body.requestId,
-      answer: '雨声把时间变成了可感知的节奏。[C1]',
+      scopeLevel: body.scope?.level ?? 'READ_SO_FAR',
+      spoilerGuard: body.scope?.spoilerGuard ?? true,
+      content: '雨声把时间变成了可感知的节奏。[C1]',
       citations: [{
         label: 'C1',
-        chunkId: 94,
+        type: 'PASSAGE',
+        refId: 94,
+        bookId: 7,
+        bookTitle: '窗边的时间',
         chapterTitle: '第二章 雨声',
         spineIndex: 2,
-        chunkIndex: 5,
+        cfi: null,
         excerpt: '雨声成了新的刻度。',
       }],
+      actions: [],
     }
     return route.fulfill({
       contentType: 'text/event-stream',
-      body: `event:meta\ndata:{"sessionId":33,"requestId":"${body.requestId}"}\n\n`
+      body: `event:meta\ndata:{"sessionId":33,"requestId":"${body.requestId}","scopeLevel":"READ_SO_FAR","spoilerGuard":true}\n\n`
         + 'event:token\ndata:{"text":"雨声把"}\n\n'
         + `event:done\ndata:${JSON.stringify(result)}\n\n`,
     })
@@ -208,6 +214,7 @@ test('continues a book conversation and jumps from a citation', async ({ page },
   await page.getByRole('button', { name: '伴读助手' }).click({ timeout: 12000 })
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('时间来自记忆与雨声')
+  await expect(dialog.getByTestId('spoiler-guard-badge')).toBeVisible()
   await dialog.getByPlaceholder('向这本书提问').fill('这两处写法有什么联系？')
   await dialog.getByRole('button', { name: '发送' }).click()
   await expect(dialog).toContainText('雨声把时间变成了可感知的节奏')
@@ -215,6 +222,11 @@ test('continues a book conversation and jumps from a citation', async ({ page },
     sessionId: 33,
     requestId: expect.any(String),
     question: '这两处写法有什么联系？',
+    scope: expect.objectContaining({
+      level: 'READ_SO_FAR',
+      bookId: 7,
+      spoilerGuard: true,
+    }),
   })])
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await page.screenshot({ path: info.outputPath('book-chat.png'), scale: 'css' })

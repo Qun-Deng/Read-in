@@ -277,6 +277,7 @@ function toDisplayCitations(citations: AssistantCitation[]): CitationDisplay[] {
 }
 
 function citationsForMessage(message: ChatMessageDetail): CitationDisplay[] {
+  if (message.role !== 'ASSISTANT') return []
   const enriched = messageCitationsMeta.value[message.requestId]
   if (enriched) return enriched
   return message.citations.map((item) => ({
@@ -578,7 +579,7 @@ onBeforeUnmount(() => active.value?.abort())
           </div>
 
           <div
-            v-for="(action, idx) in messageActions[message.requestId] ?? []"
+            v-for="(action, idx) in (message.role === 'ASSISTANT' ? (messageActions[message.requestId] ?? []) : [])"
             :key="`${message.requestId}-${action.type}-${action.proposalId ?? idx}`"
             class="mt-3 rounded border border-[#E8D9BF] bg-[#FBF6EC] p-3 text-left"
             data-testid="book-agent-proposal"

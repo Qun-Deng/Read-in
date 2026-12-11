@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { apiRequest, http } from '@/shared/api/http'
+import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
 import BookChatPanel from './BookChatPanel.vue'
 
 vi.mock('@/shared/api/http', () => ({
@@ -20,12 +21,20 @@ function responseStream(body: string): ReadableStream<Uint8Array> {
   })
 }
 
-function mountPanel(parseStatus: 'READY' | 'INDEXING' = 'READY') {
+function mountPanel(
+  parseStatus: 'READY' | 'INDEXING' = 'READY',
+  extraProps: {
+    spineIndex?: number
+    chapterFraction?: number
+    pageAnchorExcerpt?: string
+    selectionAsk?: SelectionAskRequest | null
+  } = {},
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   return mount(BookChatPanel, {
-    props: { bookId: 7, parseStatus },
+    props: { bookId: 7, parseStatus, ...extraProps },
     global: {
       plugins: [[VueQueryPlugin, { queryClient }]],
     },
@@ -96,7 +105,7 @@ describe('BookChatPanel', () => {
     expect(wrapper.emitted('jump')).toEqual([[2]])
   })
 
-  it('streams a new conversation and submits only question context', async () => {
+  it('streams a new conversation via /agent/stream with default READ_SO_FAR spoiler-safe scope', async () => {
     vi.mocked(apiRequest).mockImplementation(async (config) => {
       if (config.url === '/books/7/chat/sessions') return []
       if (config.url === '/books/7/chat/sessions/11') {
@@ -112,30 +121,128 @@ describe('BookChatPanel', () => {
     })
     vi.mocked(http.post).mockResolvedValue({
       data: responseStream(
-        'event:meta\ndata:{"sessionId":11,"requestId":"request-1"}\n\n'
+        'event:meta\ndata:{"sessionId":11,"requestId":"request-1","scopeLevel":"READ_SO_FAR","spoilerGuard":true}\n\n'
         + 'event:token\ndata:{"text":"回答"}\n\n'
-        + 'event:done\ndata:{"sessionId":11,"requestId":"request-1","answer":"回答 [C1]","citations":[{"label":"C1","chunkId":3,"chapterTitle":"第二章","spineIndex":2,"chunkIndex":4,"excerpt":"原文"}]}\n\n',
+        + 'event:done\ndata:{"sessionId":11,"requestId":"request-1","scopeLevel":"READ_SO_FAR","spoilerGuard":true,"content":"回答 [C1]","citations":[{"label":"C1","type":"PASSAGE","refId":3,"bookId":7,"bookTitle":"时间之书","chapterTitle":"第二章","spineIndex":2,"cfi":null,"excerpt":"原文"}],"actions":[]}\n\n',
       ),
     })
 
-    const wrapper = mountPanel()
+    const wrapper = mountPanel('READY', {
+      spineIndex: 2,
+      chapterFraction: 0.45,
+      pageAnchorExcerpt: '本页锚点文本',
+    })
     await flushPromises()
+    expect(wrapper.find('[data-testid="spoiler-guard-badge"]').exists()).toBe(true)
+
     await wrapper.get('textarea').setValue('这本书讲了什么？')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     await flushPromises()
 
-    const request = vi.mocked(http.post).mock.calls[0]
-    expect(request[0]).toBe('/books/7/chat/stream')
+    const request = vi.mocked(http.post).mock.calls[0]!
+    expect(request[0]).toBe('/agent/stream')
     expect(request[1]).toEqual(expect.objectContaining({
       requestId: expect.any(String),
       question: '这本书讲了什么？',
+      scope: expect.objectContaining({
+        level: 'READ_SO_FAR',
+        bookId: 7,
+        spineIndex: 2,
+        spoilerGuard: true,
+        chapterFraction: 0.45,
+        pageAnchorExcerpt: '本页锚点文本',
+      }),
     }))
     expect(request[1]).not.toHaveProperty('userId')
     await vi.waitFor(() => {
       expect(wrapper.text()).toContain('回答 [C1]')
       expect(wrapper.text()).toContain('原文')
     })
+  })
+
+  it('auto-submits a SELECTION scope turn when opened from HighlightPopover ask-agent', async () => {
+    vi.mocked(apiRequest).mockResolvedValue([])
+    vi.mocked(http.post).mockResolvedValue({
+      data: responseStream(
+        'event:done\ndata:{"sessionId":12,"requestId":"req-sel","scopeLevel":"SELECTION","spoilerGuard":true,"content":"丹尼斯是前文提到的飞行教官。","citations":[],"actions":[{"type":"SAVE_ANNOTATION","proposalId":null,"summary":"保存人物说明批注"}]}\n\n',
+      ),
+    })
+
+    const wrapper = mountPanel('READY', {
+      spineIndex: 4,
+      selectionAsk: {
+        selection: {
+          cfiRange: 'epubcfi(/6/8!/4/2:0,/6/8!/4/2:6)',
+          quoteText: '丹尼斯',
+          chapterTitle: '第四章',
+          beforeContext: '上文内容',
+          afterContext: '下文内容',
+          x: 100,
+          y: 100,
+          width: 40,
+          height: 20,
+        },
+        question: '「丹尼斯」是谁？',
+        intentHint: 'WHO_IS_THIS',
+        autoSend: true,
+      },
+    })
+    await flushPromises()
+    await flushPromises()
+
+    expect(http.post).toHaveBeenCalledWith(
+      '/agent/stream',
+      expect.objectContaining({
+        question: '「丹尼斯」是谁？',
+        intentHint: 'WHO_IS_THIS',
+        scope: expect.objectContaining({
+          level: 'SELECTION',
+          bookId: 7,
+          spoilerGuard: true,
+          selection: expect.objectContaining({
+            quote: '丹尼斯',
+            beforeContext: '上文内容',
+            afterContext: '下文内容',
+          }),
+        }),
+      }),
+      expect.anything(),
+    )
+    expect(wrapper.emitted('consumeSelectionAsk')).toHaveLength(1)
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('丹尼斯是前文提到的飞行教官。')
+      expect(wrapper.get('[data-testid="book-agent-proposal"]').text()).toContain('保存人物说明批注')
+    })
+  })
+
+  it('switches scope to WHOLE_BOOK with spoilerGuard=false', async () => {
+    vi.mocked(apiRequest).mockResolvedValue([])
+    vi.mocked(http.post).mockResolvedValue({
+      data: responseStream(
+        'event:done\ndata:{"sessionId":11,"requestId":"r1","scopeLevel":"WHOLE_BOOK","spoilerGuard":false,"content":"全书总结","citations":[],"actions":[]}\n\n',
+      ),
+    })
+
+    const wrapper = mountPanel('READY', { spineIndex: 2 })
+    await flushPromises()
+    await wrapper.get('[data-testid="book-scope-switcher"]').findAll('button').find(b => b.text() === '整本书')!.trigger('click')
+    expect(wrapper.find('[data-testid="spoiler-guard-badge"]').exists()).toBe(false)
+
+    await wrapper.get('textarea').setValue('全书结构如何？')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(http.post).toHaveBeenCalledWith(
+      '/agent/stream',
+      expect.objectContaining({
+        scope: expect.objectContaining({
+          level: 'WHOLE_BOOK',
+          spoilerGuard: false,
+        }),
+      }),
+      expect.anything(),
+    )
   })
 
   it('retries a failed stream with the same request id', async () => {
@@ -164,7 +271,7 @@ describe('BookChatPanel', () => {
         requestIds.push((body as { requestId: string }).requestId)
         return {
           data: responseStream(
-            'event:done\ndata:{"sessionId":11,"requestId":"request-1","answer":"重试成功","citations":[]}\n\n',
+            'event:done\ndata:{"sessionId":11,"requestId":"request-1","scopeLevel":"READ_SO_FAR","spoilerGuard":true,"content":"重试成功","citations":[],"actions":[]}\n\n',
           ),
         }
       })
