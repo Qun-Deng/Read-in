@@ -41,23 +41,67 @@ public class ReaderMemoryRepository {
         return jdbc.query("""
                 SELECT id, memory_type, content, source_session_id, book_ids, salience, last_accessed_at, created_at
                 FROM reader_memories
-                WHERE user_id = ? AND status = 'ACTIVE'
+                WHERE user_id = ? AND status = 'ACTIVE' AND valid_until IS NULL
                 ORDER BY updated_at DESC, id DESC
                 LIMIT ?
                 """, (rs, i) -> mapMemory(rs), userId, bounded);
     }
 
     public List<ReaderMemoryVO> recall(long userId, String query, String embeddingLiteral, int limit) {
+        return recall(userId, query, embeddingLiteral, null, limit);
+    }
+
+    public List<ReaderMemoryVO> recall(
+            long userId, String query, String embeddingLiteral, Long activeBookId, int limit) {
+        List<ReaderMemoryVO> recalled = searchActive(userId, query, embeddingLiteral, activeBookId, limit);
+        if (!recalled.isEmpty()) {
+            List<Long> ids = recalled.stream().map(ReaderMemoryVO::id).toList();
+            jdbc.update("""
+                    UPDATE reader_memories
+                    SET last_accessed_at = now()
+                    WHERE user_id = ? AND id = ANY(?)
+                    """, userId, ids.toArray(Long[]::new));
+        }
+        return recalled;
+    }
+
+    /**
+     * Read-only Top-K similarity search over currently valid active memories for Mem0 4-state
+     * resolution (does not mutate {@code last_accessed_at}).
+     */
+    public List<ReaderMemoryVO> findSimilarActive(
+            long userId, String query, String embeddingLiteral, int limit) {
+        return searchActive(userId, query, embeddingLiteral, null, limit);
+    }
+
+    private List<ReaderMemoryVO> searchActive(
+            long userId, String query, String embeddingLiteral, Long activeBookId, int limit) {
         if (query == null || query.isBlank()) {
             return List.of();
         }
         int bounded = Math.max(1, Math.min(limit, 10));
-        List<ReaderMemoryVO> recalled;
         if (embeddingLiteral != null && !embeddingLiteral.isBlank()) {
-            recalled = jdbc.query("""
+            if (activeBookId != null) {
+                return jdbc.query("""
+                        SELECT id, memory_type, content, source_session_id, book_ids, salience, last_accessed_at, created_at
+                        FROM reader_memories
+                        WHERE user_id = ? AND status = 'ACTIVE' AND valid_until IS NULL
+                        ORDER BY (
+                            (
+                                CASE WHEN embedding IS NOT NULL
+                                     THEN GREATEST(0.0, 1.0 - (embedding <=> CAST(? AS vector))) * 0.65
+                                     ELSE word_similarity(lower(?), lower(content)) * 0.65 END
+                                + exp(-GREATEST(0.0, EXTRACT(EPOCH FROM (now() - COALESCE(last_accessed_at, created_at)))) / 5184000.0) * 0.20
+                                + CASE WHEN ? = ANY(book_ids) THEN 0.15 ELSE 0.0 END
+                            ) * salience::double precision
+                        ) DESC, id DESC
+                        LIMIT ?
+                        """, (rs, i) -> mapMemory(rs), userId, embeddingLiteral, query.trim(), activeBookId, bounded);
+            }
+            return jdbc.query("""
                     SELECT id, memory_type, content, source_session_id, book_ids, salience, last_accessed_at, created_at
                     FROM reader_memories
-                    WHERE user_id = ? AND status = 'ACTIVE'
+                    WHERE user_id = ? AND status = 'ACTIVE' AND valid_until IS NULL
                     ORDER BY (
                         (
                             CASE WHEN embedding IS NOT NULL
@@ -70,42 +114,35 @@ public class ReaderMemoryRepository {
                     ) DESC, id DESC
                     LIMIT ?
                     """, (rs, i) -> mapMemory(rs), userId, embeddingLiteral, query.trim(), bounded);
-        } else {
-            Instant now = Instant.now();
-            List<ReaderMemoryVO> active = listActive(userId, 100);
-            record Scored(ReaderMemoryVO memory, double score) {
-            }
-            recalled = active.stream()
-                    .map(memory -> {
-                        double lexical = Math.max(
-                                TextSimilarity.score(query, memory.content()),
-                                TextSimilarity.score(memory.content(), query));
-                        if (lexical < 0.08) {
-                            return new Scored(memory, 0.0);
-                        }
-                        OffsetDateTime refTime = memory.lastAccessedAt() != null
-                                ? memory.lastAccessedAt() : memory.createdAt();
-                        double ageSeconds = refTime == null ? 0.0
-                                : Math.max(0.0, Duration.between(refTime.toInstant(), now).toSeconds());
-                        double decay = Math.exp(-ageSeconds / 5184000.0);
-                        double salience = memory.salience() == null ? 0.7 : memory.salience().doubleValue();
-                        return new Scored(memory, lexical * salience * decay);
-                    })
-                    .filter(item -> item.score() > 0.0)
-                    .sorted(Comparator.comparingDouble(Scored::score).reversed())
-                    .limit(bounded)
-                    .map(Scored::memory)
-                    .toList();
         }
-        if (!recalled.isEmpty()) {
-            List<Long> ids = recalled.stream().map(ReaderMemoryVO::id).toList();
-            jdbc.update("""
-                    UPDATE reader_memories
-                    SET last_accessed_at = now()
-                    WHERE user_id = ? AND id = ANY(?)
-                    """, userId, ids.toArray(Long[]::new));
+        Instant now = Instant.now();
+        List<ReaderMemoryVO> active = listActive(userId, 100);
+        record Scored(ReaderMemoryVO memory, double score) {
         }
-        return recalled;
+        return active.stream()
+                .map(memory -> {
+                    double lexical = Math.max(
+                            TextSimilarity.score(query, memory.content()),
+                            TextSimilarity.score(memory.content(), query));
+                    boolean sameBook = activeBookId != null && memory.bookIds() != null
+                            && memory.bookIds().contains(activeBookId);
+                    if (lexical < 0.08 && !sameBook) {
+                        return new Scored(memory, 0.0);
+                    }
+                    OffsetDateTime refTime = memory.lastAccessedAt() != null
+                            ? memory.lastAccessedAt() : memory.createdAt();
+                    double ageSeconds = refTime == null ? 0.0
+                            : Math.max(0.0, Duration.between(refTime.toInstant(), now).toSeconds());
+                    double decay = Math.exp(-ageSeconds / 5184000.0);
+                    double salience = memory.salience() == null ? 0.7 : memory.salience().doubleValue();
+                    double combined = (lexical * 0.65 + decay * 0.20 + (sameBook ? 0.15 : 0.0)) * salience;
+                    return new Scored(memory, combined);
+                })
+                .filter(item -> item.score() > 0.0)
+                .sorted(Comparator.comparingDouble(Scored::score).reversed())
+                .limit(bounded)
+                .map(Scored::memory)
+                .toList();
     }
 
     public Long insert(
@@ -118,7 +155,8 @@ public class ReaderMemoryRepository {
             double salience) {
         Long duplicate = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM reader_memories
-                WHERE user_id = ? AND status = 'ACTIVE' AND lower(btrim(content)) = lower(btrim(?))
+                WHERE user_id = ? AND status = 'ACTIVE' AND valid_until IS NULL
+                  AND lower(btrim(content)) = lower(btrim(?))
                 """, Long.class, userId, content);
         if (duplicate != null && duplicate > 0) {
             return null;
@@ -136,11 +174,28 @@ public class ReaderMemoryRepository {
                 booksArray, embeddingLiteral, clampedSalience);
     }
 
+    /**
+     * Non-destructive Zep-style temporal supersession: marks the old memory with {@code valid_until}
+     * and {@code superseded_by} so evolution history is preserved while active recall sees only the latest version.
+     */
+    public boolean supersede(long userId, long oldMemoryId, long newMemoryId) {
+        int updated = jdbc.update("""
+                UPDATE reader_memories
+                SET valid_until = CURRENT_TIMESTAMP,
+                    superseded_by = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND user_id = ? AND status = 'ACTIVE' AND valid_until IS NULL
+                """, newMemoryId, oldMemoryId, userId);
+        return updated > 0;
+    }
+
     public boolean forget(long userId, long memoryId) {
         int updated = jdbc.update("""
                 UPDATE reader_memories
-                SET status = 'FORGOTTEN', updated_at = now()
-                WHERE id = ? AND user_id = ? AND status = 'ACTIVE'
+                SET status = 'FORGOTTEN',
+                    valid_until = COALESCE(valid_until, CURRENT_TIMESTAMP),
+                    updated_at = now()
+                WHERE id = ? AND user_id = ? AND status = 'ACTIVE' AND valid_until IS NULL
                 """, memoryId, userId);
         return updated > 0;
     }

@@ -181,7 +181,7 @@ public class ReadingAgentEngine {
         String profileGuidance = memoryBriefMd != null ? null : loadProfileGuidanceSafe(scope.userId());
         MemoryService.MemorySnapshot memory = scope.level() == ScopeLevel.SELECTION
                 ? MemoryService.MemorySnapshot.empty()
-                : memoryService.map(svc -> svc.loadForTurn(scope.userId(), sessionId, request.question()))
+                : memoryService.map(svc -> svc.loadForTurn(scope.userId(), sessionId, request.question(), scope.bookId()))
                         .orElseGet(MemoryService.MemorySnapshot::empty);
         emitStep(steps, stepCounter, listener, NODE_RESOLVE_SCOPE,
                 "作用域 %s%s".formatted(scope.level().name(), scope.spoilerGuard() ? "（防剧透）" : ""),

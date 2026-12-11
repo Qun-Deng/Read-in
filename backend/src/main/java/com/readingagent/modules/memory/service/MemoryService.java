@@ -5,10 +5,15 @@ import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.cache.QueryEmbeddingCache;
 import com.readingagent.modules.memory.model.ReaderMemoryVO;
 import com.readingagent.modules.memory.repository.ReaderMemoryRepository;
+import com.readingagent.modules.memory.service.MemoryConsolidator.ExtractedMemory;
+import com.readingagent.modules.memory.service.MemoryConsolidator.MemoryOperation;
+import com.readingagent.modules.memory.service.MemoryConsolidator.ResolutionDecision;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +25,8 @@ import org.springframework.stereotype.Service;
 public class MemoryService {
     private static final Logger log = LoggerFactory.getLogger(MemoryService.class);
     private static final int DEFAULT_RECALL_LIMIT = 3;
+    private static final int MEM0_CANDIDATE_LIMIT = 5;
+    private static final int DREAMING_REFRESH_THRESHOLD = 5;
     private static final int VECTOR_DIMENSIONS = 1536;
 
     public record MemorySnapshot(String rollingSummary, List<String> episodicMemories) {
@@ -34,6 +41,8 @@ public class MemoryService {
     private final Executor executor;
     private final boolean consolidationEnabled;
     private final QueryEmbeddingCache queryEmbeddingCache;
+    private final ReaderMemoryBriefService briefService;
+    private final ConcurrentHashMap<Long, AtomicInteger> pendingBriefMutations = new ConcurrentHashMap<>();
 
     public MemoryService(
             ReaderMemoryRepository repository,
@@ -41,7 +50,19 @@ public class MemoryService {
             Optional<EmbeddingClient> embeddingClient,
             @Qualifier("chatStreamExecutor") Executor executor,
             @Value("${memory.consolidation.enabled:true}") boolean consolidationEnabled) {
-        this(repository, consolidator, embeddingClient, executor, consolidationEnabled, Optional.empty());
+        this(repository, consolidator, embeddingClient, executor, consolidationEnabled,
+                Optional.empty(), Optional.empty());
+    }
+
+    public MemoryService(
+            ReaderMemoryRepository repository,
+            MemoryConsolidator consolidator,
+            Optional<EmbeddingClient> embeddingClient,
+            @Qualifier("chatStreamExecutor") Executor executor,
+            @Value("${memory.consolidation.enabled:true}") boolean consolidationEnabled,
+            Optional<QueryEmbeddingCache> queryEmbeddingCache) {
+        this(repository, consolidator, embeddingClient, executor, consolidationEnabled,
+                queryEmbeddingCache, Optional.empty());
     }
 
     @Autowired
@@ -51,23 +72,30 @@ public class MemoryService {
             Optional<EmbeddingClient> embeddingClient,
             @Qualifier("chatStreamExecutor") Executor executor,
             @Value("${memory.consolidation.enabled:true}") boolean consolidationEnabled,
-            Optional<QueryEmbeddingCache> queryEmbeddingCache) {
+            Optional<QueryEmbeddingCache> queryEmbeddingCache,
+            Optional<ReaderMemoryBriefService> briefService) {
         this.repository = repository;
         this.consolidator = consolidator;
         this.embeddingClient = embeddingClient;
         this.executor = executor;
         this.consolidationEnabled = consolidationEnabled;
         this.queryEmbeddingCache = queryEmbeddingCache == null ? null : queryEmbeddingCache.orElse(null);
+        this.briefService = briefService == null ? null : briefService.orElse(null);
     }
 
     public MemorySnapshot loadForTurn(long userId, long sessionId, String question) {
+        return loadForTurn(userId, sessionId, question, null);
+    }
+
+    public MemorySnapshot loadForTurn(long userId, long sessionId, String question, Long activeBookId) {
         try {
             String summary = repository.findSessionSummary(userId, sessionId)
                     .map(ReaderMemoryRepository.SessionSummary::summary)
                     .filter(s -> s != null && !s.isBlank())
                     .orElse(null);
             String queryVector = embedQuerySafe(question);
-            List<String> memories = repository.recall(userId, question, queryVector, DEFAULT_RECALL_LIMIT).stream()
+            List<String> memories = repository.recall(userId, question, queryVector, activeBookId, DEFAULT_RECALL_LIMIT)
+                    .stream()
                     .map(m -> "[%s] %s".formatted(m.type().name(), m.content()))
                     .toList();
             return new MemorySnapshot(summary, memories);
@@ -111,18 +139,85 @@ public class MemoryService {
         var existing = repository.findSessionSummary(userId, sessionId)
                 .orElse(new ReaderMemoryRepository.SessionSummary(null, null));
         var overflow = repository.findOverflowMessages(userId, sessionId, keepRecentMessages, existing.throughMessageId());
+        int mutations = 0;
         if (!overflow.isEmpty()) {
-            consolidator.summarizeConversation(
-                    existing.summary(),
-                    overflow.stream().map(ReaderMemoryRepository.IndexedHistoryMessage::toHistoryMessage).toList())
+            var overflowHistory = overflow.stream()
+                    .map(ReaderMemoryRepository.IndexedHistoryMessage::toHistoryMessage)
+                    .toList();
+            // Pre-Compaction Flush: rescue durable insights BEFORE truncating messages into rolling_summary.
+            List<ExtractedMemory> flushed = consolidator.flushBeforeCompaction(overflowHistory, bookTitles);
+            if (flushed != null) {
+                for (ExtractedMemory item : flushed) {
+                    if (applyMem0Resolution(userId, sessionId, bookIds, item)) {
+                        mutations++;
+                    }
+                }
+            }
+            consolidator.summarizeConversation(existing.summary(), overflowHistory)
                     .ifPresent(summary -> repository.saveSessionSummary(
                             userId, sessionId, summary, overflow.getLast().id()));
         }
-        consolidator.extractEpisodicMemory(question, answer, bookTitles).ifPresent(extracted -> {
-            String vector = embedDocumentSafe(extracted.content());
-            repository.insert(userId, extracted.type(), extracted.content(),
-                    sessionId, bookIds, vector, extracted.salience());
-        });
+        Optional<ExtractedMemory> extracted = consolidator.extractEpisodicMemory(question, answer, bookTitles);
+        if (extracted.isPresent() && applyMem0Resolution(userId, sessionId, bookIds, extracted.get())) {
+            mutations++;
+        }
+        if (mutations > 0 && briefService != null) {
+            int count = pendingBriefMutations
+                    .computeIfAbsent(userId, ignored -> new AtomicInteger(0))
+                    .addAndGet(mutations);
+            if (count >= DREAMING_REFRESH_THRESHOLD) {
+                pendingBriefMutations.get(userId).set(0);
+                try {
+                    briefService.refreshForUser(userId);
+                } catch (RuntimeException exception) {
+                    log.debug("Background MEMORY.md dreaming refresh skipped: {}", exception.getMessage());
+                }
+            }
+        }
+    }
+
+    /**
+     * Applies Mem0 4-state reconciliation (ADD / UPDATE with non-destructive temporal supersession /
+     * DELETE / NOOP) against Top-5 similar active memories.
+     */
+    public boolean applyMem0Resolution(
+            long userId,
+            Long sessionId,
+            List<Long> bookIds,
+            ExtractedMemory candidate) {
+        if (candidate == null || candidate.content() == null || candidate.content().isBlank()) {
+            return false;
+        }
+        String candidateVector = embedDocumentSafe(candidate.content());
+        List<ReaderMemoryVO> similar = repository.findSimilarActive(
+                userId, candidate.content(), candidateVector, MEM0_CANDIDATE_LIMIT);
+        ResolutionDecision rawDecision = consolidator.resolveOperation(candidate, similar);
+        ResolutionDecision decision = rawDecision != null && rawDecision.operation() != null
+                ? rawDecision
+                : new ResolutionDecision(MemoryOperation.ADD, null, candidate.content(), candidate.salience());
+        if (decision.operation() == MemoryOperation.NOOP) {
+            return false;
+        }
+        return switch (decision.operation()) {
+            case ADD -> {
+                String content = decision.content() != null && !decision.content().isBlank()
+                        ? decision.content() : candidate.content();
+                String vec = content.equals(candidate.content()) ? candidateVector : embedDocumentSafe(content);
+                yield repository.insert(userId, candidate.type(), content, sessionId, bookIds, vec, decision.salience()) != null;
+            }
+            case UPDATE -> {
+                String merged = decision.content() != null && !decision.content().isBlank()
+                        ? decision.content() : candidate.content();
+                String vec = merged.equals(candidate.content()) ? candidateVector : embedDocumentSafe(merged);
+                Long newId = repository.insert(userId, candidate.type(), merged, sessionId, bookIds, vec, decision.salience());
+                if (newId != null && decision.targetMemoryId() != null) {
+                    repository.supersede(userId, decision.targetMemoryId(), newId);
+                }
+                yield newId != null;
+            }
+            case DELETE -> decision.targetMemoryId() != null && repository.forget(userId, decision.targetMemoryId());
+            case NOOP -> false;
+        };
     }
 
     public List<ReaderMemoryVO> listActive() {
