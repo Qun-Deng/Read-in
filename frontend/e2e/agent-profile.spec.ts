@@ -113,6 +113,12 @@ test('manages preferences in settings and creates an active reading plan', async
   await page.route('**/api/auth/me', route => route.fulfill({
     json: { code: 200, message: 'ok', data: { userId: 7, username: 'reader' } },
   }))
+  await page.route('**/api/settings/deepseek', route => route.fulfill({
+    json: { code: 200, message: 'ok', data: { enabled: false, model: 'deepseek-flash', keySuffix: null } },
+  }))
+  await page.route('**/api/memories', route => route.fulfill({
+    json: { code: 200, message: 'ok', data: [] },
+  }))
   await page.route('**/api/profile', route => route.fulfill({
     json: { code: 200, message: 'ok', data: profile },
   }))

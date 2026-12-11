@@ -8,11 +8,14 @@ import com.readingagent.modules.assistant.model.ToolResult;
 import com.readingagent.modules.echo.tool.CrossBookChunkSearchInput;
 import com.readingagent.modules.echo.tool.CrossBookChunkSearchTool;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-/** Passages from every indexed book, by vector similarity. Without an embedding model it finds nothing. */
+/** Passages from every indexed book, with graceful degradation when embedding search is unavailable. */
 @Component
 public class LibraryPassageSearchTool implements ReadOnlyAgentTool<LibraryPassageSearchTool.Input, ToolResult> {
+    private static final Logger log = LoggerFactory.getLogger(LibraryPassageSearchTool.class);
 
     public record Input(String query, int limit) {
     }
@@ -36,6 +39,9 @@ public class LibraryPassageSearchTool implements ReadOnlyAgentTool<LibraryPassag
                 return ToolResult.empty();
             }
             throw exception;
+        } catch (RuntimeException exception) {
+            log.warn("Library passage search degraded cleanly: {}", exception.getClass().getSimpleName());
+            return ToolResult.empty();
         }
     }
 }

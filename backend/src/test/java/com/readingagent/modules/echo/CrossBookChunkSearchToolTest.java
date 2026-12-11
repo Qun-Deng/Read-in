@@ -3,6 +3,7 @@ package com.readingagent.modules.echo;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.agent.tool.CrossBookChunkRow;
 import com.readingagent.modules.echo.tool.CrossBookChunkSearchInput;
 import com.readingagent.modules.echo.tool.CrossBookChunkSearchTool;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
@@ -59,6 +60,25 @@ class CrossBookChunkSearchToolTest {
         assertThatThrownBy(() -> unavailable.execute(input))
                 .isInstanceOfSatisfying(BusinessException.class,
                         exception -> assertThat(exception.getCode()).isEqualTo(503));
+    }
+
+    @Test
+    void fallsBackToLexicalSearchWhenEmbeddingProviderFails() {
+        UserContext.setUserId(7L);
+        when(embeddingClient.embed(anyList())).thenThrow(new RuntimeException("HTTP 404 Not Found"));
+        when(chunkMapper.retrieveCrossBookLexical(7L, 11L, "feedback loops", 6)).thenReturn(List.of(
+                new CrossBookChunkRow(
+                        99L,
+                        22L,
+                        "Thinking in Systems",
+                        "Feedback loops stabilize systems.",
+                        "{\"spineIndex\":1,\"chapterTitle\":\"Ch1\",\"chunkIndex\":0,\"excerpt\":\"Feedback loops\"}")));
+
+        var results = tool.execute(input);
+
+        assertThat(results).hasSize(1);
+        assertThat(results.getFirst().chunkId()).isEqualTo(99L);
+        assertThat(results.getFirst().bookTitle()).isEqualTo("Thinking in Systems");
     }
 
     private float[] vector(float first) {

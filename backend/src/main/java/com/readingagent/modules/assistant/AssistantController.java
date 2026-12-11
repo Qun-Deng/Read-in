@@ -63,11 +63,7 @@ public class AssistantController {
                 .map(limiter -> limiter.acquireStream(userId))
                 .orElseGet(AiRateLimiter.StreamPermit::noop);
         try {
-            SseEmitter emitter = streamService.start(userId, request, resolvedZone);
-            emitter.onCompletion(permit::close);
-            emitter.onTimeout(permit::close);
-            emitter.onError(ignored -> permit.close());
-            return emitter;
+            return streamService.start(userId, request, resolvedZone, permit::close);
         } catch (RuntimeException exception) {
             permit.close();
             throw exception;

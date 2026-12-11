@@ -32,6 +32,7 @@ onMounted(async () => {
   <AppShell active="settings">
     <PageHeader eyebrow="SETTINGS" title="个人设置" />
 
+    <div class="max-w-4xl">
     <section id="account" class="scroll-mt-6 border-b border-[#E5E2DC] py-7" aria-labelledby="account-heading">
       <h2 id="account-heading" class="font-serif text-2xl">账号信息</h2>
       <div class="mt-5 flex flex-wrap items-center justify-between gap-4">
@@ -59,7 +60,6 @@ onMounted(async () => {
 
     <section id="reader" class="scroll-mt-6 border-b border-[#E5E2DC] py-7" aria-labelledby="reader-heading">
       <h2 id="reader-heading" class="font-serif text-2xl">阅读器默认</h2>
-      <p class="mt-2 text-xs text-[#8C8881]">保存在本设备上，阅读器内的调整也会同步到这里。</p>
       <div class="mt-5 grid gap-6 sm:grid-cols-2">
         <div>
           <p class="text-xs text-[#7A7770]">字号</p>
@@ -109,14 +109,13 @@ onMounted(async () => {
 
     <section id="preferences" class="scroll-mt-6 border-b border-[#E5E2DC] py-7" aria-labelledby="preferences-heading">
       <h2 id="preferences-heading" class="font-serif text-2xl">阅读偏好</h2>
-      <p class="mt-2 text-xs text-[#8C8881]">你明确告诉我们的偏好，以及从阅读行为中推断、附带依据的画像。</p>
       <ProfilePanel />
     </section>
 
     <section id="memories" class="scroll-mt-6 pt-7" aria-labelledby="memories-heading">
       <h2 id="memories-heading" class="font-serif text-2xl">伴读记忆</h2>
-      <p class="mt-2 text-xs text-[#8C8881]">伴读助手从历史对话中沉淀的跨会话记忆；你的显式偏好始终优先，可随时遗忘任意条目。</p>
       <MemoryPanel />
     </section>
+    </div>
   </AppShell>
 </template>

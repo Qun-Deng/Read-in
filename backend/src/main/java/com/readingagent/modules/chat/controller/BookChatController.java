@@ -79,11 +79,7 @@ public class BookChatController {
                 .map(limiter -> limiter.acquireStream(userId))
                 .orElseGet(AiRateLimiter.StreamPermit::noop);
         try {
-            SseEmitter emitter = streamService.start(userId, bookId, request);
-            emitter.onCompletion(permit::close);
-            emitter.onTimeout(permit::close);
-            emitter.onError(ignored -> permit.close());
-            return emitter;
+            return streamService.start(userId, bookId, request, permit::close);
         } catch (RuntimeException exception) {
             permit.close();
             throw exception;

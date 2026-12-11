@@ -57,6 +57,29 @@ describe('ProgressPage', () => {
     expect(apiRequest).not.toHaveBeenCalledWith(expect.objectContaining({ url: '/plans/active' }))
   })
 
+  it('switches cleanly between 阅读计划 and 统计与回顾 inside KeepAlive', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.url === '/plans/active') return null
+      return null
+    })
+
+    const wrapper = await mountPage('/progress')
+    await flushPromises()
+    expect(wrapper.text()).toContain('还没有进行中的阅读计划')
+    expect(wrapper.text()).not.toContain('stats-panel')
+
+    await wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('统计与回顾'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.$route.fullPath).toBe('/progress?tab=stats')
+    expect(wrapper.text()).toContain('stats-panel')
+    expect(wrapper.text()).not.toContain('还没有进行中的阅读计划')
+
+    await wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('阅读计划'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('还没有进行中的阅读计划')
+    expect(wrapper.text()).not.toContain('stats-panel')
+  })
+
   it('requests the library graph only after opening its tab', async () => {
     vi.mocked(apiRequest).mockImplementation(async (config) =>
       config.url === '/graph' ? { nodes: [], edges: [], pendingSources: 0, truncated: false } : null)

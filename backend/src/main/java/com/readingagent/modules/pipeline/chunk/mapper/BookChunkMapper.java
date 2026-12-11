@@ -98,6 +98,34 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
             @Param("limit") int limit);
 
     @Select("""
+            <script>
+            WITH scored AS (
+                SELECT c.id AS chunkId, c.book_id AS bookId, b.title AS bookTitle,
+                       c.chunk_index, c.content, c.anchor_json AS anchorJson,
+                       CASE WHEN strpos(lower(c.content), lower(#{query})) > 0 THEN 1 ELSE 0 END AS literal_hit,
+                       word_similarity(lower(#{query}), lower(c.content)) AS trgm_score
+                FROM book_chunks c
+                JOIN books b ON b.id = c.book_id AND b.user_id = c.user_id
+                JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
+                WHERE c.user_id = #{userId}
+                  <if test="sourceBookId != null">AND c.book_id != #{sourceBookId}</if>
+                  AND j.status = 'READY'
+                  AND c.embedding_model = j.embedding_model
+            )
+            SELECT chunkId, bookId, bookTitle, content, anchorJson
+            FROM scored
+            WHERE literal_hit = 1 OR trgm_score >= 0.15
+            ORDER BY literal_hit DESC, trgm_score DESC, bookId ASC, chunk_index ASC
+            LIMIT #{limit}
+            </script>
+            """)
+    List<CrossBookChunkRow> retrieveCrossBookLexical(
+            @Param("userId") Long userId,
+            @Param("sourceBookId") Long sourceBookId,
+            @Param("query") String query,
+            @Param("limit") int limit);
+
+    @Select("""
             SELECT c.id AS chunkId, c.book_id AS bookId, b.title AS bookTitle,
                    c.content, c.anchor_json AS anchorJson
             FROM book_chunks c

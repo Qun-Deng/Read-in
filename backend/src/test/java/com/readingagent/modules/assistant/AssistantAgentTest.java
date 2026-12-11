@@ -175,4 +175,36 @@ class AssistantAgentTest {
                 AssistantSkill.NODE_REFLECT_AND_REFINE,
                 AssistantSkill.NODE_FINALIZE_CONTEXT);
     }
+
+    @Test
+    void degradesSingleToolFailureWithoutAbortingAssistantTurn() {
+        AssistantPlanner planner = (q, h) -> new AssistantPlan(
+                List.of(
+                        new ToolRequest(ToolName.SEARCH_NOTES, "孤独", null),
+                        new ToolRequest(ToolName.SEARCH_PASSAGES, "孤独", null)),
+                false);
+        LibraryNoteSearchTool noteSearch = mock(LibraryNoteSearchTool.class);
+        LibraryPassageSearchTool passageSearch = mock(LibraryPassageSearchTool.class);
+        ReadingOverviewTool overview = mock(ReadingOverviewTool.class);
+        ConceptGraphTool conceptGraph = mock(ConceptGraphTool.class);
+
+        when(noteSearch.readOnly()).thenReturn(true);
+        when(passageSearch.readOnly()).thenReturn(true);
+        when(overview.readOnly()).thenReturn(true);
+        when(conceptGraph.readOnly()).thenReturn(true);
+
+        when(noteSearch.execute(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new ToolResult(List.of(note(10)), List.of()));
+        when(passageSearch.execute(org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new RuntimeException("HTTP 404 embeddings unsupported"));
+
+        AssistantSkill skill = new AssistantSkill(
+                planner, noteSearch, passageSearch, overview, conceptGraph, 6, 4, 10_000);
+        AssistantSkill.Gathered gathered = skill.gather(
+                77L, 1L, "最近读的书里孤独怎么出现？", List.of(), ZoneId.of("Asia/Shanghai"),
+                AssistantMode.FACT_QA, step -> {});
+
+        assertThat(gathered.context().evidence()).hasSize(1);
+        assertThat(gathered.context().evidence().getFirst().label()).isEqualTo("N1");
+    }
 }

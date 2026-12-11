@@ -11,11 +11,14 @@ import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import java.util.List;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 @Component
 public class CrossBookChunkSearchTool
         implements ReadOnlyAgentTool<CrossBookChunkSearchInput, List<RelatedChunkEvidence>> {
+    private static final Logger log = LoggerFactory.getLogger(CrossBookChunkSearchTool.class);
     private static final int VECTOR_DIMENSIONS = 1536;
 
     private final BookChunkMapper chunkMapper;
@@ -46,18 +49,32 @@ public class CrossBookChunkSearchTool
         }
         EmbeddingClient client = embeddingClient
                 .orElseThrow(() -> new BusinessException(503, "Embedding model is not configured"));
-        List<float[]> vectors = client.embed(List.of(EmbeddingClient.queryText(client, query)));
+        List<float[]> vectors;
+        try {
+            vectors = client.embed(List.of(EmbeddingClient.queryText(client, query)));
+        } catch (RuntimeException exception) {
+            log.warn("Cross-book query embedding failed, falling back to lexical search: {}",
+                    exception.getClass().getSimpleName());
+            return mapRows(chunkMapper.retrieveCrossBookLexical(
+                    userId, input.sourceBookId(), query, input.limit()));
+        }
         if (vectors.size() != 1 || vectors.getFirst().length != VECTOR_DIMENSIONS) {
             throw new IllegalStateException("Expected one 1536-dimensional Echo embedding");
         }
-        return chunkMapper.retrieveCrossBook(
-                        userId,
-                        input.sourceBookId(),
-                        query,
-                        vectorJson(vectors.getFirst()),
-                        client.modelName(),
-                        input.limit())
-                .stream()
+        return mapRows(chunkMapper.retrieveCrossBook(
+                userId,
+                input.sourceBookId(),
+                query,
+                vectorJson(vectors.getFirst()),
+                client.modelName(),
+                input.limit()));
+    }
+
+    private List<RelatedChunkEvidence> mapRows(List<com.readingagent.modules.agent.tool.CrossBookChunkRow> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        return rows.stream()
                 .map(row -> new RelatedChunkEvidence(
                         row.chunkId(),
                         row.bookId(),

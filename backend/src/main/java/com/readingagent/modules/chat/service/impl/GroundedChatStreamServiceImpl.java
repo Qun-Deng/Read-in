@@ -62,11 +62,35 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
 
     @Override
     public SseEmitter start(Long userId, Long bookId, ChatQuestionRequest request) {
+        return start(userId, bookId, request, () -> {});
+    }
+
+    @Override
+    public SseEmitter start(Long userId, Long bookId, ChatQuestionRequest request, Runnable onFinished) {
+        Runnable finishHook = onFinished == null ? () -> {} : onFinished;
         SseEmitter emitter = createEmitter();
         StreamSession session = new StreamSession(userId, emitter);
-        emitter.onCompletion(session::cancel);
-        emitter.onTimeout(session::timeout);
-        emitter.onError(exception -> session.cancel());
+        emitter.onCompletion(() -> {
+            try {
+                session.cancel();
+            } finally {
+                finishHook.run();
+            }
+        });
+        emitter.onTimeout(() -> {
+            try {
+                session.timeout();
+            } finally {
+                finishHook.run();
+            }
+        });
+        emitter.onError(exception -> {
+            try {
+                session.cancel();
+            } finally {
+                finishHook.run();
+            }
+        });
         executor.execute(() -> runAsUser(userId, () -> prepare(userId, bookId, request, session)));
         return emitter;
     }

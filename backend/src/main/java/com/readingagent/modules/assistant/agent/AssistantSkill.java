@@ -279,6 +279,9 @@ public class AssistantSkill {
         } catch (AgentBudgetExceededException exception) {
             log.info("Assistant stopped gathering early: {}", exception.getMessage());
             return null;
+        } catch (RuntimeException exception) {
+            log.warn("Assistant tool {} degraded cleanly: {}", request.name(), exception.getClass().getSimpleName());
+            return ToolResult.empty();
         } finally {
             if (boundUser) {
                 if (previousUser != null) {
