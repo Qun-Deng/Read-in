@@ -3,18 +3,23 @@ FROM pgvector/pgvector:pg17
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    gnupg \
-    lsb-release \
-    postgresql-common \
-    wget \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN bash /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
-    && wget -q https://packages.groonga.org/debian/groonga-apt-source-latest-bookworm.deb \
-    && apt-get install -y --no-install-recommends ./groonga-apt-source-latest-bookworm.deb \
-    && rm -f groonga-apt-source-latest-bookworm.deb \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-17-pgdg-pgroonga \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    apt_opts="-o Acquire::Retries=5 -o Acquire::http::Pipeline-Depth=0 -o Acquire::BrokenProxy=true"; \
+    retry() { \
+        for i in 1 2 3 4 5 6 7 8 9 10; do \
+            if "$@"; then return 0; fi; \
+            sleep 2; \
+        done; \
+        return 1; \
+    }; \
+    retry apt-get $apt_opts update; \
+    retry apt-get $apt_opts install -y --no-install-recommends ca-certificates wget; \
+    sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+    sed -i 's|http://apt.postgresql.org|https://apt.postgresql.org|g' /etc/apt/sources.list.d/pgdg.list; \
+    retry wget -q --tries=5 https://packages.groonga.org/debian/groonga-apt-source-latest-bookworm.deb; \
+    retry apt-get $apt_opts install -y --no-install-recommends ./groonga-apt-source-latest-bookworm.deb; \
+    rm -f groonga-apt-source-latest-bookworm.deb; \
+    retry apt-get $apt_opts update; \
+    retry apt-get $apt_opts install -y --no-install-recommends postgresql-17-pgdg-pgroonga; \
+    apt-get purge -y --auto-remove wget; \
+    rm -rf /var/lib/apt/lists/*
