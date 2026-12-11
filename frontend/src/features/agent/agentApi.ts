@@ -1,0 +1,188 @@
+import { postEventStream } from '@/shared/api/eventStream'
+import type { AssistantCitation, AssistantStep } from '@/features/assistant/assistantApi'
+import { readerTimeZone } from '@/features/stats/statsApi'
+
+export type ScopeLevel = 'SELECTION' | 'CHAPTER' | 'READ_SO_FAR' | 'WHOLE_BOOK' | 'LIBRARY'
+
+export type BookDrawerScopeLevel = Exclude<ScopeLevel, 'SELECTION'>
+
+export interface SelectionAnchor {
+  quote: string
+  cfi?: string | null
+  beforeContext?: string | null
+  afterContext?: string | null
+}
+
+export interface GraphAnchor {
+  concept?: string | null
+  noteId?: number | null
+  linkId?: number | null
+  communityId?: number | null
+}
+
+export interface ReadingScope {
+  level: ScopeLevel
+  bookId?: number | null
+  spineIndex?: number | null
+  spoilerGuard?: boolean
+  chapterFraction?: number | null
+  pageAnchorExcerpt?: string | null
+  maxChunkIndex?: number | null
+  selection?: SelectionAnchor | null
+  graphAnchor?: GraphAnchor | null
+}
+
+export interface ReadingAgentRequest {
+  sessionId?: number
+  requestId: string
+  question: string
+  intentHint?: string
+  scope: ReadingScope
+}
+
+export type AgentActionType = 'PLAN_PROPOSAL' | 'SAVE_ANNOTATION' | 'DRAFT_REFLECTION' | 'GRAPH_LINK' | string
+
+export interface AgentActionProposal {
+  type: AgentActionType
+  proposalId: number | null
+  summary: string | null
+  payload?: Record<string, unknown>
+}
+
+export interface ReadingAgentMeta {
+  sessionId: number
+  requestId: string
+  scopeLevel: ScopeLevel
+  spoilerGuard: boolean
+}
+
+export interface ReadingAgentContextEvent {
+  scopeLevel: ScopeLevel
+  spoilerGuard: boolean
+  toolCalls: number
+  decisionRounds: number
+  evidence: number
+  hydratedEvidence?: number
+  evidenceTokens?: number
+}
+
+export interface ReadingAgentDone {
+  sessionId: number
+  requestId: string
+  scopeLevel: ScopeLevel
+  spoilerGuard: boolean
+  content: string
+  citations: AssistantCitation[]
+  actions: AgentActionProposal[]
+}
+
+export interface ScopeOption {
+  value: BookDrawerScopeLevel
+  label: string
+  hint: string
+  spoilerGuard: boolean
+}
+
+export const BOOK_SCOPE_OPTIONS: ScopeOption[] = [
+  {
+    value: 'READ_SO_FAR',
+    label: '已读防剧透',
+    hint: '仅依据你已读到的进度与笔记回答，不剧透后续情节',
+    spoilerGuard: true,
+  },
+  {
+    value: 'CHAPTER',
+    label: '仅当前章',
+    hint: '聚焦当前阅读章节与本页上下文',
+    spoilerGuard: true,
+  },
+  {
+    value: 'WHOLE_BOOK',
+    label: '整本书',
+    hint: '允许结合全书章节脉络与结构回答',
+    spoilerGuard: false,
+  },
+  {
+    value: 'LIBRARY',
+    label: '联查全书架',
+    hint: '串联你书架上其他书的笔记、图谱与长期记忆',
+    spoilerGuard: false,
+  },
+]
+
+export interface QuickPromptChip {
+  id: string
+  label: string
+  question: string
+  intentHint: string
+  recommendedScope?: BookDrawerScopeLevel
+}
+
+export const BOOK_QUICK_PROMPTS: QuickPromptChip[] = [
+  {
+    id: 'catchup',
+    label: '接上戏',
+    question: '帮我快速回顾读到这里之前的关键情节、核心概念与人物脉络，方便我接上继续读。',
+    intentHint: 'CATCHUP',
+    recommendedScope: 'READ_SO_FAR',
+  },
+  {
+    id: 'quiz',
+    label: '出题考考我',
+    question: '请根据我目前已读的内容，出 2 道能检验深度理解的思考题（先别给答案，等我回答）。',
+    intentHint: 'SOCRATIC_QUIZ',
+    recommendedScope: 'READ_SO_FAR',
+  },
+  {
+    id: 'characters',
+    label: '梳理已出场人物',
+    question: '请严格在不剧透的前提下，梳理目前已出场的重要人物或核心概念及其关系。',
+    intentHint: 'ENTITY_RECAP',
+    recommendedScope: 'READ_SO_FAR',
+  },
+  {
+    id: 'reflection',
+    label: '整理笔记成札记',
+    question: '请结合我在这本书里的划线和批注，帮我整理成一段结构清晰的读书札记草稿。',
+    intentHint: 'DRAFT_REFLECTION',
+    recommendedScope: 'READ_SO_FAR',
+  },
+]
+
+export const SCOPE_LEVEL_LABELS: Record<ScopeLevel, string> = {
+  SELECTION: '选中片段',
+  CHAPTER: '当前章',
+  READ_SO_FAR: '已读防剧透',
+  WHOLE_BOOK: '整本书',
+  LIBRARY: '全书架',
+}
+
+export function streamReadingAgent(
+  request: ReadingAgentRequest,
+  signal: AbortSignal,
+  handlers: {
+    onMeta?: (meta: ReadingAgentMeta) => void
+    onStep?: (step: AssistantStep) => void
+    onContext?: (context: ReadingAgentContextEvent) => void
+    onText: (text: string) => void
+  },
+): Promise<ReadingAgentDone> {
+  const tz = readerTimeZone()
+  return postEventStream<ReadingAgentDone>(
+    '/agent/stream',
+    request,
+    {
+      signal,
+      params: tz ? { tz } : undefined,
+      interruptedMessage: '伴读助手的回答意外中断',
+      timeout: 120_000,
+    },
+    (event, data) => {
+      if (event === 'meta') handlers.onMeta?.(data)
+      if (event === 'step') handlers.onStep?.(data)
+      if (event === 'context') handlers.onContext?.(data)
+      if (event === 'token' && typeof data?.text === 'string') handlers.onText(data.text)
+      return event === 'done' ? data : undefined
+    },
+  )
+}
