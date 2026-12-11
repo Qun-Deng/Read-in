@@ -1,8 +1,10 @@
 package com.readingagent.modules.echo;
 
+import com.readingagent.modules.agent.budget.AgentBudgetExceededException;
 import com.readingagent.modules.agent.budget.AgentBudgetSpec;
 import com.readingagent.modules.agent.budget.AgentRunBudget;
 import com.readingagent.modules.echo.model.EchoEvidenceBundle;
+import com.readingagent.modules.echo.model.RelatedChunkEvidence;
 import com.readingagent.modules.echo.tool.CrossBookChunkSearchInput;
 import com.readingagent.modules.echo.tool.CrossBookChunkSearchTool;
 import com.readingagent.modules.echo.tool.CrossBookNoteSearchInput;
@@ -10,11 +12,14 @@ import com.readingagent.modules.echo.tool.CrossBookNoteSearchTool;
 import com.readingagent.modules.echo.tool.SourceNoteInput;
 import com.readingagent.modules.echo.tool.SourceNoteTool;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
 public class CrossBookEchoSkill {
+    private static final Logger log = LoggerFactory.getLogger(CrossBookEchoSkill.class);
     private static final int NOTE_EVIDENCE_LIMIT = 6;
     private static final int CHUNK_EVIDENCE_LIMIT = 6;
     private static final int SAME_BOOK_NOTE_LIMIT = 4;
@@ -48,8 +53,17 @@ public class CrossBookEchoSkill {
                 new CrossBookNoteSearchInput(query, source.noteId(), source.bookId(), NOTE_EVIDENCE_LIMIT));
         var sameBookNotes = run.call(noteSearchTool,
                 new CrossBookNoteSearchInput(query, source.noteId(), source.bookId(), SAME_BOOK_NOTE_LIMIT, true));
-        var chunks = run.call(chunkSearchTool,
-                new CrossBookChunkSearchInput(query, source.bookId(), CHUNK_EVIDENCE_LIMIT));
+        List<RelatedChunkEvidence> chunks;
+        try {
+            chunks = run.call(chunkSearchTool,
+                    new CrossBookChunkSearchInput(query, source.bookId(), CHUNK_EVIDENCE_LIMIT));
+        } catch (AgentBudgetExceededException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            log.warn("Cross-book chunk search degraded during echo collection: {}",
+                    exception.getClass().getSimpleName());
+            chunks = List.of();
+        }
         var allNotes = new java.util.ArrayList<>(notes);
         allNotes.addAll(sameBookNotes);
         return new EchoEvidenceBundle(source, List.copyOf(allNotes), chunks);

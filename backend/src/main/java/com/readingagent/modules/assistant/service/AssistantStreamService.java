@@ -89,11 +89,34 @@ public class AssistantStreamService {
     }
 
     public SseEmitter start(long userId, AssistantQuestionRequest request, ZoneId zone) {
+        return start(userId, request, zone, () -> {});
+    }
+
+    public SseEmitter start(long userId, AssistantQuestionRequest request, ZoneId zone, Runnable onFinished) {
+        Runnable finishHook = onFinished == null ? () -> {} : onFinished;
         SseEmitter emitter = new SseEmitter(timeoutMs);
         Stream stream = new Stream(emitter);
-        emitter.onCompletion(stream::cancel);
-        emitter.onTimeout(stream::timeout);
-        emitter.onError(exception -> stream.cancel());
+        emitter.onCompletion(() -> {
+            try {
+                stream.cancel();
+            } finally {
+                finishHook.run();
+            }
+        });
+        emitter.onTimeout(() -> {
+            try {
+                stream.timeout();
+            } finally {
+                finishHook.run();
+            }
+        });
+        emitter.onError(exception -> {
+            try {
+                stream.cancel();
+            } finally {
+                finishHook.run();
+            }
+        });
         executor.execute(() -> asUser(userId, () -> run(userId, request, zone, stream)));
         return emitter;
     }
