@@ -76,6 +76,27 @@ rag:
     model: ${RAG_RERANK_MODEL:BAAI/bge-reranker-v2-m3}
     timeout-ms: ${RAG_RERANK_TIMEOUT_MS:5000}
 
+cache:
+  query-embedding:
+    max-size: ${CACHE_QUERY_EMBEDDING_MAX_SIZE:2000}
+    ttl-minutes: ${CACHE_QUERY_EMBEDDING_TTL_MINUTES:30}
+  chapter-chunks:
+    max-size: ${CACHE_CHAPTER_CHUNKS_MAX_SIZE:500}
+    ttl-minutes: ${CACHE_CHAPTER_CHUNKS_TTL_MINUTES:30}
+  graph-subgraph:
+    max-size: ${CACHE_GRAPH_SUBGRAPH_MAX_SIZE:200}
+    ttl-minutes: ${CACHE_GRAPH_SUBGRAPH_TTL_MINUTES:15}
+  first-mention:
+    max-size: ${CACHE_FIRST_MENTION_MAX_SIZE:1000}
+    ttl-minutes: ${CACHE_FIRST_MENTION_TTL_MINUTES:15}
+
+retrieval:
+  digest:
+    llm-enabled: ${RETRIEVAL_DIGEST_LLM_ENABLED:true}
+    timeout-ms: ${RETRIEVAL_DIGEST_TIMEOUT_MS:20000}
+    batch-max-chars: ${RETRIEVAL_DIGEST_BATCH_MAX_CHARS:8000}
+    batch-max-chapters: ${RETRIEVAL_DIGEST_BATCH_MAX_CHAPTERS:4}
+
 echo:
   judge:
     timeout-ms: ${ECHO_JUDGE_TIMEOUT_MS:20000}
