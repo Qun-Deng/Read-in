@@ -56,6 +56,23 @@ import static org.mockito.Mockito.when;
 class ReadingAgentEngineTest {
 
     @Test
+    void suppressesCrossSessionMemoryOnlyForSpoilerGuardedBookScopes() {
+        ResolvedScope guarded = new ResolvedScope(
+                1L, ScopeLevel.READ_SO_FAR, 10L, "局外人", 5, true, null, null, null,
+                ZoneId.of("Asia/Shanghai"), UUID.randomUUID());
+        ResolvedScope wholeBook = new ResolvedScope(
+                1L, ScopeLevel.WHOLE_BOOK, 10L, "局外人", 5, false, null, null, null,
+                ZoneId.of("Asia/Shanghai"), UUID.randomUUID());
+        ResolvedScope library = new ResolvedScope(
+                1L, ScopeLevel.LIBRARY, null, null, null, false, null, null, null,
+                ZoneId.of("Asia/Shanghai"), UUID.randomUUID());
+
+        assertThat(ReadingAgentEngine.crossSessionMemoryAllowed(guarded)).isFalse();
+        assertThat(ReadingAgentEngine.crossSessionMemoryAllowed(wholeBook)).isTrue();
+        assertThat(ReadingAgentEngine.crossSessionMemoryAllowed(library)).isTrue();
+    }
+
+    @Test
     void backgroundHintIsTurnLocalAndLeavesMixedQuestionsAndToolSchemasAlone() {
         ChatModel model = mock(ChatModel.class);
         when(model.call(any(Prompt.class))).thenReturn(textResponse("回答"));
@@ -142,7 +159,7 @@ class ReadingAgentEngineTest {
             assertThat(response.id()).isEqualTo("notes-1");
             assertThat(response.responseData()).contains("无需重试");
         });
-        verify(jdbc).queryForList(contains("reader_memory_briefs"), eq(String.class), eq(1L));
+        verify(jdbc, never()).queryForList(contains("reader_memory_briefs"), eq(String.class), eq(1L));
         verifyNoMoreInteractions(jdbc);
         assertThat(result.toolCalls()).isZero();
         assertThat(result.registry().evidenceCount()).isZero();
