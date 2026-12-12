@@ -89,7 +89,7 @@ export class EpubEngine {
   private baseTotal = 0
   private tocIndices: Record<string, number> = {}
   private chapterRanges: ChapterRange[] = []
-  private chapterPageCounts = new Map<number, number>()
+  private layoutCharsPerPage: number | undefined
   private reflowFrame: number | undefined
   private reflowing = false
   private progressSuppressed = false
@@ -106,7 +106,7 @@ export class EpubEngine {
     this.destroyed = false
     this.lastLocation = null
     this.chapterRanges = []
-    this.chapterPageCounts.clear()
+    this.layoutCharsPerPage = undefined
 
     const options: OpenOptions = typeof initialOrOptions === 'string' || initialOrOptions == null
       ? { initialCfi: initialOrOptions }
@@ -228,9 +228,8 @@ export class EpubEngine {
     // epub.js emits relocated more than once while a font reflow settles. Keep
     // marking those events as layout-only until the reader navigates again.
     this.progressSuppressed = Boolean(this.rendition && this.lastLocation)
-    // Page counts scale with the rendered layout, so cached counts from the
-    // previous font size are no longer valid.
-    this.chapterPageCounts.clear()
+    // Page counts scale with the rendered layout; the reflow relocate below
+    // recomputes the baseline once epub.js reports the new chapter grid.
     if (this.lastLocation && this.chapterRanges.length) {
       this.publishLocation(this.lastLocation, true)
     }
@@ -324,7 +323,7 @@ export class EpubEngine {
     this.progressSuppressed = false
     this.lastLocation = null
     this.chapterRanges = []
-    this.chapterPageCounts.clear()
+    this.layoutCharsPerPage = undefined
     this.baseTotal = 0
     this.tocIndices = {}
     this.locationsReadyCallbacks.clear()
@@ -428,15 +427,19 @@ export class EpubEngine {
     const currentIndex = location.spineIndex - 1
     const currentRange = this.chapterRanges.find(range => range.spineIndex === currentIndex)
     if (!currentRange) return null
-    this.chapterPageCounts.set(currentIndex, location.chapterTotalPages)
-    const charsPerPage = (currentRange.span * LOCATION_CHARS) / location.chapterTotalPages
-    if (!Number.isFinite(charsPerPage) || charsPerPage <= 0) return null
+    if (!this.layoutCharsPerPage) {
+      const baseline = (currentRange.span * LOCATION_CHARS) / location.chapterTotalPages
+      if (!Number.isFinite(baseline) || baseline <= 0) return null
+      this.layoutCharsPerPage = baseline
+    }
+    const charsPerPage = this.layoutCharsPerPage
     const prefixes = new Map<number, number>()
     const counts = new Map<number, number>()
     let totalPages = 0
     for (const range of this.chapterRanges) {
-      const pages = this.chapterPageCounts.get(range.spineIndex)
-        ?? Math.max(1, Math.round((range.span * LOCATION_CHARS) / charsPerPage))
+      const pages = range.spineIndex === currentIndex
+        ? location.chapterTotalPages
+        : Math.max(1, Math.round((range.span * LOCATION_CHARS) / charsPerPage))
       prefixes.set(range.spineIndex, totalPages)
       counts.set(range.spineIndex, pages)
       totalPages += pages
@@ -500,6 +503,8 @@ export class EpubEngine {
     const sameSpine = anchor?.spineIndex === location.start.index + 1
     if ((this.reflowing || this.progressSuppressed) && anchor && sameSpine) {
       if (this.reflowFrame === undefined) this.reflowing = false
+      // A font reflow changes the page grid; rebase the chapter estimate on it.
+      if (this.progressSuppressed) this.layoutCharsPerPage = undefined
       this.publishLocation({ ...anchor, ...chapter }, true)
       return
     }
