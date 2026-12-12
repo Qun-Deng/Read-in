@@ -141,34 +141,50 @@ async function openChapter(page: Page, status = 'READY', openDrawer = true, epub
   await page.getByRole('tab', { name: '本章回顾' }).click()
 }
 
-test('scales virtual page numbers together without moving the reading percentage', async ({ page }, info) => {
+function parseProgress(text: string): { page: number, total: number, percent: string } {
+  const match = text.match(/^第 (\d+) \/ (\d+) 页 · ([\d.]+)%$/)
+  if (!match) throw new Error(`unexpected progress: ${text}`)
+  return { page: Number(match[1]), total: Number(match[2]), percent: match[3] }
+}
+
+test('advances the book page on every page turn and re-estimates it with the font', async ({ page }, info) => {
   await openChapter(page, 'READY', false, PAGED_EPUB)
   const progress = page.getByLabel('阅读进度')
   await expect(progress).toHaveText(/^第 \d+ \/ \d+ 页 · [\d.]+%$/)
-  const before = (await progress.innerText()).match(/[\d.]+/g)!.map(Number)
-  const [current, total, percent] = before
-  const chapter = await progress.getAttribute('title')
-  expect(current).toBeGreaterThan(1)
-  expect(total).toBeGreaterThan(current)
+  const before = parseProgress(await progress.innerText())
+  expect(before.page).toBeGreaterThan(1)
+  expect(before.total).toBeGreaterThan(before.page)
+  const writes: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'PUT' && request.url().endsWith('/progress')) writes.push(request.postData()!)
+  })
+
+  await page.getByRole('button', { name: '下一页' }).click()
+  await expect.poll(async () => parseProgress(await progress.innerText()).page).toBe(before.page + 1)
+  await expect.poll(() => writes.length, { timeout: 8000 }).toBe(1)
+  const afterTurn = parseProgress(await progress.innerText())
+
   await page.getByRole('button', { name: '字号与主题' }).click()
   for (let step = 0; step < 4; step++) await page.getByRole('button', { name: '放大字号' }).click()
   await page.keyboard.press('Escape')
-  const scale = (22 / 18) ** 1.35
-  const start = Math.round((current - 1) * scale) + 1
-  const label = `第 ${start} / ${Math.round(total * scale)} 页 · ${percent}%`
-  await expect(progress).toHaveText(label)
-  await expect(progress).not.toHaveAttribute('title', chapter!)
+  await expect.poll(async () => parseProgress(await progress.innerText()).total).not.toBe(before.total)
+  await expect(progress).toHaveText(new RegExp(`· ${afterTurn.percent}%$`))
+  const after = parseProgress(await progress.innerText())
+  expect(after.page).toBeGreaterThan(0)
+  expect(after.total).toBeGreaterThan(after.page)
   await page.screenshot({ path: info.outputPath('pages.png'), scale: 'css' })
+
   await page.getByRole('button', { name: '目录', exact: true }).click()
   const pages = page.locator('#reader-toc-panel .tabular-nums')
   await expect(pages).toHaveCount(3)
-  expect(Number(await pages.nth(1).innerText())).toBeGreaterThan(1)
-  await expect(pages.last()).toHaveText(String(start))
+  const tocPages = (await pages.allInnerTexts()).map(Number)
+  expect(tocPages.every(value => value > 0)).toBe(true)
+  expect(tocPages.at(-1)).toBeLessThanOrEqual(after.total)
   await page.screenshot({ path: info.outputPath('toc.png'), scale: 'css', animations: 'disabled' })
+
   await page.reload()
-  await expect(progress).toHaveText(label)
-  await page.getByRole('button', { name: '目录', exact: true }).click()
-  await expect(pages.last()).toHaveText(String(start))
+  await expect(progress).toHaveText(/^第 \d+ \/ \d+ 页 · [\d.]+%$/)
+  await expect(progress).toHaveText(new RegExp(`· ${before.percent}%$`))
 })
 
 test('resizing mid-chapter does not save a new reading position', async ({ page }) => {

@@ -29,6 +29,7 @@ function createMockBook(overrides?: {
 }) {
   const listeners = new Map<string, (...args: unknown[]) => void>()
   const sections = [0, 1, 2].map(index => ({
+    index, linear: true,
     href: `chapter-${index + 1}.xhtml`, cfiBase: `/6/${(index + 1) * 2}`,
     cfiFromElement: vi.fn((el: Element) => `anchor:${el.id}`),
   }))
@@ -49,6 +50,7 @@ function createMockBook(overrides?: {
     spine: {
       get: vi.fn((target: number | string) => typeof target === 'number'
         ? sections[target] : sections.find(section => section.href === target)),
+      each: vi.fn((callback: (section: (typeof sections)[number]) => void) => sections.forEach(callback)),
       hooks: { content: { register: vi.fn(), deregister: vi.fn() } },
     },
     navigation: {
@@ -59,7 +61,11 @@ function createMockBook(overrides?: {
       load: vi.fn(),
       save: vi.fn().mockReturnValue('["epubcfi(/6/2)"]'),
       length: vi.fn(() => 246),
-      locationFromCfi: vi.fn((cfi: string): number => cfi.includes('/6/4') ? 17 : 0),
+      locationFromCfi: vi.fn((cfi: string): number => {
+        if (cfi.includes('/6/6')) return 200
+        if (cfi.includes('/6/4')) return 17
+        return 0
+      }),
       percentageFromCfi: vi.fn(overrides?.percentageFromCfi ?? (() => -1)),
     },
     destroy: vi.fn(),
@@ -91,7 +97,7 @@ describe('EpubEngine.open', () => {
     engine.destroy()
   })
 
-  it('hydrates locations from cache without calling generate and updates percentage', async () => {
+  it('hydrates locations from cache and derives the TOC page from the current chapter grid', async () => {
     loadCachedLocations.mockResolvedValue({ locations: '["epubcfi(/6/2)"]' })
     let loaded = false
     const { book, listeners } = createMockBook({
@@ -103,34 +109,33 @@ describe('EpubEngine.open', () => {
     epubFactory.mockReturnValue(book)
 
     const engine = new EpubEngine()
-    const relocateEvents: number[] = []
-    engine.onRelocate((event) => relocateEvents.push(event.percentage))
+    const events: RelocateEvent[] = []
+    engine.onRelocate(event => events.push(event))
 
     await engine.open(new ArrayBuffer(8), document.createElement('div'), { cacheKey: '7:8' })
     listeners.get('relocated')?.({
-      start: { cfi: 'epubcfi(/6/4!/4/2)', index: 1, href: 'chapter-2.xhtml', percentage: 0.2 },
+      start: {
+        cfi: 'epubcfi(/6/4!/4/2)', index: 1, href: 'chapter-2.xhtml', percentage: 0.2,
+        displayed: { page: 2, total: 9 },
+      },
     })
     await vi.waitFor(() => {
       expect(book.locations.load).toHaveBeenCalledWith('["epubcfi(/6/2)"]')
-      expect(relocateEvents).toContain(42)
+      expect(events.at(-1)).toMatchObject({ percentage: 42, page: 3, totalPages: 12 })
     })
 
     expect(book.locations.generate).not.toHaveBeenCalled()
-    expect(engine.getTocPageMap()).toEqual({ 'chapter-2.xhtml': 18 })
+    // Chapter 1 takes one estimated page, so chapter 2 starts on book page 2.
+    expect(engine.getTocPageMap()).toEqual({ 'chapter-2.xhtml': 2 })
     engine.destroy()
   })
 
-  it('scales book and nested TOC pages without reloading locations or changing the reading position', async () => {
-    const pending = Promise.withResolvers<string[]>()
-    const { book, listeners } = createMockBook({
-      generateLocations: () => pending.promise,
-      percentageFromCfi: () => 0.073,
+  it('advances the book page one per rendered page and re-estimates after a font reflow', async () => {
+    loadCachedLocations.mockResolvedValue({
+      locations: '["epubcfi(/6/2)"]',
+      tocIndices: { 'chapter-2.xhtml': 17, 'chapter-2.xhtml#part2': 44 },
     })
-    Object.assign(book.navigation.toc[0], { subitems: [
-      { id: 'a', label: '下节', href: 'chapter-2.xhtml#part2' },
-      { id: 'b', label: '未知', href: 'missing.xhtml' },
-    ] })
-    book.locations.locationFromCfi.mockImplementation(cfi => cfi === 'anchor:part2' ? 44 : 17)
+    const { book, listeners } = createMockBook({ percentageFromCfi: () => 0.073 })
     epubFactory.mockReturnValue(book)
     const engine = new EpubEngine()
     const events: RelocateEvent[] = []
@@ -138,62 +143,60 @@ describe('EpubEngine.open', () => {
     const ready = vi.fn()
     engine.onLocationsReady(ready)
     await engine.open(new ArrayBuffer(8), document.createElement('div'), { cacheKey: '7:8' })
-    const cfi = 'epubcfi(/6/4!/4/2)'
-    listeners.get('relocated')?.({
-      start: { cfi, index: 1, href: 'chapter-2.xhtml', displayed: { page: 2, total: 9 } },
-    })
-    expect(events.at(-1)).toMatchObject({ chapterPage: 2, chapterTotalPages: 9 })
-    expect(events.at(-1)?.page).toBeUndefined()
-    expect(engine.getTocPageMap()).toEqual({})
-
-    const doc = new DOMParser().parseFromString('<h2 id="part2">下节</h2>', 'text/html')
-    book.spine.hooks.content.register.mock.calls[0][0](doc, book.spine.get(1))
-    pending.resolve([])
     await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce())
-    expect(events.at(-1)).toMatchObject({ page: 18, totalPages: 246, percentage: 7.3 })
-    expect(engine.getTocPageMap()).toEqual({ 'chapter-2.xhtml': 18, 'chapter-2.xhtml#part2': 45 })
-    expect(saveCachedLocations).toHaveBeenCalledWith('7:8', {
-      locations: '["epubcfi(/6/2)"]',
-      tocIndices: { 'chapter-2.xhtml': 17, 'chapter-2.xhtml#part2': 44 },
+
+    const cfi = 'epubcfi(/6/4!/4/2)'
+    const relocate = (page: number, total: number) => listeners.get('relocated')?.({
+      start: { cfi, index: 1, href: 'chapter-2.xhtml', displayed: { page, total } },
     })
+    relocate(2, 9)
+    expect(events.at(-1)).toMatchObject({ page: 3, totalPages: 12, percentage: 7.3 })
+    expect(engine.getTocPageMap()).toEqual({ 'chapter-2.xhtml': 2, 'chapter-2.xhtml#part2': 3 })
+
+    relocate(3, 9)
+    expect(events.at(-1)).toMatchObject({ page: 4, totalPages: 12 })
+
     const lookups = book.locations.locationFromCfi.mock.calls.length
-    for (const font of [22, 14, 19, 18]) {
-      engine.setFontSize(font)
-      const scale = (font / 18) ** 1.35
-      expect(events.at(-1)).toMatchObject({
-        page: Math.round(17 * scale) + 1, totalPages: Math.round(246 * scale),
-        layoutOnly: true, percentage: 7.3, cfi,
-      })
-      expect(engine.getTocPageMap()).toEqual({
-        'chapter-2.xhtml': Math.round(17 * scale) + 1,
-        'chapter-2.xhtml#part2': Math.round(44 * scale) + 1,
-      })
-    }
-    expect(book.locations.percentageFromCfi).toHaveBeenCalledOnce()
+    engine.setFontSize(22)
+    expect(events.at(-1)).toMatchObject({ page: 4, totalPages: 12, layoutOnly: true, cfi })
+    relocate(3, 12)
+    // The same text now spans more displayed pages; the current page stays on it,
+    // while the book total is re-estimated from the new chapter grid.
+    expect(events.at(-1)).toMatchObject({ page: 4, totalPages: 16, layoutOnly: true, percentage: 7.3 })
+
+    await engine.next()
+    relocate(4, 12)
+    expect(events.at(-1)).toMatchObject({ page: 5, totalPages: 16, layoutOnly: false })
+    // Location lookups are cached; font changes only re-estimate the page grid.
     expect(book.locations.locationFromCfi).toHaveBeenCalledTimes(lookups)
-    expect(book.locations.generate).toHaveBeenCalledExactlyOnceWith(1_000)
-    expect(loadCachedLocations).toHaveBeenCalledExactlyOnceWith('7:8')
-    expect(saveCachedLocations).toHaveBeenCalledOnce()
+    expect(book.locations.percentageFromCfi).toHaveBeenCalledTimes(3)
+    expect(book.locations.generate).not.toHaveBeenCalled()
+    expect(saveCachedLocations).not.toHaveBeenCalled()
     engine.destroy()
   })
 
-  it('restores cached TOC indices at the current font and clamps the last page', async () => {
-    loadCachedLocations.mockResolvedValue({ locations: '["epubcfi(/6/2)"]', tocIndices: { 'chapter-2.xhtml': 245 } })
+  it('omits book page numbers when the renderer reports no page grid', async () => {
+    loadCachedLocations.mockResolvedValue({
+      locations: '["epubcfi(/6/2)"]',
+      tocIndices: { 'chapter-2.xhtml': 17 },
+    })
     const { book, listeners } = createMockBook({ percentageFromCfi: () => 1 })
-    book.locations.locationFromCfi.mockReturnValue(245)
     epubFactory.mockReturnValue(book)
     const engine = new EpubEngine()
     const onRelocate = vi.fn()
     engine.onRelocate(onRelocate)
-    engine.setFontSize(22)
+    const ready = vi.fn()
+    engine.onLocationsReady(ready)
     await engine.open(new ArrayBuffer(8), document.createElement('div'), { cacheKey: '7:8' })
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce())
+
     listeners.get('relocated')?.({ start: {
       cfi: 'epubcfi(/6/4!/4/2)', index: 1, href: 'chapter-2.xhtml', displayed: { page: 0, total: 0 },
     } })
-    const last = Math.round(246 * (22 / 18) ** 1.35)
-    expect(engine.getTocPageMap()['chapter-2.xhtml']).toBe(last)
-    expect(onRelocate.mock.calls[0][0]).toMatchObject({ page: last, totalPages: last, percentage: 100 })
-    expect(onRelocate.mock.calls[0][0].chapterPage).toBeUndefined()
+    const event = onRelocate.mock.calls.at(-1)![0]
+    expect(event.page).toBeUndefined()
+    expect(event.totalPages).toBeUndefined()
+    expect(engine.getTocPageMap()).toEqual({})
     expect(book.locations.generate).not.toHaveBeenCalled()
     expect(saveCachedLocations).not.toHaveBeenCalled()
     engine.destroy()

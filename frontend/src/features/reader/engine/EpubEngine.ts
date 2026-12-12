@@ -16,6 +16,21 @@ export interface OpenOptions {
 
 const DEFAULT_OPEN_TIMEOUT_MS = 20_000
 const FONT_ASSET_PATTERN = /\.(?:ttf|otf|woff2?|eot)(?:$|[?#])/i
+// epub.js locations use a fixed character step; they are progress anchors, not screen pages.
+const LOCATION_CHARS = 1_000
+
+interface ChapterRange {
+  spineIndex: number
+  start: number
+  span: number
+}
+
+interface PageMetrics {
+  page: number
+  totalPages: number
+  prefixes: Map<number, number>
+  counts: Map<number, number>
+}
 
 export const HIGHLIGHT_COLORS: Record<HighlightColor, string> = {
   YELLOW: 'rgba(232, 190, 74, 0.36)',
@@ -71,9 +86,10 @@ export class EpubEngine {
   private contentDocuments = new Set<Document>()
   private highlightedRanges = new Set<string>()
   private lastLocation: RelocateEvent | null = null
-  private baseIndex: number | undefined
   private baseTotal = 0
   private tocIndices: Record<string, number> = {}
+  private chapterRanges: ChapterRange[] = []
+  private chapterPageCounts = new Map<number, number>()
   private reflowFrame: number | undefined
   private reflowing = false
   private progressSuppressed = false
@@ -89,6 +105,8 @@ export class EpubEngine {
     if (this.book) this.destroy()
     this.destroyed = false
     this.lastLocation = null
+    this.chapterRanges = []
+    this.chapterPageCounts.clear()
 
     const options: OpenOptions = typeof initialOrOptions === 'string' || initialOrOptions == null
       ? { initialCfi: initialOrOptions }
@@ -177,10 +195,21 @@ export class EpubEngine {
 
   getTocPageMap(): Record<string, number> {
     const pages: Record<string, number> = Object.create(null)
-    if (!this.baseTotal) return pages
-    const scale = this.pageScale()
+    const metrics = this.pageMetrics()
+    if (!metrics) return pages
     for (const href in this.tocIndices) {
-      pages[href] = scale.pageAt(this.tocIndices[href])
+      const index = this.tocIndices[href]
+      const range = this.chapterRanges.find(item => index >= item.start && index < item.start + item.span)
+        ?? (index < this.chapterRanges[0].start ? this.chapterRanges[0] : this.chapterRanges[this.chapterRanges.length - 1])
+      const prefix = metrics.prefixes.get(range.spineIndex) ?? 0
+      const count = metrics.counts.get(range.spineIndex) ?? 1
+      const fraction = range.span > 1
+        ? Math.min(1, Math.max(0, (index - range.start) / range.span))
+        : 0
+      pages[href] = Math.max(1, Math.min(
+        metrics.totalPages,
+        prefix + 1 + Math.round(fraction * Math.max(0, count - 1)),
+      ))
     }
     return pages
   }
@@ -199,7 +228,10 @@ export class EpubEngine {
     // epub.js emits relocated more than once while a font reflow settles. Keep
     // marking those events as layout-only until the reader navigates again.
     this.progressSuppressed = Boolean(this.rendition && this.lastLocation)
-    if (this.lastLocation && this.baseIndex !== undefined) {
+    // Page counts scale with the rendered layout, so cached counts from the
+    // previous font size are no longer valid.
+    this.chapterPageCounts.clear()
+    if (this.lastLocation && this.chapterRanges.length) {
       this.publishLocation(this.lastLocation, true)
     }
     // The physical page grid settles after CSS reflow. Re-anchor once per frame
@@ -291,7 +323,8 @@ export class EpubEngine {
     this.cancelReflow()
     this.progressSuppressed = false
     this.lastLocation = null
-    this.baseIndex = undefined
+    this.chapterRanges = []
+    this.chapterPageCounts.clear()
     this.baseTotal = 0
     this.tocIndices = {}
     this.locationsReadyCallbacks.clear()
@@ -370,6 +403,7 @@ export class EpubEngine {
       if (!isCurrent()) return
       this.baseTotal = book.locations.length()
       if (!this.baseTotal) return
+      this.chapterRanges = this.buildChapterRanges(book)
       this.tocIndices = tocIndices
       if (cacheKey && !cached?.tocIndices) {
         const locations = cached?.locations ?? book.locations.save()
@@ -384,19 +418,58 @@ export class EpubEngine {
     }
   }
 
-  // Only the displayed page grid scales. Progress and all anchors stay on the original locations.
-  private pageScale() {
-    const scale = (this.fontPx / 18) ** 1.35
-    const totalPages = Math.max(1, Math.round(this.baseTotal * scale))
-    const pageAt = (index: number) => index > 0 && index === this.baseTotal - 1
-      ? totalPages
-      : Math.min(totalPages, Math.round(index * scale) + 1)
-    return { totalPages, pageAt }
+  // Book pages use the exact page index epub.js reports for the current chapter,
+  // plus estimated pages for the other chapters at the current layout. The raw
+  // locations index advances every 1,000 characters (several screens), so using it
+  // directly makes the page number appear stuck.
+  private pageMetrics(): PageMetrics | null {
+    const location = this.lastLocation
+    if (!location?.chapterPage || !location.chapterTotalPages || !this.chapterRanges.length) return null
+    const currentIndex = location.spineIndex - 1
+    const currentRange = this.chapterRanges.find(range => range.spineIndex === currentIndex)
+    if (!currentRange) return null
+    this.chapterPageCounts.set(currentIndex, location.chapterTotalPages)
+    const charsPerPage = (currentRange.span * LOCATION_CHARS) / location.chapterTotalPages
+    if (!Number.isFinite(charsPerPage) || charsPerPage <= 0) return null
+    const prefixes = new Map<number, number>()
+    const counts = new Map<number, number>()
+    let totalPages = 0
+    for (const range of this.chapterRanges) {
+      const pages = this.chapterPageCounts.get(range.spineIndex)
+        ?? Math.max(1, Math.round((range.span * LOCATION_CHARS) / charsPerPage))
+      prefixes.set(range.spineIndex, totalPages)
+      counts.set(range.spineIndex, pages)
+      totalPages += pages
+    }
+    const prefix = prefixes.get(currentIndex) ?? 0
+    const page = Math.max(1, Math.min(totalPages, prefix + location.chapterPage))
+    return { page, totalPages, prefixes, counts }
+  }
+
+  private buildChapterRanges(book: Book): ChapterRange[] {
+    const starts: Array<{ spineIndex: number; start: number }> = []
+    book.spine.each((section: { linear?: boolean, cfiBase?: string, index: number }) => {
+      if (section.linear === false || !section.cfiBase) return
+      const index = locationIndex(book, `epubcfi(${section.cfiBase}!/4)`)
+      starts.push({ spineIndex: section.index, start: index ?? -1 })
+    })
+    let previous = 0
+    for (const item of starts) {
+      if (item.start < previous) item.start = previous
+      previous = item.start
+    }
+    return starts.map((item, position) => {
+      const next = starts[position + 1]?.start ?? this.baseTotal
+      return {
+        spineIndex: item.spineIndex,
+        start: item.start,
+        span: Math.max(1, next - item.start),
+      }
+    })
   }
 
   private publishLocation(position: RelocateEvent, layoutOnly = false): void {
     if (this.baseTotal && this.book && !layoutOnly) {
-      this.baseIndex = locationIndex(this.book, position.cfi)
       const fraction = this.book.locations.percentageFromCfi(position.cfi)
       if (Number.isFinite(fraction) && fraction >= 0) {
         position = { ...position, percentage: Math.min(100, Math.round(fraction * 10_000) / 100) }
@@ -404,10 +477,10 @@ export class EpubEngine {
     }
     this.lastLocation = position
     const event = { ...position, layoutOnly }
-    if (this.baseIndex !== undefined) {
-      const { pageAt, totalPages } = this.pageScale()
-      event.page = pageAt(this.baseIndex)
-      event.totalPages = totalPages
+    const metrics = this.baseTotal ? this.pageMetrics() : null
+    if (metrics) {
+      event.page = metrics.page
+      event.totalPages = metrics.totalPages
     }
     for (const callback of this.relocateCallbacks) callback(event)
   }
