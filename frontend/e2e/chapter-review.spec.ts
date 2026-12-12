@@ -104,6 +104,9 @@ async function openChapter(page: Page, status = 'READY', openDrawer = true) {
   await page.route('**/api/auth/me', route => route.fulfill({
     json: { code: 200, data: { userId: 7, username: 'reader' } },
   }))
+  await page.route('**/api/agent/mcp/status', route => route.fulfill({
+    json: { code: 200, data: [] },
+  }))
   await page.route('**/api/books/7**', route => {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/books/7/file') {

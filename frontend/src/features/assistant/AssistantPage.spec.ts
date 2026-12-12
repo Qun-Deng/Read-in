@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 
 import AssistantPage from './AssistantPage.vue'
 import * as assistantApi from './assistantApi'
+import * as agentApi from '@/features/agent/agentApi'
 
 vi.mock('./assistantApi', async () => {
   const actual = await vi.importActual<typeof import('./assistantApi')>('./assistantApi')
@@ -15,7 +16,16 @@ vi.mock('./assistantApi', async () => {
     getAssistantConversation: vi.fn(),
     renameAssistantSession: vi.fn(),
     deleteAssistantSession: vi.fn(),
-    askAssistant: vi.fn(),
+  }
+})
+
+vi.mock('@/features/agent/agentApi', async () => {
+  const actual = await vi.importActual<typeof import('@/features/agent/agentApi')>('@/features/agent/agentApi')
+  return {
+    ...actual,
+    streamReadingAgent: vi.fn(),
+    getMcpStatus: vi.fn(),
+    confirmAgentProposal: vi.fn(),
   }
 })
 
@@ -23,7 +33,8 @@ const mockedList = vi.mocked(assistantApi.listAssistantSessions)
 const mockedConversation = vi.mocked(assistantApi.getAssistantConversation)
 const mockedRename = vi.mocked(assistantApi.renameAssistantSession)
 const mockedDelete = vi.mocked(assistantApi.deleteAssistantSession)
-const mockedAsk = vi.mocked(assistantApi.askAssistant)
+const mockedStreamAgent = vi.mocked(agentApi.streamReadingAgent)
+const mockedMcpStatus = vi.mocked(agentApi.getMcpStatus)
 
 async function mountPage(initialPath = '/assistant') {
   const router = createRouter({
@@ -61,6 +72,9 @@ describe('AssistantPage', () => {
     vi.clearAllMocks()
     window.localStorage.clear()
     document.body.innerHTML = ''
+    mockedMcpStatus.mockResolvedValue([
+      { key: 'wikipedia', label: 'Wikipedia 百科', toolName: 'lookup_wikipedia', enabled: true, connected: false, discoveredTools: 0 },
+    ])
     mockedList.mockResolvedValue([
       {
         id: 11,
@@ -191,20 +205,36 @@ describe('AssistantPage', () => {
     wrapper.unmount()
   })
 
-  it('adds a newly started conversation to the sidebar immediately on meta before stream finishes', async () => {
-    let resolveAnswer!: (value: assistantApi.AssistantAnswer) => void
-    mockedAsk.mockImplementation((request, _signal, handlers) => {
-      handlers.onMeta({ sessionId: 99, requestId: request.requestId })
+  it('adds a newly started conversation to the sidebar immediately on meta and sends LIBRARY scope with graphAnchor and MCP toggle', async () => {
+    let resolveAnswer!: (value: agentApi.ReadingAgentDone) => void
+    mockedStreamAgent.mockImplementation((request, _signal, handlers) => {
+      handlers.onMeta?.({ sessionId: 99, requestId: request.requestId, scopeLevel: 'LIBRARY', spoilerGuard: false })
       return new Promise((resolve) => {
         resolveAnswer = resolve
       })
     })
 
-    const { wrapper } = await mountPage('/assistant')
+    const { wrapper } = await mountPage('/assistant?mode=IDEA_SYNTHESIS&concept=%E8%8D%92%E8%AF%9E')
+    await wrapper.get('[data-testid="assistant-external-knowledge-toggle"]').trigger('click')
     const textarea = wrapper.get('textarea[aria-label="向伴读助手提问"]')
     await textarea.setValue('局外人里的荒诞感是什么？')
     await textarea.element.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
     await flushPromises()
+
+    expect(mockedStreamAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        question: '局外人里的荒诞感是什么？',
+        intentHint: 'IDEA_SYNTHESIS',
+        scope: expect.objectContaining({
+          level: 'LIBRARY',
+          spoilerGuard: false,
+          allowExternalKnowledge: true,
+          graphAnchor: expect.objectContaining({ concept: '荒诞' }),
+        }),
+      }),
+      expect.anything(),
+      expect.anything(),
+    )
 
     // Session appears in the sidebar immediately while the response is still streaming.
     const sidebar = wrapper.get('[data-testid="assistant-sidebar"]')
@@ -214,7 +244,9 @@ describe('AssistantPage', () => {
     resolveAnswer({
       sessionId: 99,
       requestId: 'req',
-      answer: '荒诞感来自追问与沉默之间的张力。',
+      scopeLevel: 'LIBRARY',
+      spoilerGuard: false,
+      content: '荒诞感来自追问与沉默之间的张力。',
       citations: [],
       actions: [],
     })
