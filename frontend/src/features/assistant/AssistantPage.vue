@@ -5,6 +5,7 @@ import {
   CalendarClock,
   Check,
   Copy,
+  Globe,
   LoaderCircle,
   MessageSquarePlus,
   PanelLeftClose,
@@ -24,10 +25,16 @@ import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 import PageHeader from '@/shared/components/PageHeader.vue'
 import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
 import type { ResolvedCitation } from '@/shared/markdown/MarkdownInlineNodes.vue'
+import {
+  confirmAgentProposal,
+  getMcpStatus,
+  streamReadingAgent,
+  type AgentActionProposal,
+  type GraphAnchor,
+} from '@/features/agent/agentApi'
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
 
 import {
-  askAssistant,
   ASSISTANT_MODE_OPTIONS,
   CITATION_TYPE_LABELS,
   citationLocation,
@@ -36,7 +43,6 @@ import {
   listAssistantSessions,
   renameAssistantSession,
   sessionDisplayTitle,
-  type AssistantAction,
   type AssistantCitation,
   type AssistantMode,
   type AssistantSession,
@@ -49,7 +55,7 @@ interface Turn {
   content: string
   status: 'PENDING' | 'COMPLETED' | 'FAILED'
   citations: AssistantCitation[]
-  actions: AssistantAction[]
+  actions: AgentActionProposal[]
   note?: string
   steps?: AssistantStep[]
   modeLabel?: string
@@ -137,11 +143,32 @@ const sidebarCollapsed = ref(readSidebarPreference())
 const turns = ref<Turn[]>([])
 const question = ref('')
 const selectedMode = ref<AssistantMode>('AUTO')
+const allowExternalKnowledge = ref(false)
+const activeGraphAnchor = ref<GraphAnchor | null>(null)
 const streaming = ref(false)
 const errorMessage = ref('')
 const scroller = ref<HTMLElement | null>(null)
 const stickToBottom = ref(true)
 const copiedTurnKey = ref<string | null>(null)
+
+const mcpStatusQuery = useQuery({
+  queryKey: ['agent-mcp-status'],
+  queryFn: async () => {
+    try {
+      return await getMcpStatus()
+    } catch {
+      return []
+    }
+  },
+  staleTime: 60_000,
+})
+const enabledMcpServers = computed(() => (
+  (mcpStatusQuery.data.value ?? []).filter((item) => item.enabled)
+))
+const externalKnowledgeHint = computed(() => {
+  const names = enabledMcpServers.value.map((item) => item.label).join('、')
+  return names ? `允许调用外部 MCP（${names}）查询书外背景知识` : '允许联网查询书外背景知识'
+})
 
 // Inline rename state (shared across sidebar and top bar)
 const editingSessionId = ref<number | null>(null)
@@ -240,9 +267,22 @@ watch(sessionId, (id) => {
   }
 }, { immediate: true })
 
+function parsePositiveInt(value: unknown): number | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  const parsed = Number(value)
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null
+}
+
 watch(
-  () => [route.query.prompt, route.query.mode] as const,
-  ([promptParam, modeParam]) => {
+  () => [
+    route.query.prompt,
+    route.query.mode,
+    route.query.concept,
+    route.query.noteId,
+    route.query.linkId,
+    route.query.communityId,
+  ] as const,
+  ([promptParam, modeParam, conceptParam, noteIdParam, linkIdParam, communityIdParam]) => {
     if (typeof promptParam === 'string' && promptParam.trim() && !question.value.trim()) {
       question.value = promptParam.trim()
     }
@@ -251,6 +291,13 @@ watch(
       && ASSISTANT_MODE_OPTIONS.some((option) => option.value === modeParam)
     ) {
       selectedMode.value = modeParam as AssistantMode
+    }
+    const concept = typeof conceptParam === 'string' && conceptParam.trim() ? conceptParam.trim() : null
+    const noteId = parsePositiveInt(noteIdParam)
+    const linkId = parsePositiveInt(linkIdParam)
+    const communityId = parsePositiveInt(communityIdParam)
+    if (concept || noteId || linkId || communityId) {
+      activeGraphAnchor.value = { concept, noteId, linkId, communityId }
     }
   },
   { immediate: true },
@@ -418,20 +465,41 @@ async function send(text = question.value): Promise<void> {
   errorMessage.value = ''
   streaming.value = true
   stickToBottom.value = true
+  const selectedModeOption = ASSISTANT_MODE_OPTIONS.find((option) => option.value === selectedMode.value)
+  const modeDisplayLabel = selectedMode.value === 'AUTO' ? '全书架' : (selectedModeOption?.label ?? '全书架')
+  const graphAnchorSnapshot = activeGraphAnchor.value
+  activeGraphAnchor.value = null
+
   const requestId = crypto.randomUUID()
   turns.value.push({ key: `q-${requestId}`, role: 'USER', content: trimmed, status: 'COMPLETED', citations: [], actions: [] })
-  turns.value.push({ key: `a-${requestId}`, role: 'ASSISTANT', content: '', status: 'PENDING', citations: [], actions: [], note: '正在翻阅你的书架…', steps: [] })
+  turns.value.push({
+    key: `a-${requestId}`,
+    role: 'ASSISTANT',
+    content: '',
+    status: 'PENDING',
+    citations: [],
+    actions: [],
+    note: '正在翻阅你的书架…',
+    steps: [],
+    modeLabel: modeDisplayLabel,
+  })
   // The reactive copy in the list, so streamed updates render.
   const turn = turns.value[turns.value.length - 1]!
   await scrollToEnd(true)
   controller = new AbortController()
   try {
-    const done = await askAssistant(
+    const done = await streamReadingAgent(
       {
         sessionId: sessionId.value ?? undefined,
         requestId,
         question: trimmed,
-        mode: selectedMode.value,
+        intentHint: selectedMode.value === 'AUTO' ? undefined : selectedMode.value,
+        scope: {
+          level: 'LIBRARY',
+          spoilerGuard: false,
+          ...(allowExternalKnowledge.value ? { allowExternalKnowledge: true } : {}),
+          ...(graphAnchorSnapshot ? { graphAnchor: graphAnchorSnapshot } : {}),
+        },
       },
       controller.signal,
       {
@@ -449,12 +517,12 @@ async function send(text = question.value): Promise<void> {
           void scrollToEnd()
         },
         onContext: (context) => {
-          if (context.modeLabel) turn.modeLabel = context.modeLabel
           const baseNote = context.evidence > 0
             ? `查阅了 ${context.evidence} 处笔记与原文`
             : '没有找到直接相关的笔记，按阅读数据回答'
-          turn.note = context.reflectionRounds
-            ? `${baseNote}（含 ${context.reflectionRounds} 轮补充检索）`
+          const rounds = context.decisionRounds > 1 ? context.decisionRounds - 1 : 0
+          turn.note = rounds > 0
+            ? `${baseNote}（含 ${rounds} 轮补充检索）`
             : baseNote
         },
         onText: (piece) => {
@@ -463,7 +531,7 @@ async function send(text = question.value): Promise<void> {
         },
       },
     )
-    turn.content = done.answer
+    turn.content = done.content
     turn.citations = done.citations
     turn.actions = done.actions
     turn.status = 'COMPLETED'
@@ -507,8 +575,10 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 const proposalState = ref<Record<number, 'confirming' | 'confirmed' | 'rejected' | 'error'>>({})
+const actionCardState = ref<Record<string, { status: 'confirming' | 'confirmed' | 'rejected' | 'error'; message?: string }>>({})
 
-async function decide(action: AssistantAction, accept: boolean): Promise<void> {
+async function decide(action: AgentActionProposal, accept: boolean): Promise<void> {
+  if (action.proposalId == null) return
   proposalState.value[action.proposalId] = 'confirming'
   try {
     if (accept) await confirmPlanProposal(action.proposalId)
@@ -519,6 +589,47 @@ async function decide(action: AssistantAction, accept: boolean): Promise<void> {
   } catch {
     proposalState.value[action.proposalId] = 'error'
   }
+}
+
+function actionTitle(type: string): string {
+  if (type === 'PLAN_PROPOSAL') return '阅读计划调整建议'
+  if (type === 'SAVE_ANNOTATION') return '建议保存为批注'
+  if (type === 'DRAFT_REFLECTION') return '读书札记草稿'
+  if (type === 'GRAPH_LINK') return '建议建立跨书关联'
+  return '伴读行动建议'
+}
+
+function isConfirmableCard(action: AgentActionProposal): boolean {
+  return (
+    action.type === 'SAVE_ANNOTATION'
+    || action.type === 'DRAFT_REFLECTION'
+    || action.type === 'GRAPH_LINK'
+  ) && Boolean(action.payload && Object.keys(action.payload).length > 0)
+}
+
+function cardKey(turnKey: string, action: AgentActionProposal, idx: number): string {
+  return `${turnKey}-${action.type}-${action.proposalId ?? idx}`
+}
+
+async function confirmCard(key: string, action: AgentActionProposal): Promise<void> {
+  if (!action.payload) return
+  actionCardState.value[key] = { status: 'confirming' }
+  try {
+    const result = await confirmAgentProposal(action.type, action.payload)
+    actionCardState.value[key] = { status: 'confirmed', message: result.message || '已保存' }
+    if (action.type === 'GRAPH_LINK') {
+      await queryClient.invalidateQueries({ queryKey: ['knowledge-graph'] })
+    }
+  } catch (error) {
+    actionCardState.value[key] = {
+      status: 'error',
+      message: error instanceof ApiError ? error.message : '保存失败，请稍后重试',
+    }
+  }
+}
+
+function rejectCard(key: string): void {
+  actionCardState.value[key] = { status: 'rejected' }
 }
 
 function resolveTurnCitation(turn: Turn, label: string): ResolvedCitation | undefined {
@@ -890,18 +1001,72 @@ onBeforeUnmount(() => {
                 </li>
               </ul>
 
-              <div v-for="action in turn.actions" :key="action.proposalId" class="mt-4 rounded border border-[#E8D9BF] bg-[#FBF6EC] p-4" data-testid="assistant-plan-proposal">
-                <p class="flex items-center gap-1.5 text-[11px] text-[#7A5A2E]"><CalendarClock :size="13" aria-hidden="true" />阅读计划调整建议</p>
+              <div
+                v-for="(action, actionIdx) in turn.actions"
+                :key="cardKey(turn.key, action, actionIdx)"
+                class="mt-4 rounded border border-[#E8D9BF] bg-[#FBF6EC] p-4"
+                :data-testid="action.type === 'PLAN_PROPOSAL' ? 'assistant-plan-proposal' : 'assistant-agent-proposal'"
+              >
+                <p class="flex items-center gap-1.5 text-[11px] text-[#7A5A2E]">
+                  <CalendarClock v-if="action.type === 'PLAN_PROPOSAL'" :size="13" aria-hidden="true" />
+                  <Sparkles v-else :size="13" aria-hidden="true" />
+                  {{ actionTitle(action.type) }}
+                </p>
                 <p v-if="action.summary" class="mt-2 text-sm leading-6">{{ action.summary }}</p>
-                <p v-if="proposalState[action.proposalId] === 'confirmed'" class="mt-3 text-xs text-[#5F7F6A]">已采用，新的计划已生效。</p>
-                <p v-else-if="proposalState[action.proposalId] === 'rejected'" class="mt-3 text-xs text-[#7A7770]">已保留原计划。</p>
-                <template v-else>
-                  <p v-if="proposalState[action.proposalId] === 'error'" role="alert" class="mt-2 text-xs text-[#8B4940]">操作失败，建议可能已过期，请到阅读进程查看。</p>
-                  <div class="mt-3 flex flex-wrap items-center gap-3">
-                    <button type="button" class="focus-ring h-8 rounded bg-[#1A1918] px-4 text-xs text-white disabled:opacity-60" :disabled="proposalState[action.proposalId] === 'confirming'" @click="decide(action, true)">采用调整</button>
-                    <button type="button" class="focus-ring h-8 rounded border border-[#D8D4CC] px-4 text-xs text-[#5F5C56]" :disabled="proposalState[action.proposalId] === 'confirming'" @click="decide(action, false)">保留原计划</button>
-                    <RouterLink :to="{ name: 'progress' }" class="focus-ring text-xs text-[#7A7770] underline underline-offset-4">在阅读进程中查看</RouterLink>
-                  </div>
+                <template v-if="action.type === 'PLAN_PROPOSAL' && action.proposalId != null">
+                  <p v-if="proposalState[action.proposalId] === 'confirmed'" class="mt-3 text-xs text-[#5F7F6A]">已采用，新的计划已生效。</p>
+                  <p v-else-if="proposalState[action.proposalId] === 'rejected'" class="mt-3 text-xs text-[#7A7770]">已保留原计划。</p>
+                  <template v-else>
+                    <p v-if="proposalState[action.proposalId] === 'error'" role="alert" class="mt-2 text-xs text-[#8B4940]">操作失败，建议可能已过期，请到阅读进程查看。</p>
+                    <div class="mt-3 flex flex-wrap items-center gap-3">
+                      <button type="button" class="focus-ring h-8 rounded bg-[#1A1918] px-4 text-xs text-white disabled:opacity-60" :disabled="proposalState[action.proposalId] === 'confirming'" @click="decide(action, true)">采用调整</button>
+                      <button type="button" class="focus-ring h-8 rounded border border-[#D8D4CC] px-4 text-xs text-[#5F5C56]" :disabled="proposalState[action.proposalId] === 'confirming'" @click="decide(action, false)">保留原计划</button>
+                      <RouterLink :to="{ name: 'progress' }" class="focus-ring text-xs text-[#7A7770] underline underline-offset-4">在阅读进程中查看</RouterLink>
+                    </div>
+                  </template>
+                </template>
+                <template v-else-if="isConfirmableCard(action)">
+                  <p
+                    v-if="actionCardState[cardKey(turn.key, action, actionIdx)]?.status === 'confirmed'"
+                    class="mt-3 text-xs text-[#5F7F6A]"
+                    data-testid="assistant-agent-proposal-confirmed"
+                  >
+                    {{ actionCardState[cardKey(turn.key, action, actionIdx)]?.message ?? '已保存' }}
+                  </p>
+                  <p
+                    v-else-if="actionCardState[cardKey(turn.key, action, actionIdx)]?.status === 'rejected'"
+                    class="mt-3 text-xs text-[#7A7770]"
+                  >
+                    已忽略此建议。
+                  </p>
+                  <template v-else>
+                    <p
+                      v-if="actionCardState[cardKey(turn.key, action, actionIdx)]?.status === 'error'"
+                      role="alert"
+                      class="mt-2 text-xs text-[#8B4940]"
+                    >
+                      {{ actionCardState[cardKey(turn.key, action, actionIdx)]?.message ?? '保存失败，请稍后重试' }}
+                    </p>
+                    <div class="mt-3 flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        class="focus-ring h-8 rounded bg-[#1A1918] px-4 text-xs text-white disabled:opacity-60"
+                        :disabled="actionCardState[cardKey(turn.key, action, actionIdx)]?.status === 'confirming'"
+                        data-testid="assistant-agent-proposal-confirm"
+                        @click="confirmCard(cardKey(turn.key, action, actionIdx), action)"
+                      >
+                        {{ actionCardState[cardKey(turn.key, action, actionIdx)]?.status === 'confirming' ? '保存中…' : '确认保存' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="focus-ring h-8 rounded border border-[#D8D4CC] px-4 text-xs text-[#5F5C56]"
+                        :disabled="actionCardState[cardKey(turn.key, action, actionIdx)]?.status === 'confirming'"
+                        @click="rejectCard(cardKey(turn.key, action, actionIdx))"
+                      >
+                        忽略
+                      </button>
+                    </div>
+                  </template>
                 </template>
               </div>
             </div>
@@ -910,21 +1075,40 @@ onBeforeUnmount(() => {
 
         <form class="border-t border-[#EFECE6] bg-[#FCFBF9] p-3 sm:p-4" @submit.prevent="send()">
           <p v-if="errorMessage" role="alert" class="mb-2 text-xs text-[#8B4940]">{{ errorMessage }}</p>
-          <div class="mb-2 flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="对话模式" data-testid="assistant-mode-switcher">
+          <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="对话模式" data-testid="assistant-mode-switcher">
+              <button
+                v-for="option in ASSISTANT_MODE_OPTIONS"
+                :key="option.value"
+                type="button"
+                role="radio"
+                :aria-checked="selectedMode === option.value"
+                :title="option.hint"
+                class="focus-ring rounded-full border px-2.5 py-1 text-[11px] transition-colors"
+                :class="selectedMode === option.value
+                  ? 'border-[#B8894A] bg-[#F3EBDD] text-[#7A5A2E]'
+                  : 'border-[#E5E2DC] bg-transparent text-[#6F6C65] hover:border-[#C9C4BA]'"
+                @click="selectedMode = option.value"
+              >
+                {{ option.label }}
+              </button>
+            </div>
             <button
-              v-for="option in ASSISTANT_MODE_OPTIONS"
-              :key="option.value"
+              v-if="enabledMcpServers.length > 0"
               type="button"
-              role="radio"
-              :aria-checked="selectedMode === option.value"
-              :title="option.hint"
-              class="focus-ring rounded-full border px-2.5 py-1 text-[11px] transition-colors"
-              :class="selectedMode === option.value
-                ? 'border-[#B8894A] bg-[#F3EBDD] text-[#7A5A2E]'
+              role="switch"
+              :aria-checked="allowExternalKnowledge"
+              :title="externalKnowledgeHint"
+              :disabled="streaming"
+              class="focus-ring inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors disabled:opacity-50"
+              :class="allowExternalKnowledge
+                ? 'border-[#4F6D8B] bg-[#EEF3F7] text-[#35526E]'
                 : 'border-[#E5E2DC] bg-transparent text-[#6F6C65] hover:border-[#C9C4BA]'"
-              @click="selectedMode = option.value"
+              data-testid="assistant-external-knowledge-toggle"
+              @click="allowExternalKnowledge = !allowExternalKnowledge"
             >
-              {{ option.label }}
+              <Globe :size="11" aria-hidden="true" />
+              联网查背景
             </button>
           </div>
           <div class="flex items-end gap-2 rounded border border-[#E5E2DC] bg-[#FCFBF9] p-2 focus-within:border-[#1A1918]">

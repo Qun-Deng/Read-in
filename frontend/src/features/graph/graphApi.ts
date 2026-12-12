@@ -106,7 +106,14 @@ export function communityAssistantLocation(community: GraphCommunity): RouteLoca
   const prompt = concepts
     ? `请结合我读过的书与笔记，深度梳理「${community.title}」这一主题脉络（涉及概念：${concepts}），分析不同书之间的思想呼应与张力。`
     : `请结合我读过的书与笔记，深度梳理「${community.title}」这一跨书主题脉络。`
-  return { name: 'assistant', query: { mode: 'IDEA_SYNTHESIS', prompt } }
+  return {
+    name: 'assistant',
+    query: {
+      mode: 'IDEA_SYNTHESIS',
+      prompt,
+      communityId: String(community.id),
+    },
+  }
 }
 
 export function nodeAssistantLocation(node: GraphNode): RouteLocationRaw {
@@ -116,6 +123,7 @@ export function nodeAssistantLocation(node: GraphNode): RouteLocationRaw {
       query: {
         mode: 'IDEA_SYNTHESIS',
         prompt: `请结合我读过的书与划线，梳理「${node.label}」这个概念在不同书里的讨论、呼应与分歧。`,
+        concept: node.label,
       },
     }
   }
@@ -134,6 +142,7 @@ export function nodeAssistantLocation(node: GraphNode): RouteLocationRaw {
     query: {
       mode: 'IDEA_SYNTHESIS',
       prompt: `请围绕我${bookPrefix}留下的这段${NODE_TYPE_LABELS[node.type]}「${node.label}」，延伸探讨它背后的观点以及与其他书的互文关系。`,
+      ...(node.type === 'NOTE' ? { noteId: String(node.refId) } : {}),
     },
   }
 }
@@ -153,6 +162,7 @@ export function edgeAssistantLocation(
     query: {
       mode: 'IDEA_SYNTHESIS',
       prompt: `请深入分析${pair}之间的「${relationText}」关系${detail}，并结合相关原文与我的笔记展开讨论。`,
+      ...(edge.linkId ? { linkId: String(edge.linkId) } : {}),
     },
   }
 }

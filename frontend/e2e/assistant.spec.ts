@@ -21,21 +21,21 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
     const ok = (data: unknown) => route.fulfill({ json: { code: 200, message: 'ok', data } })
     if (path === '/auth/me') return ok({ userId: 7, username: 'reader' })
     if (path === '/assistant/sessions') return ok(sessions)
-    if (path === '/assistant/stream') {
+    if (path === '/agent/mcp/status') return ok([])
+    if (path === '/agent/stream') {
       asked = route.request().postDataJSON()
       streamQuery = url.search
       sessions = [{ id: 9, preview: asked!.question, questionCount: 1, createdAt: '', updatedAt: '' }]
       return route.fulfill({
         contentType: 'text/event-stream',
         body: sse([
-          ['meta', { sessionId: 9, requestId: asked!.requestId }],
-          ['step', { node: 'load_memory_profile', label: '加载画像与记忆', summary: '已加载阅读画像，召回 1 条情景记忆', durationMs: 8 }],
-          ['step', { node: 'plan_and_route', label: '意图路由与规划', summary: '模式「跨书综合」，规划 3 项并行检索', durationMs: 12 }],
-          ['step', { node: 'execute_tools', label: '并行检索书架', summary: '第 1 轮并行执行 3 项工具，累计命中 2 条素材', durationMs: 18 }],
-          ['context', { toolCalls: 3, evidence: 2, mode: 'IDEA_SYNTHESIS', modeLabel: '跨书综合', reflectionRounds: 0 }],
+          ['meta', { sessionId: 9, requestId: asked!.requestId, scopeLevel: 'LIBRARY', spoilerGuard: false }],
+          ['step', { node: 'resolve_scope', label: '解析阅读进度与记忆', summary: '作用域 LIBRARY', durationMs: 8 }],
+          ['step', { node: 'tool_round', label: '并行检索书架', summary: '第 1 轮调用：search_notes_and_reflections（累计证据 2 条）', durationMs: 18 }],
+          ['context', { scopeLevel: 'LIBRARY', spoilerGuard: false, toolCalls: 2, decisionRounds: 1, evidence: 2 }],
           ['token', { text: answer.slice(0, 20) }],
           ['token', { text: answer.slice(20) }],
-          ['done', { sessionId: 9, requestId: asked!.requestId, answer, citations, actions: [{ type: 'PLAN_PROPOSAL', proposalId: 42, summary: '把每日阅读从 30 分钟调到 20 分钟，周末补读。' }] }],
+          ['done', { sessionId: 9, requestId: asked!.requestId, scopeLevel: 'LIBRARY', spoilerGuard: false, content: answer, citations, actions: [{ type: 'PLAN_PROPOSAL', proposalId: 42, summary: '把每日阅读从 30 分钟调到 20 分钟，周末补读。', payload: {} }] }],
         ]),
       })
     }
@@ -60,7 +60,11 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
   await expect(reply).not.toContainText('**')
   await expect(reply.getByTestId('assistant-mode-badge')).toHaveText('跨书综合')
   await expect(reply.getByTestId('assistant-steps')).toContainText('并行检索书架')
-  expect(asked).toMatchObject({ question: '最近有点忙，帮我把阅读计划放慢一点', mode: 'IDEA_SYNTHESIS' })
+  expect(asked).toMatchObject({
+    question: '最近有点忙，帮我把阅读计划放慢一点',
+    intentHint: 'IDEA_SYNTHESIS',
+    scope: { level: 'LIBRARY', spoilerGuard: false },
+  })
   expect(asked!.sessionId).toBeUndefined()
   expect(streamQuery).toMatch(/^\?tz=/)
   await expect(page).toHaveURL(/\/assistant\?session=9$/)

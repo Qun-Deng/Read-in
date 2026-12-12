@@ -52,6 +52,7 @@ describe('graphApi', () => {
       query: {
         mode: 'IDEA_SYNTHESIS',
         prompt: expect.stringContaining('孤独与反抗'),
+        communityId: '1',
       },
     })
   })

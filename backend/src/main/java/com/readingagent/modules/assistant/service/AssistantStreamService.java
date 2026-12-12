@@ -41,8 +41,10 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
 
 /**
- * Streams one 伴读助手 turn as server-sent events:
- * meta → step* → context → token* (with live citation filtering) → done, or error at any point.
+ * Legacy compatibility SSE service for {@code POST /api/assistant/stream}.
+ * Both the reader companion drawer and the global assistant page now route through the unified
+ * {@code POST /api/agent/stream} ({@code ReadingAgentStreamService}); this service is retained
+ * strictly for backwards compatibility with existing API callers.
  */
 @Service
 public class AssistantStreamService {
