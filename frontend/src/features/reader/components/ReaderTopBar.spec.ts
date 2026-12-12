@@ -6,7 +6,7 @@ import ReaderTopBar from './ReaderTopBar.vue'
 it('falls back to chapter pages or percentage until the book index is ready', async () => {
   const wrapper = mount(ReaderTopBar, {
     props: {
-      bookTitle: '窗边的时间', fontPx: 18, theme: 'paper', parseStatus: null,
+      bookTitle: '窗边的时间', fontPx: 18, theme: 'paper',
       canCompanion: true, percentage: 7.32,
     },
   })

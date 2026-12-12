@@ -117,6 +117,7 @@ onMounted(async () => {
     unsubscribeRelocate = nextEngine.onRelocate((current) => {
       const previous = location.value
       location.value = current
+      tocPageMap.value = nextEngine.getTocPageMap()
       if (current.layoutOnly) return
       if (current.page != null || current.percentage > 0) percentage.value = current.percentage
       if (loading.value) return
@@ -314,7 +315,6 @@ function retry(): void {
       :location="location"
       :font-px="fontPx"
       :theme="theme"
-      :parse-status="parseStatus"
       :can-companion="!loading && !errorMessage && !!location"
       @ai-companion="openCompanion"
       @back="exitReader"
