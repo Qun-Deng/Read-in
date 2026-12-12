@@ -30,9 +30,9 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
         contentType: 'text/event-stream',
         body: sse([
           ['meta', { sessionId: 9, requestId: asked!.requestId, scopeLevel: 'LIBRARY', spoilerGuard: false }],
-          ['step', { node: 'resolve_scope', label: '解析阅读进度与记忆', summary: '作用域 LIBRARY', durationMs: 8 }],
-          ['step', { node: 'tool_round', label: '并行检索书架', summary: '第 1 轮调用：search_notes_and_reflections（累计证据 2 条）', durationMs: 18 }],
-          ['context', { scopeLevel: 'LIBRARY', spoilerGuard: false, toolCalls: 2, decisionRounds: 1, evidence: 2 }],
+          ['step', { node: 'tool:search_notes_and_reflections', label: '个人笔记', summary: '查阅划线与札记', durationMs: 18 }],
+          ['step', { node: 'tool:propose_plan_adjustment', label: '生成建议', summary: '生成计划调整建议', durationMs: 12 }],
+          ['context', { scopeLevel: 'LIBRARY', spoilerGuard: false, toolCalls: 2, decisionRounds: 1, evidence: 2, hydratedEvidence: 2 }],
           ['token', { text: answer.slice(0, 20) }],
           ['token', { text: answer.slice(20) }],
           ['done', { sessionId: 9, requestId: asked!.requestId, scopeLevel: 'LIBRARY', spoilerGuard: false, content: answer, citations, actions: [{ type: 'PLAN_PROPOSAL', proposalId: 42, summary: '把每日阅读从 30 分钟调到 20 分钟，周末补读。', payload: {} }] }],
@@ -59,7 +59,11 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
   await expect(reply.locator('strong')).toHaveText('孤独')
   await expect(reply).not.toContainText('**')
   await expect(reply.getByTestId('assistant-mode-badge')).toHaveCount(0)
-  await expect(reply.getByTestId('assistant-steps')).toContainText('并行检索书架')
+  const trace = reply.getByTestId('assistant-steps')
+  await expect(trace).toContainText('已检索 2 步 · 2 条依据')
+  await trace.getByTestId('agent-trace-toggle').click()
+  await expect(trace.getByTestId('agent-trace-timeline')).toContainText('查阅划线与札记')
+  await expect(trace.getByTestId('agent-trace-timeline')).toContainText('生成计划调整建议')
   expect(asked).toMatchObject({
     question: '最近有点忙，帮我把阅读计划放慢一点',
     scope: { level: 'LIBRARY', spoilerGuard: false },

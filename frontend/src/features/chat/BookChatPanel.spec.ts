@@ -42,7 +42,10 @@ function mountPanel(
 }
 
 describe('BookChatPanel', () => {
-  beforeEach(() => vi.resetAllMocks())
+  beforeEach(() => {
+    vi.resetAllMocks()
+    window.sessionStorage.clear()
+  })
 
   it('loads the latest conversation and renders verified citations', async () => {
     vi.mocked(apiRequest).mockImplementation(async (config) => {
@@ -268,7 +271,52 @@ describe('BookChatPanel', () => {
     )
   })
 
-  it('shows the external knowledge toggle when MCP servers are enabled and sends allowExternalKnowledge=true', async () => {
+  it('keeps WHOLE_BOOK scope without spoiler guard when a selection ask arrives in WHOLE_BOOK mode', async () => {
+    vi.mocked(apiRequest).mockResolvedValue([])
+    vi.mocked(http.post).mockResolvedValue({
+      data: responseStream(
+        'event:done\ndata:{"sessionId":11,"requestId":"r-wb","scopeLevel":"WHOLE_BOOK","spoilerGuard":false,"content":"雷蒙在全书中的完整角色线。","citations":[],"actions":[]}\n\n',
+      ),
+    })
+
+    const wrapper = mountPanel('READY', { spineIndex: 2 })
+    await flushPromises()
+    await wrapper.get('[data-testid="book-scope-switcher"]').findAll('button').find(b => b.text() === '整本书')!.trigger('click')
+    expect(wrapper.text()).toContain('已切换为「整本书」范围')
+
+    await wrapper.setProps({
+      selectionAsk: {
+        selection: {
+          cfiRange: 'epubcfi(/6/4!/4/2:0,/6/4!/4/2:4)',
+          quoteText: '雷蒙',
+          chapterTitle: '第二章',
+          x: 100,
+          y: 100,
+          width: 40,
+          height: 20,
+        },
+        question: '「雷蒙」是谁（或指什么）？请结合上下文解释。',
+        intentHint: 'WHO_IS_THIS',
+        autoSend: true,
+      },
+    })
+    await flushPromises()
+
+    expect(http.post).toHaveBeenCalledWith(
+      '/agent/stream',
+      expect.objectContaining({
+        scope: expect.objectContaining({
+          level: 'WHOLE_BOOK',
+          spoilerGuard: false,
+          spineIndex: null,
+          selection: expect.objectContaining({ quote: '雷蒙' }),
+        }),
+      }),
+      expect.anything(),
+    )
+  })
+
+  it('defaults external knowledge toggle on when MCP servers are enabled and allows toggling it', async () => {
     vi.mocked(apiRequest).mockImplementation(async (config) => {
       if (config.url === '/books/7/chat/sessions') return []
       if (config.url === '/agent/mcp/status') {
@@ -282,16 +330,20 @@ describe('BookChatPanel', () => {
     })
     vi.mocked(http.post).mockResolvedValue({
       data: responseStream(
-        'event:done\ndata:{"sessionId":11,"requestId":"r-mcp","scopeLevel":"READ_SO_FAR","spoilerGuard":true,"content":"已结合书外百科背景解答。","citations":[],"actions":[]}\n\n',
+        'event:step\ndata:{"node":"tool:lookup_wikipedia","label":"百科背景","summary":"查询百科「存在主义」","durationMs":320}\n\n'
+        + 'event:context\ndata:{"scopeLevel":"READ_SO_FAR","spoilerGuard":true,"toolCalls":1,"decisionRounds":1,"evidence":1}\n\n'
+        + 'event:done\ndata:{"sessionId":11,"requestId":"r-mcp","scopeLevel":"READ_SO_FAR","spoilerGuard":true,"content":"已结合书外百科背景解答。","citations":[],"actions":[]}\n\n',
       ),
     })
 
     const wrapper = mountPanel('READY', { spineIndex: 2 })
     await flushPromises()
     const toggle = wrapper.get('[data-testid="external-knowledge-toggle"]')
-    expect(toggle.attributes('aria-checked')).toBe('false')
+    expect(toggle.attributes('aria-checked')).toBe('true')
     expect(toggle.attributes('title')).toContain('Wikipedia 百科')
 
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-checked')).toBe('false')
     await toggle.trigger('click')
     expect(toggle.attributes('aria-checked')).toBe('true')
 
@@ -308,6 +360,13 @@ describe('BookChatPanel', () => {
       }),
       expect.anything(),
     )
+
+    // Collapsible trace persists on the assistant message and expands cleanly on click
+    const trace = wrapper.get('[data-testid="book-agent-trace"]')
+    expect(trace.text()).toContain('已检索 1 步 · 1 条依据')
+    expect(wrapper.find('[data-testid="agent-trace-timeline"]').exists()).toBe(false)
+    await trace.get('[data-testid="agent-trace-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="agent-trace-timeline"]').text()).toContain('查询百科「存在主义」')
   })
 
   it('retries a failed stream with the same request id', async () => {

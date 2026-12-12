@@ -29,6 +29,7 @@ import {
   type ReadingAgentRequest,
   type ReadingScope,
 } from '@/features/agent/agentApi'
+import AgentTraceBar from '@/features/agent/AgentTraceBar.vue'
 import type { AssistantCitation, AssistantStep } from '@/features/assistant/assistantApi'
 import type { ParseJobStatus } from '@/features/book/types'
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
@@ -71,20 +72,42 @@ interface CitationDisplay {
 }
 
 const queryClient = useQueryClient()
+const scopeStorageKey = computed(() => `readin.bookChat.scope.${props.bookId}`)
+function readSavedScope(): BookDrawerScopeLevel {
+  try {
+    const saved = window.sessionStorage.getItem(scopeStorageKey.value)
+    if (saved && BOOK_SCOPE_OPTIONS.some((item) => item.value === saved)) {
+      return saved as BookDrawerScopeLevel
+    }
+  } catch {
+    // Ignore storage unavailability
+  }
+  return 'READ_SO_FAR'
+}
 const selectedSessionId = ref<number | null>(null)
-const selectedScope = ref<BookDrawerScopeLevel>('READ_SO_FAR')
+const selectedScope = ref<BookDrawerScopeLevel>(readSavedScope())
+watch(selectedScope, (value) => {
+  try {
+    window.sessionStorage.setItem(scopeStorageKey.value, value)
+  } catch {
+    // Ignore storage unavailability
+  }
+})
 const allowExternalKnowledge = ref(false)
+const mcpPreferenceTouched = ref(false)
 const activeSelection = ref<SelectionAskRequest['selection'] | null>(null)
 const question = ref('')
 const pendingQuestion = ref('')
 const partial = ref('')
 const streamNote = ref('')
 const streamSteps = ref<AssistantStep[]>([])
+const streamEvidenceCount = ref(0)
 const streamError = ref('')
 const active = shallowRef<AbortController>()
 const scrollArea = ref<HTMLElement | null>(null)
 const messageActions = ref<Record<string, AgentActionProposal[]>>({})
 const messageCitationsMeta = ref<Record<string, CitationDisplay[]>>({})
+const messageTraces = ref<Record<string, { steps: AssistantStep[]; evidenceCount: number }>>({})
 const proposalState = ref<Record<number, 'confirming' | 'confirmed' | 'rejected' | 'error'>>({})
 const actionCardState = ref<Record<string, { status: 'confirming' | 'confirmed' | 'rejected' | 'error'; message?: string }>>({})
 let lastRequest: ReadingAgentRequest | null = null
@@ -105,6 +128,15 @@ const mcpStatusQuery = useQuery({
 const enabledMcpServers = computed(() => (
   (mcpStatusQuery.data.value ?? []).filter((item) => item.enabled)
 ))
+watch(enabledMcpServers, (servers) => {
+  if (servers.length > 0 && !mcpPreferenceTouched.value) {
+    allowExternalKnowledge.value = true
+  }
+}, { immediate: true })
+function toggleExternalKnowledge(): void {
+  mcpPreferenceTouched.value = true
+  allowExternalKnowledge.value = !allowExternalKnowledge.value
+}
 const externalKnowledgeHint = computed(() => {
   const names = enabledMcpServers.value.map((item) => item.label).join('、')
   return names ? `允许调用外部 MCP（${names}）查询书外背景知识` : '允许联网查询书外背景知识'
@@ -131,8 +163,16 @@ const activeScopeOption = computed(() => (
   BOOK_SCOPE_OPTIONS.find((item) => item.value === selectedScope.value) ?? BOOK_SCOPE_OPTIONS[0]!
 ))
 const effectiveSpoilerGuard = computed(() => (
-  activeSelection.value ? true : activeScopeOption.value.spoilerGuard
+  activeSelection.value
+    ? selectedScope.value !== 'WHOLE_BOOK'
+    : activeScopeOption.value.spoilerGuard
 ))
+const scopeEmptyHint = computed(() => {
+  if (selectedScope.value === 'WHOLE_BOOK') return '已切换为「整本书」范围，可结合全书与结局作答'
+  if (selectedScope.value === 'CHAPTER') return '当前仅聚焦本章内容与本页上下文'
+  if (selectedScope.value === 'LIBRARY') return '已切换为「全书架」范围，可跨书联查笔记与图谱'
+  return '默认仅检索你已读进度，避免剧透后续内容'
+})
 const sessionsError = computed(() => (
   sessions.error.value instanceof ApiError
     ? sessions.error.value.message
@@ -229,14 +269,16 @@ function buildScope(
   scopeOverride?: BookDrawerScopeLevel,
 ): ReadingScope {
   const selection = selectionOverride ?? activeSelection.value
+  const level = scopeOverride ?? selectedScope.value
   if (selection) {
+    const wholeBookSelection = level === 'WHOLE_BOOK'
     return {
-      level: 'SELECTION',
+      level: wholeBookSelection ? 'WHOLE_BOOK' : 'SELECTION',
       bookId: props.bookId,
-      spineIndex: props.spineIndex ?? null,
-      spoilerGuard: true,
-      chapterFraction: props.chapterFraction ?? null,
-      pageAnchorExcerpt: props.pageAnchorExcerpt ?? null,
+      spineIndex: wholeBookSelection ? null : (props.spineIndex ?? null),
+      spoilerGuard: !wholeBookSelection,
+      chapterFraction: wholeBookSelection ? null : (props.chapterFraction ?? null),
+      pageAnchorExcerpt: wholeBookSelection ? null : (props.pageAnchorExcerpt ?? null),
       selection: {
         quote: selection.quoteText,
         cfi: selection.cfiRange,
@@ -246,15 +288,14 @@ function buildScope(
       ...(allowExternalKnowledge.value ? { allowExternalKnowledge: true } : {}),
     }
   }
-  const level = scopeOverride ?? selectedScope.value
   const option = BOOK_SCOPE_OPTIONS.find((item) => item.value === level) ?? BOOK_SCOPE_OPTIONS[0]!
   return {
     level,
     bookId: props.bookId,
-    spineIndex: props.spineIndex ?? null,
+    spineIndex: level === 'WHOLE_BOOK' ? null : (props.spineIndex ?? null),
     spoilerGuard: option.spoilerGuard,
-    chapterFraction: props.chapterFraction ?? null,
-    pageAnchorExcerpt: props.pageAnchorExcerpt ?? null,
+    chapterFraction: level === 'WHOLE_BOOK' ? null : (props.chapterFraction ?? null),
+    pageAnchorExcerpt: level === 'WHOLE_BOOK' ? null : (props.pageAnchorExcerpt ?? null),
     ...(allowExternalKnowledge.value ? { allowExternalKnowledge: true } : {}),
   }
 }
@@ -365,9 +406,10 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
   pendingQuestion.value = request.question
   partial.value = ''
   streamNote.value = request.scope.spoilerGuard
-    ? `正在「${SCOPE_LEVEL_LABELS[request.scope.level]}」范围内检索（已开启防剧透）…`
+    ? `正在「${SCOPE_LEVEL_LABELS[request.scope.level]}」范围内检索…`
     : `正在「${SCOPE_LEVEL_LABELS[request.scope.level]}」范围内检索…`
   streamSteps.value = []
+  streamEvidenceCount.value = 0
   streamError.value = ''
   try {
     const done = await streamReadingAgent(request, controller.signal, {
@@ -377,14 +419,15 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
       onStep: (step) => {
         if (controller.signal.aborted) return
         streamSteps.value = [...streamSteps.value, step]
-        streamNote.value = `${step.label} · ${step.summary}`
+        streamNote.value = step.summary || step.label
       },
       onContext: (context) => {
         if (controller.signal.aborted) return
-        const guardText = context.spoilerGuard ? ' · 防剧透已开启' : ''
-        streamNote.value = context.evidence > 0
-          ? `已定位 ${context.evidence} 条依据${guardText}`
-          : `按当前阅读进度作答${guardText}`
+        const effectiveEvidence = context.hydratedEvidence ?? context.evidence
+        streamEvidenceCount.value = effectiveEvidence
+        streamNote.value = effectiveEvidence > 0
+          ? `已整理 ${effectiveEvidence} 条依据，正在生成回答…`
+          : '正在生成回答…'
       },
       onText: (text) => {
         if (!controller.signal.aborted) partial.value += text
@@ -394,6 +437,15 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
     const resolvedCitations = done.citations ?? []
     const resolvedActions = done.actions ?? []
     const answerText = done.content ?? ''
+    if (streamSteps.value.length > 0) {
+      messageTraces.value = {
+        ...messageTraces.value,
+        [request.requestId]: {
+          steps: [...streamSteps.value],
+          evidenceCount: streamEvidenceCount.value,
+        },
+      }
+    }
     if (resolvedCitations.length > 0) {
       messageCitationsMeta.value = {
         ...messageCitationsMeta.value,
@@ -457,11 +509,11 @@ function submit(): void {
 
 function triggerQuickPrompt(chip: QuickPromptChip): void {
   if (!ready.value || streaming.value || hasUnresolvedRequest.value) return
-  if (chip.recommendedScope) {
-    selectedScope.value = chip.recommendedScope
-  }
+  const keepCurrentScope = selectedScope.value === 'WHOLE_BOOK' || selectedScope.value === 'CHAPTER'
+  const targetScope = keepCurrentScope ? selectedScope.value : (chip.recommendedScope ?? selectedScope.value)
+  selectedScope.value = targetScope
   activeSelection.value = null
-  lastRequest = buildRequest(chip.question, chip.intentHint, null, chip.recommendedScope)
+  lastRequest = buildRequest(chip.question, chip.intentHint, null, targetScope)
   void runStream(lastRequest)
 }
 
@@ -595,7 +647,7 @@ onBeforeUnmount(() => active.value?.abort())
         <div class="w-full max-w-sm">
           <BookOpen class="mx-auto text-[#9A968F]" :size="28" :stroke-width="1.2" aria-hidden="true" />
           <p class="mt-4 font-serif text-xl">和这本书聊点什么</p>
-          <p class="mt-1.5 text-xs text-[#8C8881]">默认仅检索你已读进度，避免剧透后续内容</p>
+          <p class="mt-1.5 text-xs text-[#8C8881]">{{ scopeEmptyHint }}</p>
           <div v-if="ready" class="mt-5 grid grid-cols-2 gap-2" data-testid="book-quick-prompts">
             <button
               v-for="chip in BOOK_QUICK_PROMPTS"
@@ -639,6 +691,12 @@ onBeforeUnmount(() => active.value?.abort())
           :class="message.role === 'USER' ? 'ml-8 border-r-2 border-[#D8D4CC] pr-3 text-right' : 'mr-4'"
         >
           <p class="text-[10px] tracking-[0.08em] text-[#9A968F]">{{ message.role === 'USER' ? '你' : '伴读' }}</p>
+          <AgentTraceBar
+            v-if="message.role === 'ASSISTANT' && messageTraces[message.requestId]?.steps.length"
+            :steps="messageTraces[message.requestId]!.steps"
+            :evidence-count="messageTraces[message.requestId]!.evidenceCount"
+            test-id="book-agent-trace"
+          />
           <MarkdownContent
             v-if="message.role === 'ASSISTANT' && message.content"
             :content="message.content"
@@ -753,20 +811,13 @@ onBeforeUnmount(() => active.value?.abort())
         </article>
         <article v-if="streaming || partial" class="mr-4">
           <p class="text-[10px] tracking-[0.08em] text-[#9A968F]">伴读</p>
-          <p v-if="streamNote" class="mt-1.5 flex items-center gap-1.5 text-[11px] text-[#8C8881]" data-testid="book-agent-status">
-            <LoaderCircle v-if="streaming" :size="12" class="shrink-0 animate-spin" aria-hidden="true" />
-            <span class="truncate">{{ streamNote }}</span>
-          </p>
-          <ol v-if="streamSteps.length" class="mt-2 flex flex-wrap gap-1.5" aria-label="检索步骤" data-testid="book-agent-steps">
-            <li
-              v-for="(step, idx) in streamSteps"
-              :key="`${step.node}-${idx}`"
-              :title="step.summary"
-              class="rounded border border-[#EFECE6] bg-white px-2 py-0.5 text-[10px] text-[#7A7770]"
-            >
-              {{ step.label }}
-            </li>
-          </ol>
+          <AgentTraceBar
+            :steps="streamSteps"
+            :streaming="streaming"
+            :live-note="streamNote"
+            :evidence-count="streamEvidenceCount"
+            test-id="book-agent-status"
+          />
           <MarkdownContent v-if="partial" :content="partial" size="compact" class="mt-2" />
         </article>
 
@@ -803,7 +854,9 @@ onBeforeUnmount(() => active.value?.abort())
         data-testid="book-selection-banner"
       >
         <div class="min-w-0">
-          <p class="text-[10px] font-medium text-[#7A5A2E]">针对选中片段提问（防剧透）</p>
+          <p class="text-[10px] font-medium text-[#7A5A2E]">
+            {{ effectiveSpoilerGuard ? '针对选中片段提问（防剧透）' : '针对选中片段提问（整本书范围）' }}
+          </p>
           <p class="mt-0.5 line-clamp-2 text-xs text-[#3F3D39]">「{{ activeSelection.quoteText }}」</p>
         </div>
         <button
@@ -848,7 +901,7 @@ onBeforeUnmount(() => active.value?.abort())
               ? 'border-[#4F6D8B] bg-[#EEF3F7] text-[#35526E]'
               : 'border-[#E5E2DC] bg-transparent text-[#6F6C65] hover:border-[#C9C4BA]'"
             data-testid="external-knowledge-toggle"
-            @click="allowExternalKnowledge = !allowExternalKnowledge"
+            @click="toggleExternalKnowledge"
           >
             <Globe :size="10" aria-hidden="true" />
             联网查背景

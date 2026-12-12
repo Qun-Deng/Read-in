@@ -6,7 +6,6 @@ import {
   Check,
   Copy,
   Globe,
-  LoaderCircle,
   MessageSquarePlus,
   PanelLeftClose,
   PanelLeftOpen,
@@ -32,6 +31,7 @@ import {
   type AgentActionProposal,
   type GraphAnchor,
 } from '@/features/agent/agentApi'
+import AgentTraceBar from '@/features/agent/AgentTraceBar.vue'
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
 
 import {
@@ -56,6 +56,7 @@ interface Turn {
   actions: AgentActionProposal[]
   note?: string
   steps?: AssistantStep[]
+  evidenceCount?: number
 }
 
 interface SessionGroup {
@@ -141,6 +142,7 @@ const turns = ref<Turn[]>([])
 const question = ref('')
 const pendingIntentHint = ref<string>()
 const allowExternalKnowledge = ref(false)
+const mcpPreferenceTouched = ref(false)
 const activeGraphAnchor = ref<GraphAnchor | null>(null)
 const streaming = ref(false)
 const errorMessage = ref('')
@@ -162,6 +164,15 @@ const mcpStatusQuery = useQuery({
 const enabledMcpServers = computed(() => (
   (mcpStatusQuery.data.value ?? []).filter((item) => item.enabled)
 ))
+watch(enabledMcpServers, (servers) => {
+  if (servers.length > 0 && !mcpPreferenceTouched.value) {
+    allowExternalKnowledge.value = true
+  }
+}, { immediate: true })
+function toggleExternalKnowledge(): void {
+  mcpPreferenceTouched.value = true
+  allowExternalKnowledge.value = !allowExternalKnowledge.value
+}
 const externalKnowledgeHint = computed(() => {
   const names = enabledMcpServers.value.map((item) => item.label).join('、')
   return names ? `允许调用外部 MCP（${names}）查询书外背景知识` : '允许联网查询书外背景知识'
@@ -507,17 +518,15 @@ async function send(text = question.value): Promise<void> {
         },
         onStep: (step) => {
           turn.steps = [...(turn.steps ?? []), step]
-          turn.note = `${step.label} · ${step.summary}`
+          turn.note = step.summary || step.label
           void scrollToEnd()
         },
         onContext: (context) => {
-          const baseNote = context.evidence > 0
-            ? `查阅了 ${context.evidence} 处笔记与原文`
-            : '没有找到直接相关的笔记，按阅读数据回答'
-          const rounds = context.decisionRounds > 1 ? context.decisionRounds - 1 : 0
-          turn.note = rounds > 0
-            ? `${baseNote}（含 ${rounds} 轮补充检索）`
-            : baseNote
+          const effectiveEvidence = context.hydratedEvidence ?? context.evidence
+          turn.evidenceCount = effectiveEvidence
+          turn.note = effectiveEvidence > 0
+            ? `已整理 ${effectiveEvidence} 条依据，正在生成回答…`
+            : '正在生成回答…'
         },
         onText: (piece) => {
           turn.content += piece
@@ -944,20 +953,17 @@ onBeforeUnmount(() => {
           <article v-for="turn in turns" :key="turn.key" :class="turn.role === 'USER' ? 'flex justify-end' : ''">
             <p v-if="turn.role === 'USER'" class="max-w-[80%] whitespace-pre-line rounded bg-[#F3F1EC] px-3.5 py-2.5 text-sm leading-6">{{ turn.content }}</p>
             <div v-else class="group/answer w-full" :data-testid="`assistant-answer-${turn.status.toLowerCase()}`">
-              <p v-if="turn.note" class="mb-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[#8C8881]">
-                <LoaderCircle v-if="turn.status === 'PENDING'" :size="12" class="animate-spin" aria-hidden="true" />
-                <span>{{ turn.note }}</span>
+              <AgentTraceBar
+                v-if="turn.status === 'PENDING' || (turn.steps && turn.steps.length > 0)"
+                :steps="turn.steps ?? []"
+                :streaming="turn.status === 'PENDING'"
+                :live-note="turn.note"
+                :evidence-count="turn.evidenceCount"
+                test-id="assistant-steps"
+              />
+              <p v-else-if="turn.note" class="mb-2 text-[11px] text-[#8C8881]">
+                {{ turn.note }}
               </p>
-              <ol v-if="turn.steps && turn.steps.length" class="mb-3 flex flex-wrap gap-1.5" aria-label="检索步骤" data-testid="assistant-steps">
-                <li
-                  v-for="(step, idx) in turn.steps"
-                  :key="`${step.node}-${idx}`"
-                  :title="step.summary"
-                  class="rounded border border-[#EFECE6] bg-[#FCFBF9] px-2 py-0.5 text-[10px] text-[#7A7770]"
-                >
-                  {{ step.label }}
-                </li>
-              </ol>
 
               <MarkdownContent
                 v-if="turn.content"
@@ -1080,7 +1086,7 @@ onBeforeUnmount(() => {
                 ? 'border-[#4F6D8B] bg-[#EEF3F7] text-[#35526E]'
                 : 'border-[#E5E2DC] bg-transparent text-[#6F6C65] hover:border-[#C9C4BA]'"
               data-testid="assistant-external-knowledge-toggle"
-              @click="allowExternalKnowledge = !allowExternalKnowledge"
+              @click="toggleExternalKnowledge"
             >
               <Globe :size="11" aria-hidden="true" />
               联网查背景

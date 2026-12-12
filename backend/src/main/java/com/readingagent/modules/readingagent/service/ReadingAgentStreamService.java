@@ -139,11 +139,13 @@ public class ReadingAgentStreamService {
                     history,
                     step -> {
                         traceRecorder.ifPresent(recorder -> recorder.recordStep(runId, userId, step));
-                        stream.send("step", Map.of(
-                                "node", step.nodeName(),
-                                "label", stepLabel(step.nodeName()),
-                                "summary", step.summary(),
-                                "durationMs", step.durationMs()));
+                        if (isUserFacingStep(step.nodeName())) {
+                            stream.send("step", Map.of(
+                                    "node", step.nodeName(),
+                                    "label", stepLabel(step.nodeName()),
+                                    "summary", step.summary(),
+                                    "durationMs", step.durationMs()));
+                        }
                     });
 
             List<EvidenceItem> allowedEvidence = execution.registry().allEvidence();
@@ -279,12 +281,35 @@ public class ReadingAgentStreamService {
                 errorMessage));
     }
 
+    private static boolean isUserFacingStep(String nodeName) {
+        if (nodeName == null) {
+            return false;
+        }
+        return !ReadingAgentEngine.NODE_RESOLVE_SCOPE.equals(nodeName)
+                && !ReadingAgentEngine.NODE_HYDRATE_CONTEXT.equals(nodeName);
+    }
+
     private static String stepLabel(String nodeName) {
+        if (nodeName != null && nodeName.startsWith("tool:")) {
+            return switch (nodeName.substring("tool:".length())) {
+                case "search_passages" -> "检索原文";
+                case "read_chapter" -> "翻阅章节";
+                case "get_book_outline" -> "章节脉络";
+                case "search_notes_and_reflections" -> "个人笔记";
+                case "explore_knowledge_graph" -> "知识图谱";
+                case "get_reading_state" -> "阅读进度";
+                case "propose_note_or_reflection", "propose_graph_link", "propose_plan_adjustment" -> "生成建议";
+                case "lookup_wikipedia" -> "百科背景";
+                case "search_web_background" -> "联网背景";
+                case "lookup_open_library" -> "书目信息";
+                default -> "辅助检索";
+            };
+        }
         return switch (nodeName) {
-            case ReadingAgentEngine.NODE_RESOLVE_SCOPE -> "解析阅读进度与记忆";
-            case ReadingAgentEngine.NODE_TOOL_ROUND -> "检索与工具协同";
-            case ReadingAgentEngine.NODE_HYDRATE_CONTEXT -> "装配分层上下文";
-            default -> nodeName;
+            case ReadingAgentEngine.NODE_RESOLVE_SCOPE -> "解析进度";
+            case ReadingAgentEngine.NODE_TOOL_ROUND -> "检索协同";
+            case ReadingAgentEngine.NODE_HYDRATE_CONTEXT -> "整理依据";
+            default -> "辅助检索";
         };
     }
 

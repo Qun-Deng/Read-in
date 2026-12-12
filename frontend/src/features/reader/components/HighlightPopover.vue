@@ -123,9 +123,9 @@ function shortSelectionLabel(): string {
 function triggerQuickAsk(intentHint: 'WHO_IS_THIS' | 'EXPLAIN_SELECTION' | 'TRACE_EARLIER'): void {
   const label = shortSelectionLabel()
   const questionByIntent: Record<typeof intentHint, string> = {
-    WHO_IS_THIS: `「${label}」是谁（或指什么）？请仅依据我已读到的前文回答，不要剧透后续情节。`,
+    WHO_IS_THIS: `「${label}」是谁（或指什么）？请结合上下文解释。`,
     EXPLAIN_SELECTION: `请结合前后文，解释「${label}」这段话的含义及其在当前章节中的作用。`,
-    TRACE_EARLIER: `这段内容与我前面读过的章节或笔记有什么呼应或线索？请勿剧透未读部分。`,
+    TRACE_EARLIER: `这段内容与前文或我的笔记有什么呼应或线索？`,
   }
   emit('ask', {
     selection: props.selection,
