@@ -39,13 +39,11 @@ class ExternalKnowledgeMcpTest {
     @Test
     void propertiesGateAllServersOnMasterSwitchAndRequireApiKeyForTavily() {
         ExternalMcpProperties props = new ExternalMcpProperties();
-        assertThat(props.isServerConfigured(McpServerKey.WIKIPEDIA)).isFalse();
+        assertThat(props.isServerConfigured(McpServerKey.WEB_SEARCH)).isFalse();
         assertThat(props.isServerConfigured(McpServerKey.TAVILY)).isFalse();
-        assertThat(props.isServerConfigured(McpServerKey.OPEN_LIBRARY)).isFalse();
 
         props.setEnabled(true);
-        assertThat(props.isServerConfigured(McpServerKey.WIKIPEDIA)).isTrue();
-        assertThat(props.isServerConfigured(McpServerKey.OPEN_LIBRARY)).isTrue();
+        assertThat(props.isServerConfigured(McpServerKey.WEB_SEARCH)).isTrue();
         assertThat(props.isServerConfigured(McpServerKey.TAVILY)).isFalse();
 
         props.getTavily().setApiKey("tvly-secret-test");
@@ -56,13 +54,11 @@ class ExternalKnowledgeMcpTest {
 
     @Test
     void resolvesPreferredAndNormalizedToolNamesCleanly() {
-        Set<String> discovered = Set.of("wikipedia_search_articles", "tavily_search", "openlibrary_search_books");
+        Set<String> discovered = Set.of("search", "tavily_search", "fetchWebContent");
+        assertThat(StreamableHttpMcpClientManager.resolveToolName(
+                discovered, List.of("search", "webSearch", "search_web"))).isEqualTo("search");
         assertThat(StreamableHttpMcpClientManager.resolveToolName(
                 discovered, List.of("tavily-search", "tavily_search"))).isEqualTo("tavily_search");
-        assertThat(StreamableHttpMcpClientManager.resolveToolName(
-                discovered, List.of("wikipedia_search_articles"))).isEqualTo("wikipedia_search_articles");
-        assertThat(StreamableHttpMcpClientManager.resolveToolName(
-                discovered, List.of("openlibrary_search_books"))).isEqualTo("openlibrary_search_books");
     }
 
     @Test
@@ -73,39 +69,33 @@ class ExternalKnowledgeMcpTest {
         EvidenceRegistry blockedRegistry = new EvidenceRegistry();
         ToolContext blockedCtx = new ToolContext(AgentToolContextKeys.asMap(
                 scope(false), blockedRegistry));
-        assertThat(tools.lookupWikipedia("存在主义", null, blockedCtx)).contains("disabled");
+        assertThat(tools.searchWeb("存在主义", null, blockedCtx)).contains("disabled");
         assertThat(tools.searchWebBackground("加缪 访谈", null, blockedCtx)).contains("disabled");
-        assertThat(tools.lookupOpenLibrary("Albert Camus", "AUTHORS", blockedCtx)).contains("disabled");
         verify(invoker, never()).callFirstMatchingTool(any(), anyList(), any());
         assertThat(blockedRegistry.facts()).isEmpty();
 
-        when(invoker.callFirstMatchingTool(eq(McpServerKey.WIKIPEDIA), anyList(), any()))
+        when(invoker.callFirstMatchingTool(eq(McpServerKey.WEB_SEARCH), anyList(), any()))
                 .thenReturn(Optional.of("存在主义是二十世纪欧洲哲学流派。"));
         when(invoker.callFirstMatchingTool(eq(McpServerKey.TAVILY), anyList(), any()))
                 .thenReturn(Optional.of("加缪在1957年获得诺贝尔文学奖。"));
-        when(invoker.callFirstMatchingTool(eq(McpServerKey.OPEN_LIBRARY), anyList(), any()))
-                .thenReturn(Optional.of("Works: L'Étranger, La Peste, Le Mythe de Sisyphe."));
 
         EvidenceRegistry allowedRegistry = new EvidenceRegistry();
         ToolContext allowedCtx = new ToolContext(AgentToolContextKeys.asMap(
                 scope(true), allowedRegistry));
 
-        assertThat(tools.lookupWikipedia("存在主义", null, allowedCtx)).contains("Wikipedia");
+        assertThat(tools.searchWeb("存在主义", null, allowedCtx)).contains("Web search");
         assertThat(tools.searchWebBackground("加缪 诺贝尔奖", "general", allowedCtx)).contains("Tavily");
-        assertThat(tools.lookupOpenLibrary("Albert Camus", "AUTHORS", allowedCtx)).contains("Open Library");
 
-        assertThat(allowedRegistry.facts()).hasSize(3);
-        assertThat(allowedRegistry.facts().get(0)).contains("[外部参考·Wikipedia｜存在主义]");
+        assertThat(allowedRegistry.facts()).hasSize(2);
+        assertThat(allowedRegistry.facts().get(0)).contains("[外部参考·联网搜索｜存在主义]");
         assertThat(allowedRegistry.facts().get(1)).contains("[外部参考·Tavily 联网检索｜加缪 诺贝尔奖]");
-        assertThat(allowedRegistry.facts().get(2)).contains("[外部参考·Open Library｜Albert Camus]");
     }
 
     @Test
     void scopeAwareToolBinderBindsOnlyEnabledExternalMcpToolsAndPreservesAlphabeticalOrder() {
         McpToolInvoker invoker = mock(McpToolInvoker.class);
-        when(invoker.isAvailable(McpServerKey.WIKIPEDIA)).thenReturn(true);
+        when(invoker.isAvailable(McpServerKey.WEB_SEARCH)).thenReturn(true);
         when(invoker.isAvailable(McpServerKey.TAVILY)).thenReturn(false);
-        when(invoker.isAvailable(McpServerKey.OPEN_LIBRARY)).thenReturn(true);
 
         ReadingRetrievalTools retrieval = new ReadingRetrievalTools(
                 mock(RagRetrievalService.class),
@@ -127,17 +117,17 @@ class ExternalKnowledgeMcpTest {
         List<String> internalOnly = binder.bind(ScopeLevel.READ_SO_FAR, false).stream()
                 .map(cb -> cb.getToolDefinition().name())
                 .toList();
-        assertThat(internalOnly).doesNotContain("lookup_wikipedia", "search_web_background", "lookup_open_library");
+        assertThat(internalOnly).doesNotContain("search_web", "search_web_background");
         assertThat(internalOnly).isSorted();
 
         List<String> withExternal = binder.bind(ScopeLevel.READ_SO_FAR, true).stream()
                 .map(cb -> cb.getToolDefinition().name())
                 .toList();
         assertThat(withExternal)
-                .contains("lookup_wikipedia", "lookup_open_library")
+                .contains("search_web")
                 .doesNotContain("search_web_background");
         assertThat(withExternal).isSorted();
-        assertThat(withExternal.size()).isEqualTo(internalOnly.size() + 2);
+        assertThat(withExternal.size()).isEqualTo(internalOnly.size() + 1);
     }
 
     private static ResolvedScope scope(boolean allowExternal) {

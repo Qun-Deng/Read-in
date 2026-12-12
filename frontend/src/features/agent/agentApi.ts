@@ -35,7 +35,7 @@ export interface ReadingScope {
 }
 
 export interface McpServerStatus {
-  key: 'wikipedia' | 'tavily' | 'openLibrary' | string
+  key: 'webSearch' | 'tavily' | string
   label: string
   toolName: string
   enabled: boolean

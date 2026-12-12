@@ -426,7 +426,7 @@ public class ReadingAgentEngine {
         if (isNonPersonalBackgroundOrPlot(scope, request)) {
             sb.append("<turn_hint>本轮是背景或剧情问题：不要调用 search_notes_and_reflections、")
                     .append("explore_knowledge_graph 或 propose_graph_link；书架与进度用 get_reading_state，")
-                    .append("正文用 search_passages，书外背景可查 lookup_wikipedia 或 lookup_open_library（若可用）。")
+                    .append("正文用 search_passages，书外背景可查 search_web（若可用）。")
                     .append("</turn_hint>\n");
         }
         if (scope.level() == ScopeLevel.WHOLE_BOOK && !scope.spoilerGuard()) {
@@ -545,12 +545,10 @@ public class ReadingAgentEngine {
                     "SAVE_ANNOTATION".equalsIgnoreCase(mode) ? "生成批注保存卡片" : "起草读书札记卡片";
             case "propose_graph_link" -> "生成图谱关联建议";
             case "propose_plan_adjustment" -> "生成计划调整建议";
-            case "lookup_wikipedia" ->
-                    !query.isBlank() ? "查询百科「" + query + "」" : "查询 Wikipedia 百科";
+            case "search_web" ->
+                    !query.isBlank() ? "联网搜索「" + query + "」" : "联网搜索书外资料";
             case "search_web_background" ->
                     !query.isBlank() ? "联网查背景「" + query + "」" : "联网检索书外背景";
-            case "lookup_open_library" ->
-                    !query.isBlank() ? "查询书目「" + query + "」" : "查询 Open Library 书目";
             default -> "检索参考资料";
         };
     }

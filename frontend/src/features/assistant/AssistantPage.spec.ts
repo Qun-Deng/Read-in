@@ -73,7 +73,7 @@ describe('AssistantPage', () => {
     window.localStorage.clear()
     document.body.innerHTML = ''
     mockedMcpStatus.mockResolvedValue([
-      { key: 'wikipedia', label: 'Wikipedia 百科', toolName: 'lookup_wikipedia', enabled: true, connected: false, discoveredTools: 0 },
+      { key: 'webSearch', label: 'Open WebSearch 联网', toolName: 'search_web', enabled: true, connected: false, discoveredTools: 0 },
     ])
     mockedList.mockResolvedValue([
       {

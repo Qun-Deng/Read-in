@@ -13,11 +13,10 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
 /**
- * Curated, spoiler-aware external knowledge tools backed by three Streamable HTTP MCP servers:
+ * Curated, spoiler-aware external knowledge tools backed by Streamable HTTP MCP servers:
  * <ul>
- *   <li>{@code lookup_wikipedia} &rarr; Wikipedia MCP ({@code @cyanheads/wikipedia-mcp-server})</li>
+ *   <li>{@code search_web} &rarr; Open WebSearch multi-engine MCP ({@code Aas-ee/open-webSearch})</li>
  *   <li>{@code search_web_background} &rarr; Tavily Remote MCP ({@code https://mcp.tavily.com/mcp/})</li>
- *   <li>{@code lookup_open_library} &rarr; Open Library MCP ({@code @cyanheads/openlibrary-mcp-server})</li>
  * </ul>
  *
  * <p>Every tool enforces {@link ResolvedScope#allowExternalKnowledge()} from immutable {@link ToolContext}
@@ -35,37 +34,39 @@ public class ExternalKnowledgeMcpTools {
         this.invoker = invoker;
     }
 
-    @Tool(name = "lookup_wikipedia",
-            description = "需要核实时代背景、创作背景、历史语境、作者生平、思想流派或通识概念时优先查 Wikipedia 百科。"
-                    + "可查历史事件与地理信息。防剧透开启时严禁查询剧情梗概或人物命运。")
-    public String lookupWikipedia(
-            @ToolParam(description = "Encyclopedia search query or exact article title") String query,
-            @ToolParam(required = false, description = "Optional mode: SEARCH (default) or ARTICLE") String mode,
+    @Tool(name = "search_web",
+            description = "需要核实时代背景、创作背景、历史语境、作者生平、思想流派、书评或公开资料时优先联网搜索。"
+                    + "支持 DuckDuckGo、Bing、Baidu 等多引擎结果；防剧透开启时严禁搜索剧情梗概或人物命运。")
+    public String searchWeb(
+            @ToolParam(description = "Focused web search query") String query,
+            @ToolParam(required = false, description = "Optional result limit, default 5") Integer limit,
             ToolContext toolContext) {
         ResolvedScope scope = AgentToolContextKeys.requireScope(toolContext);
         EvidenceRegistry registry = AgentToolContextKeys.requireRegistry(toolContext);
         if (!scope.allowExternalKnowledge()) {
-            return "External Wikipedia lookup is disabled for this turn.";
+            return "External web search is disabled for this turn.";
         }
         String trimmed = query == null ? "" : query.strip();
         if (trimmed.isEmpty()) {
-            return "Wikipedia query must not be empty.";
+            return "Web search query must not be empty.";
         }
-        boolean articleMode = mode != null && "ARTICLE".equalsIgnoreCase(mode.trim());
-        List<String> candidates = articleMode
-                ? List.of("wikipedia_get_article", "get_article", "wikipedia_search_articles", "search_wikipedia")
-                : List.of("wikipedia_search_articles", "search_wikipedia", "wikipedia_get_article", "search");
-        Map<String, Object> args = articleMode
-                ? Map.of("title", trimmed)
-                : Map.of("query", trimmed, "limit", 3);
+        int resultLimit = limit == null ? 5 : Math.min(10, Math.max(1, limit));
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("query", trimmed);
+        args.put("limit", resultLimit);
+        // Keep one blocked engine from hiding the whole search; open-websearch merges the rest.
+        args.put("engines", List.of("duckduckgo", "bing", "baidu"));
 
-        Optional<String> result = invoker.callFirstMatchingTool(McpServerKey.WIKIPEDIA, candidates, args);
+        Optional<String> result = invoker.callFirstMatchingTool(
+                McpServerKey.WEB_SEARCH,
+                List.of("search", "webSearch", "search_web"),
+                args);
         if (result.isEmpty()) {
-            return "Wikipedia MCP returned no results or is currently unavailable.";
+            return "Open WebSearch MCP returned no results or is currently unavailable.";
         }
         String clean = sanitize(result.get(), FACT_MAX_CHARS);
-        registry.addFact("[外部参考·Wikipedia｜" + truncate(trimmed, 40) + "] " + clean);
-        return "Wikipedia lookup saved to external facts: " + truncate(clean, CARD_MAX_CHARS);
+        registry.addFact("[外部参考·联网搜索｜" + truncate(trimmed, 40) + "] " + clean);
+        return "Web search saved to external facts: " + truncate(clean, CARD_MAX_CHARS);
     }
 
     @Tool(name = "search_web_background",
@@ -102,39 +103,6 @@ public class ExternalKnowledgeMcpTools {
         String clean = sanitize(result.get(), FACT_MAX_CHARS);
         registry.addFact("[外部参考·Tavily 联网检索｜" + truncate(trimmed, 40) + "] " + clean);
         return "Tavily web background saved to external facts: " + truncate(clean, CARD_MAX_CHARS);
-    }
-
-    @Tool(name = "lookup_open_library",
-            description = "需要核实创作背景中的出版年代、版本、作者书目或相关作品时优先查 Open Library。"
-                    + "可按书名、作者、主题或 ISBN 检索书目与延伸阅读；作者生平、时代背景与思想流派优先查百科。")
-    public String lookupOpenLibrary(
-            @ToolParam(description = "Book title, author name, subject, or ISBN") String query,
-            @ToolParam(required = false, description = "Optional mode: BOOKS (default) or AUTHORS") String mode,
-            ToolContext toolContext) {
-        ResolvedScope scope = AgentToolContextKeys.requireScope(toolContext);
-        EvidenceRegistry registry = AgentToolContextKeys.requireRegistry(toolContext);
-        if (!scope.allowExternalKnowledge()) {
-            return "External Open Library lookup is disabled for this turn.";
-        }
-        String trimmed = query == null ? "" : query.strip();
-        if (trimmed.isEmpty()) {
-            return "Open Library query must not be empty.";
-        }
-        boolean authorMode = mode != null && "AUTHORS".equalsIgnoreCase(mode.trim());
-        List<String> candidates = authorMode
-                ? List.of("openlibrary_search_authors", "search_authors", "openlibrary_search_books")
-                : List.of("openlibrary_search_books", "search_books", "get_book_by_title", "search");
-        Map<String, Object> args = new LinkedHashMap<>();
-        args.put("query", trimmed);
-        args.put("limit", 5);
-
-        Optional<String> result = invoker.callFirstMatchingTool(McpServerKey.OPEN_LIBRARY, candidates, args);
-        if (result.isEmpty()) {
-            return "Open Library MCP returned no results or is currently unavailable.";
-        }
-        String clean = sanitize(result.get(), FACT_MAX_CHARS);
-        registry.addFact("[外部参考·Open Library｜" + truncate(trimmed, 40) + "] " + clean);
-        return "Open Library metadata saved to external facts: " + truncate(clean, CARD_MAX_CHARS);
     }
 
     private static String sanitize(String raw, int maxChars) {

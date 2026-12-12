@@ -174,19 +174,15 @@ readingagent:
   mcp:
     enabled: ${MCP_ENABLED:false}
     request-timeout-ms: ${MCP_REQUEST_TIMEOUT_MS:12000}
-    wikipedia:
-      enabled: ${MCP_WIKIPEDIA_ENABLED:true}
-      base-url: ${MCP_WIKIPEDIA_URL:http://localhost:3010}
-      endpoint: ${MCP_WIKIPEDIA_ENDPOINT:/mcp}
+    web-search:
+      enabled: ${MCP_WEBSEARCH_ENABLED:true}
+      base-url: ${MCP_WEBSEARCH_URL:http://localhost:3000}
+      endpoint: ${MCP_WEBSEARCH_ENDPOINT:/mcp}
     tavily:
       enabled: ${MCP_TAVILY_ENABLED:true}
       base-url: ${MCP_TAVILY_URL:https://mcp.tavily.com}
       endpoint: ${MCP_TAVILY_ENDPOINT:/mcp/}
       api-key: ${TAVILY_API_KEY:}
-    open-library:
-      enabled: ${MCP_OPEN_LIBRARY_ENABLED:true}
-      base-url: ${MCP_OPEN_LIBRARY_URL:http://localhost:3011}
-      endpoint: ${MCP_OPEN_LIBRARY_ENDPOINT:/mcp}
 graph:
   link:
     # Judged relations at or above this confidence join the knowledge graph without review.

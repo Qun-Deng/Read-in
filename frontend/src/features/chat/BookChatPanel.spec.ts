@@ -321,16 +321,15 @@ describe('BookChatPanel', () => {
       if (config.url === '/books/7/chat/sessions') return []
       if (config.url === '/agent/mcp/status') {
         return [
-          { key: 'wikipedia', label: 'Wikipedia 百科', toolName: 'lookup_wikipedia', enabled: true, connected: false, discoveredTools: 0 },
+          { key: 'webSearch', label: 'Open WebSearch 联网', toolName: 'search_web', enabled: true, connected: false, discoveredTools: 0 },
           { key: 'tavily', label: 'Tavily 联网搜索', toolName: 'search_web_background', enabled: true, connected: false, discoveredTools: 0 },
-          { key: 'openLibrary', label: 'Open Library 书目库', toolName: 'lookup_open_library', enabled: true, connected: false, discoveredTools: 0 },
         ]
       }
       return []
     })
     vi.mocked(http.post).mockResolvedValue({
       data: responseStream(
-        'event:step\ndata:{"node":"tool:lookup_wikipedia","label":"百科背景","summary":"查询百科「存在主义」","durationMs":320}\n\n'
+        'event:step\ndata:{"node":"tool:search_web","label":"联网搜索","summary":"联网搜索「存在主义」","durationMs":320}\n\n'
         + 'event:context\ndata:{"scopeLevel":"READ_SO_FAR","spoilerGuard":true,"toolCalls":1,"decisionRounds":1,"evidence":1}\n\n'
         + 'event:done\ndata:{"sessionId":11,"requestId":"r-mcp","scopeLevel":"READ_SO_FAR","spoilerGuard":true,"content":"已结合书外百科背景解答。","citations":[],"actions":[]}\n\n',
       ),
@@ -340,7 +339,7 @@ describe('BookChatPanel', () => {
     await flushPromises()
     const toggle = wrapper.get('[data-testid="external-knowledge-toggle"]')
     expect(toggle.attributes('aria-checked')).toBe('true')
-    expect(toggle.attributes('title')).toContain('Wikipedia 百科')
+    expect(toggle.attributes('title')).toContain('Open WebSearch 联网')
 
     await toggle.trigger('click')
     expect(toggle.attributes('aria-checked')).toBe('false')
@@ -366,7 +365,7 @@ describe('BookChatPanel', () => {
     expect(trace.text()).toContain('已检索 1 步 · 1 条依据')
     expect(wrapper.find('[data-testid="agent-trace-timeline"]').exists()).toBe(false)
     await trace.get('[data-testid="agent-trace-toggle"]').trigger('click')
-    expect(wrapper.get('[data-testid="agent-trace-timeline"]').text()).toContain('查询百科「存在主义」')
+    expect(wrapper.get('[data-testid="agent-trace-timeline"]').text()).toContain('联网搜索「存在主义」')
   })
 
   it('retries a failed stream with the same request id', async () => {
