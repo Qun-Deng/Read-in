@@ -245,7 +245,7 @@ async function confirmDelete(): Promise<void> {
             <div class="mt-3 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               <NoteCard v-for="note in chapter.notes" :key="note.id" :note="note" :show-chapter="false">
                 <template #actions>
-                  <button type="button" class="focus-ring grid size-7 place-items-center text-[#9A968F] hover:text-[#8B4940]" :aria-label="`删除笔记 ${note.id}`" @click="deleteTarget = note">
+                  <button type="button" class="focus-ring grid size-6 place-items-center text-[#9A968F] hover:text-[#8B4940]" :aria-label="`删除笔记 ${note.id}`" @click="deleteTarget = note">
                     <Trash2 :size="14" aria-hidden="true" />
                   </button>
                 </template>
