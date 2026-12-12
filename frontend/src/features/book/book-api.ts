@@ -41,6 +41,14 @@ export function updateBookStatus(bookId: number, status: ReadingStatus): Promise
   })
 }
 
+export function renameBook(bookId: number, title: string): Promise<Book> {
+  return apiRequest({
+    method: 'PATCH',
+    url: `/books/${bookId}`,
+    data: { title },
+  })
+}
+
 export function deleteBook(bookId: number): Promise<void> {
   return apiRequest({
     method: 'DELETE',

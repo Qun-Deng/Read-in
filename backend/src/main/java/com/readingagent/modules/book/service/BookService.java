@@ -1,6 +1,7 @@
 package com.readingagent.modules.book.service;
 
 import com.readingagent.common.result.PageResult;
+import com.readingagent.modules.book.model.dto.UpdateBookRequest;
 import com.readingagent.modules.book.model.dto.UpdateBookStatusRequest;
 import com.readingagent.modules.book.model.vo.BookDownloadUrlVO;
 import com.readingagent.modules.book.model.vo.BookFile;
@@ -16,6 +17,8 @@ public interface BookService {
     BookVO getBook(Long bookId);
 
     BookVO updateReadingStatus(Long bookId, UpdateBookStatusRequest request);
+
+    BookVO renameBook(Long bookId, UpdateBookRequest request);
 
     void deleteBook(Long bookId);
 

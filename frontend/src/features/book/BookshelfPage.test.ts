@@ -2,13 +2,14 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { deleteBook, listBooks, updateBookStatus, uploadBook } from './book-api'
+import { deleteBook, listBooks, renameBook, updateBookStatus, uploadBook } from './book-api'
 import BookshelfPage from './BookshelfPage.vue'
 
 vi.mock('./book-api', () => ({
   listBooks: vi.fn(),
   uploadBook: vi.fn(),
   updateBookStatus: vi.fn(),
+  renameBook: vi.fn(),
   deleteBook: vi.fn(),
 }))
 vi.mock('@/features/auth/useAuthSession', () => ({
@@ -60,6 +61,7 @@ describe('BookshelfPage', () => {
     vi.mocked(listBooks).mockResolvedValue(pageResult)
     vi.mocked(uploadBook).mockResolvedValue({ ...pageResult.records[0], id: 2, title: '新书' })
     vi.mocked(updateBookStatus).mockResolvedValue({ ...pageResult.records[0], status: 'FINISHED' })
+    vi.mocked(renameBook).mockResolvedValue({ ...pageResult.records[0], title: '夜航西飞（典藏版）' })
     vi.mocked(deleteBook).mockResolvedValue(undefined)
   })
 
@@ -179,5 +181,26 @@ describe('BookshelfPage', () => {
 
     expect(deleteBook).toHaveBeenCalledWith(1)
     expect(wrapper.text()).toContain('已删除《夜航西飞》')
+  })
+
+  it('renames a book through the card menu modal and updates the shelf', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('button[aria-label="更改《夜航西飞》的阅读状态"]').trigger('click')
+    const renameAction = wrapper.findAll('[role="menuitem"]').find((item) => item.text().includes('重命名'))
+    await renameAction!.trigger('click')
+
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.text()).toContain('重命名书籍')
+    const input = dialog.get('input[type="text"]')
+    expect((input.element as HTMLInputElement).value).toBe('夜航西飞')
+
+    await input.setValue('  夜航西飞（典藏版）  ')
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(renameBook).toHaveBeenCalledWith(1, '夜航西飞（典藏版）')
+    expect(wrapper.text()).toContain('已重命名为《夜航西飞（典藏版）》')
   })
 })

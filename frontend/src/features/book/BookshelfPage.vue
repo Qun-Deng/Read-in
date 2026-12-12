@@ -17,10 +17,11 @@ import AppShell from '@/shared/components/AppShell.vue'
 import PageHeader from '@/shared/components/PageHeader.vue'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 
-import { deleteBook, listBooks, updateBookStatus, uploadBook } from './book-api'
+import { deleteBook, listBooks, renameBook, updateBookStatus, uploadBook } from './book-api'
 import { validateEpubFile } from './book-file'
 import type { Book, ReadingStatus } from './types'
 import BookCard from './BookCard.vue'
+import RenameBookModal from './RenameBookModal.vue'
 
 type StatusFilter = 'ALL' | ReadingStatus
 type PaginationItem = number | 'ellipsis'
@@ -37,6 +38,9 @@ const uploading = ref(false)
 const uploadProgress = ref(0)
 const dragActive = ref(false)
 const updatingBookId = ref<number | null>(null)
+const renameTarget = ref<Book | null>(null)
+const renaming = ref(false)
+const renameError = ref('')
 const deleteTarget = ref<Book | null>(null)
 const deleting = ref(false)
 const deleteError = ref('')
@@ -196,6 +200,45 @@ async function changeStatus(book: Book, status: ReadingStatus): Promise<void> {
     showNotice('error', apiErrorMessage(error, '状态更新失败'))
   } finally {
     updatingBookId.value = null
+  }
+}
+
+function requestRename(book: Book): void {
+  renameTarget.value = book
+  renameError.value = ''
+}
+
+function cancelRename(): void {
+  if (renaming.value) return
+  renameTarget.value = null
+  renameError.value = ''
+}
+
+async function confirmRename(title: string): Promise<void> {
+  const target = renameTarget.value
+  if (!target || renaming.value) return
+  renaming.value = true
+  renameError.value = ''
+  try {
+    const updated = await renameBook(target.id, title)
+    queryClient.setQueriesData<PageResult<Book>>({ queryKey: ['bookshelf'] }, (data) => {
+      if (!data) return data
+      return {
+        ...data,
+        records: data.records.map((item) => item.id === updated.id ? updated : item),
+      }
+    })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['bookshelf'] }),
+      queryClient.invalidateQueries({ queryKey: ['book', target.id] }),
+      queryClient.invalidateQueries({ queryKey: ['plan-candidate-books'] }),
+    ])
+    renameTarget.value = null
+    showNotice('success', `已重命名为《${updated.title}》`)
+  } catch (error) {
+    renameError.value = apiErrorMessage(error, '重命名失败，请稍后重试')
+  } finally {
+    renaming.value = false
   }
 }
 
@@ -366,6 +409,7 @@ onBeforeUnmount(() => {
           :book="book"
           :updating="updatingBookId === book.id"
           @update-status="changeStatus(book, $event)"
+          @rename="requestRename(book)"
           @delete="requestDelete(book)"
         />
       </div>
@@ -393,6 +437,13 @@ onBeforeUnmount(() => {
       </nav>
     </template>
 
+    <RenameBookModal
+      :book="renameTarget"
+      :busy="renaming"
+      :error="renameError"
+      @cancel="cancelRename"
+      @confirm="confirmRename"
+    />
     <ConfirmModal
       :open="Boolean(deleteTarget)"
       title="删除这本书？"

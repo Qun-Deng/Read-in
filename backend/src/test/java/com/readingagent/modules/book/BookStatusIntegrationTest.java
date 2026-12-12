@@ -127,6 +127,50 @@ class BookStatusIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void renamesOwnBookAndRejectsCrossUserAndInvalidTitles() throws Exception {
+        AuthenticatedUser userA = registerAndLogin("rename_a_" + shortId());
+        AuthenticatedUser userB = registerAndLogin("rename_b_" + shortId());
+        Long bookA = seedBook(userA.id(), "1(1)");
+
+        mvc.perform(patch("/api/books/{id}", bookA)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("title", "  三体 · 黑暗森林  "))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.id").value(bookA))
+                .andExpect(jsonPath("$.data.title").value("三体 · 黑暗森林"));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT title FROM books WHERE id = ?", String.class, bookA))
+                .isEqualTo("三体 · 黑暗森林");
+
+        mvc.perform(patch("/api/books/{id}", bookA)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userB.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("title", "篡改书名"))))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject(
+                "SELECT title FROM books WHERE id = ?", String.class, bookA))
+                .isEqualTo("三体 · 黑暗森林");
+
+        mvc.perform(patch("/api/books/{id}", bookA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("title", "无权限"))))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(patch("/api/books/{id}", bookA)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("title", "   "))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/books/{id}", bookA)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("title", "书".repeat(256)))))
+                .andExpect(status().isBadRequest());
+    }
+
     private Long seedBook(Long userId, String title) throws Exception {
         OffsetDateTime oldTimestamp = OffsetDateTime.parse("2020-01-01T00:00:00Z");
         return jdbc.queryForObject("""

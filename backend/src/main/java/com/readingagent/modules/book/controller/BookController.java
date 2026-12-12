@@ -2,6 +2,7 @@ package com.readingagent.modules.book.controller;
 
 import com.readingagent.common.result.Result;
 import com.readingagent.common.result.PageResult;
+import com.readingagent.modules.book.model.dto.UpdateBookRequest;
 import com.readingagent.modules.book.model.dto.UpdateBookStatusRequest;
 import com.readingagent.modules.book.model.vo.BookDownloadUrlVO;
 import com.readingagent.modules.book.model.vo.BookVO;
@@ -51,6 +52,13 @@ public class BookController {
     @GetMapping("/{id}")
     public Result<BookVO> get(@PathVariable Long id) {
         return Result.success(bookService.getBook(id));
+    }
+
+    @PatchMapping("/{id}")
+    public Result<BookVO> rename(
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateBookRequest request) {
+        return Result.success(bookService.renameBook(id, request));
     }
 
     @PatchMapping("/{id}/status")
