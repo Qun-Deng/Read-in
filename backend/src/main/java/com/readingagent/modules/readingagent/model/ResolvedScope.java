@@ -18,7 +18,24 @@ public record ResolvedScope(
         SelectionAnchor selection,
         GraphAnchor graphAnchor,
         ZoneId zoneId,
-        UUID requestId) {
+        UUID requestId,
+        boolean allowExternalKnowledge) {
+
+    public ResolvedScope(
+            long userId,
+            ScopeLevel level,
+            Long bookId,
+            String bookTitle,
+            Integer spineIndex,
+            boolean spoilerGuard,
+            Integer maxChunkIndex,
+            SelectionAnchor selection,
+            GraphAnchor graphAnchor,
+            ZoneId zoneId,
+            UUID requestId) {
+        this(userId, level, bookId, bookTitle, spineIndex, spoilerGuard, maxChunkIndex,
+                selection, graphAnchor, zoneId, requestId, false);
+    }
 
     public boolean isBookLocked() {
         return level != ScopeLevel.LIBRARY && bookId != null;

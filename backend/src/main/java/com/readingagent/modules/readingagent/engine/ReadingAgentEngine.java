@@ -160,7 +160,8 @@ public class ReadingAgentEngine {
                 raw.selection(),
                 raw.graphAnchor(),
                 zoneId,
-                request.requestId());
+                request.requestId(),
+                raw.effectiveAllowExternalKnowledge());
     }
 
     public ExecutionResult execute(
@@ -187,8 +188,8 @@ public class ReadingAgentEngine {
                 "作用域 %s%s".formatted(scope.level().name(), scope.spoilerGuard() ? "（防剧透）" : ""),
                 elapsedMs(scopeStart));
 
-        List<ToolCallback> activeTools = toolBinder.bind(scope.level());
-        Map<String, ToolCallback> allowedByName = toolBinder.bindMap(scope.level());
+        List<ToolCallback> activeTools = toolBinder.bind(scope.level(), scope.allowExternalKnowledge());
+        Map<String, ToolCallback> allowedByName = toolBinder.bindMap(scope.level(), scope.allowExternalKnowledge());
         Map<String, Object> toolContextMap = AgentToolContextKeys.asMap(scope, registry);
         ToolContext toolContext = new ToolContext(toolContextMap);
 
@@ -350,6 +351,9 @@ public class ReadingAgentEngine {
         StringBuilder sb = new StringBuilder();
         sb.append("<scope level=\"").append(scope.level().name())
                 .append("\" spoilerGuard=\"").append(scope.spoilerGuard()).append("\"");
+        if (scope.allowExternalKnowledge()) {
+            sb.append(" allowExternalKnowledge=\"true\"");
+        }
         if (scope.bookId() != null) {
             sb.append(" bookId=\"").append(scope.bookId()).append("\"");
         }
@@ -363,6 +367,9 @@ public class ReadingAgentEngine {
             sb.append(" intentHint=\"").append(request.intentHint().trim()).append("\"");
         }
         sb.append("/>\n");
+        if (scope.allowExternalKnowledge() && scope.spoilerGuard()) {
+            sb.append("<external_policy>仅查询历史/概念/作者/书目等书外背景，严禁利用外部工具查询本书未读剧情或角色结局。</external_policy>\n");
+        }
         if (scope.selection() != null && scope.selection().quote() != null && !scope.selection().quote().isBlank()) {
             sb.append("<selection_quote>").append(scope.selection().quote().strip()).append("</selection_quote>\n");
         }
