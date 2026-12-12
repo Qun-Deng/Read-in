@@ -234,7 +234,6 @@ async function confirmRename(title: string): Promise<void> {
       queryClient.invalidateQueries({ queryKey: ['plan-candidate-books'] }),
     ])
     renameTarget.value = null
-    showNotice('success', `已重命名为《${updated.title}》`)
   } catch (error) {
     renameError.value = apiErrorMessage(error, '重命名失败，请稍后重试')
   } finally {
