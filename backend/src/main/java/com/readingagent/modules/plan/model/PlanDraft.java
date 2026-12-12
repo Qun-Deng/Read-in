@@ -1,5 +1,7 @@
 package com.readingagent.modules.plan.model;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -20,6 +22,7 @@ public record PlanDraft(
         items = List.copyOf(items);
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record Item(
             long bookId,
             String bookTitle,
@@ -29,6 +32,48 @@ public record PlanDraft(
             int endSpineIndex,
             int endChunkIndex,
             int plannedMinutes,
-            int position) {
+            int position,
+            String startChapterTitle,
+            String endChapterTitle) {
+
+        @JsonCreator
+        public Item(
+                long bookId,
+                String bookTitle,
+                LocalDate scheduledDate,
+                int startSpineIndex,
+                int startChunkIndex,
+                int endSpineIndex,
+                int endChunkIndex,
+                int plannedMinutes,
+                int position,
+                String startChapterTitle,
+                String endChapterTitle) {
+            this.bookId = bookId;
+            this.bookTitle = bookTitle;
+            this.scheduledDate = scheduledDate;
+            this.startSpineIndex = startSpineIndex;
+            this.startChunkIndex = startChunkIndex;
+            this.endSpineIndex = endSpineIndex;
+            this.endChunkIndex = endChunkIndex;
+            this.plannedMinutes = plannedMinutes;
+            this.position = position;
+            this.startChapterTitle = startChapterTitle;
+            this.endChapterTitle = endChapterTitle;
+        }
+
+        public Item(
+                long bookId,
+                String bookTitle,
+                LocalDate scheduledDate,
+                int startSpineIndex,
+                int startChunkIndex,
+                int endSpineIndex,
+                int endChunkIndex,
+                int plannedMinutes,
+                int position) {
+            this(bookId, bookTitle, scheduledDate, startSpineIndex, startChunkIndex,
+                    endSpineIndex, endChunkIndex, plannedMinutes, position, null, null);
+        }
     }
 }

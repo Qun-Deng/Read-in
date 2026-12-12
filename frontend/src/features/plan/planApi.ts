@@ -50,6 +50,8 @@ export interface PlanDraftItem {
   endChunkIndex: number
   plannedMinutes: number
   position: number
+  startChapterTitle?: string | null
+  endChapterTitle?: string | null
 }
 
 export interface PlanDraftDiffChange {
@@ -109,6 +111,8 @@ export interface PlanItem {
   plannedMinutes: number
   position: number
   status: PlanItemStatus
+  startChapterTitle?: string | null
+  endChapterTitle?: string | null
 }
 
 export interface ReadingPlan {

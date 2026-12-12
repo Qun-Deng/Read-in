@@ -1,5 +1,7 @@
 package com.readingagent.modules.plan.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.readingagent.modules.plan.model.InitialPlanInput;
 import com.readingagent.modules.plan.model.PlanDraft;
 import com.readingagent.modules.plan.model.PlanIntensity;
@@ -127,6 +129,59 @@ class DeterministicPlanAllocatorTest {
             assertThat(item.endSpineIndex()).isGreaterThanOrEqualTo(item.startSpineIndex());
             assertThat(item.startChunkIndex()).isLessThanOrEqualTo(item.endChunkIndex());
         });
+        assertThat(draft.items().getFirst().startChapterTitle()).isEqualTo("Ch 4");
+        assertThat(draft.items().getLast().endChapterTitle()).isEqualTo("Ch 5");
+    }
+
+    @Test
+    void suppressesBookWideRepeatedBoilerplateTitlesOnDraftItems() {
+        InitialPlanInput input = new InitialPlanInput(
+                LocalDate.of(2026, 12, 12), 7, 20, List.of());
+        PlanBookOutlineTool.BookOutline book = new PlanBookOutlineTool.BookOutline(
+                39L, "超时空辉夜姬", "READING", new BigDecimal("60"), 13, "READY",
+                List.of(
+                        new PlanBookOutlineTool.Chapter(1, "超かぐや姫！", 0, 0, 100),
+                        new PlanBookOutlineTool.Chapter(8, "超かぐや姫！", 7, 7, 500),
+                        new PlanBookOutlineTool.Chapter(13, "超かぐや姫！", 146, 166, 10_000),
+                        new PlanBookOutlineTool.Chapter(14, "超かぐや姫！", 167, 175, 4_000)),
+                0);
+
+        PlanDraft draft = allocator.allocate(
+                input,
+                new PlanRankingResponse(List.of(39L), PlanIntensity.BALANCED),
+                List.of(book),
+                false);
+
+        assertThat(draft.items()).isNotEmpty();
+        assertThat(draft.items()).allSatisfy(item -> {
+            assertThat(item.startChapterTitle()).isNull();
+            assertThat(item.endChapterTitle()).isNull();
+        });
+    }
+
+    @Test
+    void deserializesLegacyPlanDraftItemJsonWithoutChapterTitles() throws Exception {
+        ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
+        String legacyJson = """
+                {
+                  "bookId": 39,
+                  "bookTitle": "超时空辉夜姬",
+                  "scheduledDate": "2026-12-12",
+                  "startSpineIndex": 13,
+                  "startChunkIndex": 146,
+                  "endSpineIndex": 13,
+                  "endChunkIndex": 166,
+                  "plannedMinutes": 20,
+                  "position": 1
+                }
+                """;
+
+        PlanDraft.Item parsed = mapper.readValue(legacyJson, PlanDraft.Item.class);
+
+        assertThat(parsed.bookId()).isEqualTo(39L);
+        assertThat(parsed.startSpineIndex()).isEqualTo(13);
+        assertThat(parsed.startChapterTitle()).isNull();
+        assertThat(parsed.endChapterTitle()).isNull();
     }
 
     private PlanBookOutlineTool.BookOutline book(

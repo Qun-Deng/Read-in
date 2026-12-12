@@ -39,6 +39,8 @@ export interface ScheduleEntry {
   plannedMinutes: number
   position: number
   status?: PlanItemStatus
+  startChapterTitle?: string | null
+  endChapterTitle?: string | null
 }
 
 export interface ScheduleDay {
@@ -91,13 +93,38 @@ export function formatPlanRange(startDate: string, endDate: string): string {
   return `${formatPlanDate(startDate)} 至 ${formatPlanDate(endDate)}`
 }
 
+function normalizeChapterTitle(
+  title: string | null | undefined,
+  bookTitle?: string,
+): string | null {
+  const trimmed = title?.trim()
+  if (!trimmed) return null
+  if (/^unnamed chapter$/i.test(trimmed)) return null
+  if (bookTitle && trimmed === bookTitle.trim()) return null
+  return trimmed
+}
+
 export function formatReadingRange(entry: ScheduleEntry): string {
   const chunkStart = entry.startChunkIndex + 1
   const chunkEnd = entry.endChunkIndex + 1
-  const chapter = entry.startSpineIndex === entry.endSpineIndex
-    ? `第 ${entry.startSpineIndex} 章`
-    : `第 ${entry.startSpineIndex}-${entry.endSpineIndex} 章`
-  return `${chapter} · 片段 ${chunkStart}-${chunkEnd}`
+  const chunks = chunkStart === chunkEnd
+    ? `片段 ${chunkStart}`
+    : `片段 ${chunkStart}-${chunkEnd}`
+
+  const startTitle = normalizeChapterTitle(entry.startChapterTitle, entry.bookTitle)
+  const endTitle = normalizeChapterTitle(entry.endChapterTitle, entry.bookTitle)
+
+  if (startTitle && endTitle) {
+    const chapter = startTitle === endTitle ? startTitle : `${startTitle} 至 ${endTitle}`
+    return `${chapter} · ${chunks}`
+  }
+  if (startTitle) {
+    return `${startTitle} · ${chunks}`
+  }
+  if (endTitle) {
+    return `${endTitle} · ${chunks}`
+  }
+  return chunks
 }
 
 export function entriesFromPlan(plan: ReadingPlan): ScheduleEntry[] {
@@ -113,6 +140,8 @@ export function entriesFromPlan(plan: ReadingPlan): ScheduleEntry[] {
     plannedMinutes: item.plannedMinutes,
     position: item.position,
     status: item.status,
+    startChapterTitle: item.startChapterTitle ?? null,
+    endChapterTitle: item.endChapterTitle ?? null,
   }))
 }
 
@@ -127,6 +156,8 @@ export function entriesFromDraft(draft: PlanDraft): ScheduleEntry[] {
     endChunkIndex: item.endChunkIndex,
     plannedMinutes: item.plannedMinutes,
     position: item.position,
+    startChapterTitle: item.startChapterTitle ?? null,
+    endChapterTitle: item.endChapterTitle ?? null,
   }))
 }
 

@@ -14,7 +14,25 @@ public record PlanItemVO(
         int endChunkIndex,
         int plannedMinutes,
         int position,
-        ReadingPlanItem.Status status) {
+        ReadingPlanItem.Status status,
+        String startChapterTitle,
+        String endChapterTitle) {
+
+    public PlanItemVO(
+            Long id,
+            Long bookId,
+            String bookTitle,
+            LocalDate scheduledDate,
+            int startSpineIndex,
+            int startChunkIndex,
+            int endSpineIndex,
+            int endChunkIndex,
+            int plannedMinutes,
+            int position,
+            ReadingPlanItem.Status status) {
+        this(id, bookId, bookTitle, scheduledDate, startSpineIndex, startChunkIndex,
+                endSpineIndex, endChunkIndex, plannedMinutes, position, status, null, null);
+    }
 
     public static PlanItemVO from(ReadingPlanItem item) {
         return new PlanItemVO(
@@ -28,6 +46,8 @@ public record PlanItemVO(
                 item.endChunkIndex(),
                 item.plannedMinutes(),
                 item.position(),
-                item.status());
+                item.status(),
+                item.startChapterTitle(),
+                item.endChapterTitle());
     }
 }
