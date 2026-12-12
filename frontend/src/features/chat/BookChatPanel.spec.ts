@@ -161,11 +161,17 @@ describe('BookChatPanel', () => {
     })
   })
 
-  it('auto-submits a SELECTION scope turn when opened from HighlightPopover ask-agent', async () => {
-    vi.mocked(apiRequest).mockResolvedValue([])
+  it('auto-submits a SELECTION scope turn when opened from HighlightPopover ask-agent and confirms proposal card', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.url === '/books/7/chat/sessions') return []
+      if (config.url === '/agent/proposals/confirm') {
+        return { type: 'SAVE_ANNOTATION', resourceId: 55, message: '已保存为划线批注' }
+      }
+      return []
+    })
     vi.mocked(http.post).mockResolvedValue({
       data: responseStream(
-        'event:done\ndata:{"sessionId":12,"requestId":"req-sel","scopeLevel":"SELECTION","spoilerGuard":true,"content":"丹尼斯是前文提到的飞行教官。","citations":[],"actions":[{"type":"SAVE_ANNOTATION","proposalId":null,"summary":"保存人物说明批注"}]}\n\n',
+        'event:done\ndata:{"sessionId":12,"requestId":"req-sel","scopeLevel":"SELECTION","spoilerGuard":true,"content":"丹尼斯是前文提到的飞行教官。","citations":[],"actions":[{"type":"SAVE_ANNOTATION","proposalId":null,"summary":"保存人物说明批注","payload":{"bookId":7,"cfi":"epubcfi(/6/8!/4/2:0,/6/8!/4/2:6)","quote":"丹尼斯","content":"飞行教官"}}]}\n\n',
       ),
     })
 
@@ -214,6 +220,23 @@ describe('BookChatPanel', () => {
       expect(wrapper.text()).toContain('丹尼斯是前文提到的飞行教官。')
       expect(wrapper.get('[data-testid="book-agent-proposal"]').text()).toContain('保存人物说明批注')
     })
+
+    await wrapper.get('[data-testid="book-agent-proposal-confirm"]').trigger('click')
+    await flushPromises()
+    expect(apiRequest).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'POST',
+      url: '/agent/proposals/confirm',
+      data: {
+        type: 'SAVE_ANNOTATION',
+        payload: {
+          bookId: 7,
+          cfi: 'epubcfi(/6/8!/4/2:0,/6/8!/4/2:6)',
+          quote: '丹尼斯',
+          content: '飞行教官',
+        },
+      },
+    }))
+    expect(wrapper.get('[data-testid="book-agent-proposal-confirmed"]').text()).toContain('已保存为划线批注')
   })
 
   it('switches scope to WHOLE_BOOK with spoilerGuard=false', async () => {
