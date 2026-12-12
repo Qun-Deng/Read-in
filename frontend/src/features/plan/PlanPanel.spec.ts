@@ -14,13 +14,15 @@ const item: PlanItem = {
   bookId: 7,
   bookTitle: '窗边的时间',
   scheduledDate: '2026-12-07',
-  startSpineIndex: 2,
+  startSpineIndex: 13,
   startChunkIndex: 4,
-  endSpineIndex: 2,
+  endSpineIndex: 13,
   endChunkIndex: 9,
   plannedMinutes: 20,
   position: 1,
   status: 'PLANNED',
+  startChapterTitle: '第五章',
+  endChapterTitle: '第五章',
 }
 
 const plan: ReadingPlan = {
@@ -163,7 +165,8 @@ describe('PlanPanel active plan', () => {
 
     expect(wrapper.text()).toContain('当前阅读计划')
     expect(wrapper.text()).toContain('窗边的时间')
-    expect(wrapper.text()).toContain('第 2 章 · 片段 5-10')
+    expect(wrapper.text()).toContain('第五章 · 片段 5-10')
+    expect(wrapper.text()).not.toContain('第 13 章')
     expect(wrapper.findAll('a').some(link => link.attributes('data-to')?.includes('"bookId":7'))).toBe(true)
   })
 

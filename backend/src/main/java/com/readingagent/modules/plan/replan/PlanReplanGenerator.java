@@ -363,7 +363,9 @@ public class PlanReplanGenerator {
                 item.endSpineIndex(),
                 item.endChunkIndex(),
                 item.plannedMinutes(),
-                item.position());
+                item.position(),
+                item.startChapterTitle(),
+                item.endChapterTitle());
     }
 
     private String slotKey(PlanDraft.Item item) {

@@ -108,6 +108,8 @@ class PlanProposalApiIntegrationTest {
                 .andExpect(jsonPath("$.data.draft.rankedBookIds[0]").value(reading))
                 .andExpect(jsonPath("$.data.draft.rankedBookIds[1]").value(selectedUnread))
                 .andExpect(jsonPath("$.data.draft.items.length()").value(2))
+                .andExpect(jsonPath("$.data.draft.items[0].startChapterTitle").value("Chapter one"))
+                .andExpect(jsonPath("$.data.draft.items[0].endChapterTitle").value("Chapter one"))
                 .andReturn();
         long proposalId = json.readTree(created.getResponse().getContentAsByteArray())
                 .path("data").path("id").asLong();
@@ -160,7 +162,9 @@ class PlanProposalApiIntegrationTest {
         mvc.perform(get("/api/plans/active")
                         .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").value(planId));
+                .andExpect(jsonPath("$.data.id").value(planId))
+                .andExpect(jsonPath("$.data.items[0].startChapterTitle").value("Chapter one"))
+                .andExpect(jsonPath("$.data.items[0].endChapterTitle").value("Chapter one"));
         mvc.perform(get("/api/plans/{id}", planId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(other)))
                 .andExpect(status().isNotFound());

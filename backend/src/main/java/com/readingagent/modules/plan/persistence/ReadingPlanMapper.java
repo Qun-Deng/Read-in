@@ -82,25 +82,83 @@ interface ReadingPlanMapper {
     int insertItems(@Param("userId") Long userId, @Param("planId") long planId,
                     @Param("slots") List<ReadingPlanItem.Slot> slots);
 
+    String SELECT_ITEMS_PROJECTION = """
+            , book_spine_totals AS (
+                SELECT bc.book_id,
+                       COUNT(DISTINCT bc.anchor_json ->> 'spineIndex') AS total_spines
+                FROM book_chunks bc
+                WHERE bc.user_id = #{userId}
+                  AND bc.book_id IN (SELECT DISTINCT book_id FROM plan_items WHERE book_id IS NOT NULL)
+                GROUP BY bc.book_id
+            ), title_spine_counts AS (
+                SELECT bc.book_id, btrim(bc.chapter_title) AS normalized_title,
+                       COUNT(DISTINCT bc.anchor_json ->> 'spineIndex') AS title_spines
+                FROM book_chunks bc
+                WHERE bc.user_id = #{userId}
+                  AND bc.book_id IN (SELECT DISTINCT book_id FROM plan_items WHERE book_id IS NOT NULL)
+                  AND bc.chapter_title IS NOT NULL
+                  AND btrim(bc.chapter_title) <> ''
+                GROUP BY bc.book_id, btrim(bc.chapter_title)
+            )
+            SELECT pi.id, pi.plan_id, pi.book_id, pi.scheduled_date, pi.start_spine_index,
+                   pi.start_chunk_index, pi.end_spine_index, pi.end_chunk_index,
+                   pi.planned_minutes, pi.position, pi.status, pi.book_title,
+                   CASE
+                       WHEN pi.raw_start_title IS NULL OR btrim(pi.raw_start_title) = ''
+                            OR lower(btrim(pi.raw_start_title)) = 'unnamed chapter' THEN NULL
+                       WHEN COALESCE(st.title_spines, 0) >= 3
+                            AND COALESCE(st.title_spines, 0) * 2 >= COALESCE(bt.total_spines, 1) THEN NULL
+                       ELSE btrim(pi.raw_start_title)
+                   END AS start_chapter_title,
+                   CASE
+                       WHEN pi.raw_end_title IS NULL OR btrim(pi.raw_end_title) = ''
+                            OR lower(btrim(pi.raw_end_title)) = 'unnamed chapter' THEN NULL
+                       WHEN COALESCE(et.title_spines, 0) >= 3
+                            AND COALESCE(et.title_spines, 0) * 2 >= COALESCE(bt.total_spines, 1) THEN NULL
+                       ELSE btrim(pi.raw_end_title)
+                   END AS end_chapter_title
+            FROM plan_items pi
+            LEFT JOIN book_spine_totals bt ON bt.book_id = pi.book_id
+            LEFT JOIN title_spine_counts st
+              ON st.book_id = pi.book_id AND st.normalized_title = btrim(pi.raw_start_title)
+            LEFT JOIN title_spine_counts et
+              ON et.book_id = pi.book_id AND et.normalized_title = btrim(pi.raw_end_title)
+            """;
+
     @Select("""
-            SELECT i.id, i.plan_id, i.book_id, i.scheduled_date, i.start_spine_index,
-                   i.start_chunk_index, i.end_spine_index, i.end_chunk_index,
-                   i.planned_minutes, i.position, i.status, b.title AS book_title
-            FROM reading_plan_items i
-            LEFT JOIN books b ON b.id = i.book_id AND b.user_id = i.user_id
-            WHERE i.user_id = #{userId} AND i.plan_id = #{planId}
-            ORDER BY i.scheduled_date, i.position
-            """)
+            WITH plan_items AS (
+                SELECT i.id, i.plan_id, i.book_id, i.scheduled_date, i.start_spine_index,
+                       i.start_chunk_index, i.end_spine_index, i.end_chunk_index,
+                       i.planned_minutes, i.position, i.status, b.title AS book_title,
+                       sc.chapter_title AS raw_start_title,
+                       ec.chapter_title AS raw_end_title
+                FROM reading_plan_items i
+                LEFT JOIN books b ON b.id = i.book_id AND b.user_id = i.user_id
+                LEFT JOIN book_chunks sc
+                  ON sc.user_id = i.user_id AND sc.book_id = i.book_id AND sc.chunk_index = i.start_chunk_index
+                LEFT JOIN book_chunks ec
+                  ON ec.user_id = i.user_id AND ec.book_id = i.book_id AND ec.chunk_index = i.end_chunk_index
+                WHERE i.user_id = #{userId} AND i.plan_id = #{planId}
+            )
+            """ + SELECT_ITEMS_PROJECTION + " ORDER BY pi.scheduled_date, pi.position")
     List<ReadingPlanItem> items(@Param("userId") Long userId, @Param("planId") long planId);
 
     @Select("""
-            SELECT i.id, i.plan_id, i.book_id, i.scheduled_date, i.start_spine_index,
-                   i.start_chunk_index, i.end_spine_index, i.end_chunk_index,
-                   i.planned_minutes, i.position, i.status, b.title AS book_title
-            FROM reading_plan_items i
-            LEFT JOIN books b ON b.id = i.book_id AND b.user_id = i.user_id
-            WHERE i.user_id = #{userId} AND i.id = #{itemId}
-            """)
+            WITH plan_items AS (
+                SELECT i.id, i.plan_id, i.book_id, i.scheduled_date, i.start_spine_index,
+                       i.start_chunk_index, i.end_spine_index, i.end_chunk_index,
+                       i.planned_minutes, i.position, i.status, b.title AS book_title,
+                       sc.chapter_title AS raw_start_title,
+                       ec.chapter_title AS raw_end_title
+                FROM reading_plan_items i
+                LEFT JOIN books b ON b.id = i.book_id AND b.user_id = i.user_id
+                LEFT JOIN book_chunks sc
+                  ON sc.user_id = i.user_id AND sc.book_id = i.book_id AND sc.chunk_index = i.start_chunk_index
+                LEFT JOIN book_chunks ec
+                  ON ec.user_id = i.user_id AND ec.book_id = i.book_id AND ec.chunk_index = i.end_chunk_index
+                WHERE i.user_id = #{userId} AND i.id = #{itemId}
+            )
+            """ + SELECT_ITEMS_PROJECTION)
     ReadingPlanItem findOwnedItem(
             @Param("userId") Long userId, @Param("itemId") long itemId);
 

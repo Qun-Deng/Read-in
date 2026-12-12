@@ -8,8 +8,11 @@ import com.readingagent.modules.plan.tool.PlanBookOutlineTool;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -93,7 +96,9 @@ public class DeterministicPlanAllocator {
                         segment.endSpine,
                         segment.endChunk,
                         segment.minutes,
-                        position));
+                        position,
+                        segment.startChapterTitle,
+                        segment.endChapterTitle));
                 remainingMinutes -= segment.minutes;
                 position++;
                 if (!book.hasContent()) {
@@ -126,6 +131,7 @@ public class DeterministicPlanAllocator {
         private final int charsPerMinute;
         private final int dailyMinuteCap;
         private final List<PlanBookOutlineTool.Chapter> chapters;
+        private final Set<String> boilerplateTitles;
         private int chapterIndex;
         private int nextChunkIndex;
         private long remainingCharacters;
@@ -136,9 +142,44 @@ public class DeterministicPlanAllocator {
             this.charsPerMinute = charsPerMinute;
             this.dailyMinuteCap = Math.max(1, dailyMinuteCap);
             this.chapters = planningChapters(book);
+            this.boilerplateTitles = detectBoilerplateTitles(book.chapters());
             if (!chapters.isEmpty()) {
                 moveToChapter(0);
             }
+        }
+
+        private static Set<String> detectBoilerplateTitles(List<PlanBookOutlineTool.Chapter> allChapters) {
+            int total = allChapters.size();
+            if (total < 3) {
+                return Set.of();
+            }
+            Map<String, Integer> counts = new HashMap<>();
+            for (PlanBookOutlineTool.Chapter chapter : allChapters) {
+                String title = chapter.title() == null ? "" : chapter.title().trim();
+                if (!title.isEmpty()) {
+                    counts.merge(title, 1, Integer::sum);
+                }
+            }
+            Set<String> boilerplate = new HashSet<>();
+            for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+                if (entry.getValue() >= 3 && entry.getValue() * 2 >= total) {
+                    boilerplate.add(entry.getKey());
+                }
+            }
+            return boilerplate;
+        }
+
+        private String displayChapterTitle(String rawTitle) {
+            if (rawTitle == null) {
+                return null;
+            }
+            String trimmed = rawTitle.trim();
+            if (trimmed.isEmpty()
+                    || "unnamed chapter".equalsIgnoreCase(trimmed)
+                    || boilerplateTitles.contains(trimmed)) {
+                return null;
+            }
+            return trimmed;
         }
 
         private List<PlanBookOutlineTool.Chapter> planningChapters(
@@ -187,8 +228,8 @@ public class DeterministicPlanAllocator {
                         : Math.max(1, Math.round(
                                 (double) remainingCharacters * takeMinutes / chapterMinutes));
 
-                segment.extend(chapter.spineIndex(), nextChunkIndex,
-                        nextChunkIndex + takeChunks - 1, takeMinutes);
+                segment.extend(chapter.spineIndex(), displayChapterTitle(chapter.title()),
+                        nextChunkIndex, nextChunkIndex + takeChunks - 1, takeMinutes);
                 remainingMinutes -= takeMinutes;
                 nextChunkIndex += takeChunks;
                 remainingCharacters -= takeCharacters;
@@ -225,6 +266,8 @@ public class DeterministicPlanAllocator {
             private int startChunk;
             private int endSpine;
             private int endChunk;
+            private String startChapterTitle;
+            private String endChapterTitle;
             private int minutes;
 
             private Segment(LocalDate date, int position) {
@@ -232,13 +275,16 @@ public class DeterministicPlanAllocator {
                 this.position = position;
             }
 
-            private void extend(int spine, int startChunk, int endChunk, int minutes) {
+            private void extend(
+                    int spine, String chapterTitle, int startChunk, int endChunk, int minutes) {
                 if (this.minutes == 0) {
                     this.startSpine = spine;
                     this.startChunk = startChunk;
+                    this.startChapterTitle = chapterTitle;
                 }
                 this.endSpine = spine;
                 this.endChunk = endChunk;
+                this.endChapterTitle = chapterTitle;
                 this.minutes += minutes;
             }
         }
