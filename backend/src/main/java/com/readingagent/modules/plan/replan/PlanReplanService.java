@@ -40,7 +40,15 @@ public class PlanReplanService {
     }
 
     public PlanProposalVO createManual(CreateReplanProposalRequest request) {
-        PlanProposal existing = store.findProposalByRequest(request.requestId());
+        return proposeAdjusted(request.requestId(), null);
+    }
+
+    /**
+     * Generates a reading plan adjustment proposal, optionally overriding the future daily reading minutes
+     * when explicitly requested by the reader through the Reading Agent.
+     */
+    public PlanProposalVO proposeAdjusted(UUID requestId, Integer targetDailyMinutes) {
+        PlanProposal existing = store.findProposalByRequest(requestId);
         if (existing != null) {
             if (existing.kind() != PlanProposal.Kind.REPLAN) {
                 throw new BusinessException(
@@ -48,15 +56,17 @@ public class PlanReplanService {
             }
             return proposals.getProposal(existing.id());
         }
-        return evaluate(ReplanTrigger.MANUAL, request.requestId());
+        return evaluate(ReplanTrigger.MANUAL, requestId, targetDailyMinutes);
     }
 
     public PlanProposalVO evaluateScheduled() {
-        return evaluate(ReplanTrigger.SCHEDULED, UUID.randomUUID());
+        return evaluate(ReplanTrigger.SCHEDULED, UUID.randomUUID(), null);
     }
 
-    private PlanProposalVO evaluate(ReplanTrigger trigger, UUID requestId) {
-        PlanReplanGenerator.Preparation preparation = generator.prepare(trigger);
+    private PlanProposalVO evaluate(ReplanTrigger trigger, UUID requestId, Integer targetDailyMinutes) {
+        PlanReplanGenerator.Preparation preparation = targetDailyMinutes != null
+                ? generator.prepareAdjusted(trigger, targetDailyMinutes)
+                : generator.prepare(trigger);
         PlanProposal existing = store.findPendingProposalByDedupKey(
                 preparation.input().dedupKey());
         if (existing != null) {

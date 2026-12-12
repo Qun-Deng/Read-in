@@ -2,7 +2,6 @@ package com.readingagent.modules.readingagent.tool;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
-import com.readingagent.modules.plan.model.dto.CreateReplanProposalRequest;
 import com.readingagent.modules.plan.replan.PlanReplanService;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry;
 import com.readingagent.modules.readingagent.model.AgentActionProposal;
@@ -165,7 +164,7 @@ public class ReaderActionProposalTools {
                 ("reading-agent-replan:" + scope.requestId()).getBytes(StandardCharsets.UTF_8));
         return UserContext.callAs(scope.userId(), () -> {
             try {
-                var proposal = replanService.get().createManual(new CreateReplanProposalRequest(proposalRequestId));
+                var proposal = replanService.get().proposeAdjusted(proposalRequestId, targetDailyMinutes);
                 Map<String, Object> payload = new LinkedHashMap<>();
                 if (targetDailyMinutes != null && targetDailyMinutes > 0) {
                     payload.put("requestedDailyMinutes", targetDailyMinutes);
