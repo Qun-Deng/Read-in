@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+
 import type { HighlightColor } from '@/features/reader/engine/EpubEngine'
 
 import { formatNoteDate } from './formatDate'
@@ -16,25 +18,31 @@ export interface NoteCardNote {
   bookTitle?: string
 }
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   note: NoteCardNote
   /** Hide the chapter label when the surrounding list is already grouped by chapter. */
   showChapter?: boolean
 }>(), {
   showChapter: true,
 })
+
+/** Plain quote cards keep a uniform height; cards with extra context are allowed to grow. */
+const cardHeightClass = computed(() => (
+  props.showChapter || props.note.noteContent || props.note.bookTitle ? 'min-h-36' : 'h-36'
+))
 </script>
 
 <template>
   <article
-    class="relative flex flex-col rounded border border-[#E5E2DC] bg-[#FCFBF9] p-4"
+    class="note-card relative flex flex-col rounded border border-[#E5E2DC] bg-[#FCFBF9] p-3.5"
+    :class="cardHeightClass"
     :style="{ borderLeftColor: highlightSwatch(note.color), borderLeftWidth: '2px' }"
   >
-    <p v-if="showChapter" class="mb-2 truncate text-[10px] tracking-[0.12em] text-[#8C8881]">{{ note.chapterTitle || '未知章节' }}</p>
-    <blockquote class="line-clamp-4 font-serif text-[15px] leading-[1.75] text-[#2C2A28]">{{ note.quoteText }}</blockquote>
-    <p v-if="note.noteContent" class="mt-2 line-clamp-3 text-xs leading-5 text-[#7A7770]">{{ note.noteContent }}</p>
-    <div class="mt-auto pt-3">
-      <div class="flex items-end justify-between gap-4 border-t border-[#E5E2DC] pt-2.5">
+    <p v-if="showChapter" class="mb-1.5 truncate text-[10px] tracking-[0.12em] text-[#8C8881]">{{ note.chapterTitle || '未知章节' }}</p>
+    <blockquote class="line-clamp-3 font-serif text-[14px] leading-[1.7] text-[#2C2A28]">{{ note.quoteText }}</blockquote>
+    <p v-if="note.noteContent" class="mt-1.5 line-clamp-2 text-xs leading-5 text-[#7A7770]">{{ note.noteContent }}</p>
+    <div class="mt-auto pt-1.5">
+      <div class="flex items-end justify-between gap-4 border-t border-[#E5E2DC] pt-1.5">
         <div class="min-w-0">
           <p v-if="note.bookTitle" class="truncate text-[10px] text-[#7A7770]">《{{ note.bookTitle }}》</p>
           <time class="block text-[10px] text-[#9A968F]" :class="{ 'mt-1': note.bookTitle }" :datetime="note.createdAt">{{ formatNoteDate(note.createdAt) }}</time>
@@ -52,3 +60,17 @@ withDefaults(defineProps<{
     </div>
   </article>
 </template>
+
+<style scoped>
+.note-card {
+  border-radius: 4px;
+  transition:
+    border-color 180ms,
+    background-color 180ms;
+}
+
+.note-card:hover {
+  border-color: #b9b5ad;
+  background: #f8f6f2;
+}
+</style>
