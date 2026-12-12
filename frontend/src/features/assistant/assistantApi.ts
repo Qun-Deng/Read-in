@@ -15,6 +15,23 @@ export interface AssistantStep {
   durationMs?: number
 }
 
+export interface AgentTraceStep {
+  stepIndex: number
+  nodeName: string
+  summary: string
+  durationMs: number
+  createdAt?: string
+}
+
+export function traceStepsToAgentSteps(steps?: AgentTraceStep[]): AssistantStep[] {
+  return (steps ?? []).map(step => ({
+    node: step.nodeName,
+    label: '',
+    summary: step.summary,
+    durationMs: step.durationMs,
+  }))
+}
+
 export interface AssistantContextEvent {
   toolCalls: number
   evidence: number
@@ -67,6 +84,7 @@ export interface AssistantMessage {
   createdAt: string
   citations: AssistantCitation[]
   actions: AssistantAction[]
+  steps?: AgentTraceStep[]
 }
 
 export interface AssistantSession {

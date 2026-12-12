@@ -2,6 +2,7 @@ import { queryOptions } from '@tanstack/vue-query'
 
 import { apiRequest } from '@/shared/api/http'
 import { postEventStream } from '@/shared/api/eventStream'
+import type { AgentTraceStep } from '@/features/assistant/assistantApi'
 
 export interface ChatCitation {
   label: string
@@ -30,6 +31,7 @@ export interface ChatMessageDetail {
   maxChunkIndex: number | null
   createdAt: string
   citations: ChatCitation[]
+  steps?: AgentTraceStep[]
 }
 
 export interface ChatConversation {

@@ -32,7 +32,7 @@ import {
 } from '@/features/agent/agentApi'
 import AgentTraceBar from '@/features/agent/AgentTraceBar.vue'
 import type { AssistantCitation, AssistantStep } from '@/features/assistant/assistantApi'
-import { citationBasisLabel } from '@/features/assistant/assistantApi'
+import { citationBasisLabel, traceStepsToAgentSteps } from '@/features/assistant/assistantApi'
 import type { ParseJobStatus } from '@/features/book/types'
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
 import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
@@ -257,6 +257,15 @@ function startNewConversation(): void {
   streamError.value = ''
   lastRequest = null
   question.value = ''
+}
+
+function traceStepsFor(message: ChatMessageDetail): AssistantStep[] {
+  if (message.steps?.length) return traceStepsToAgentSteps(message.steps)
+  return messageTraces.value[message.requestId]?.steps ?? []
+}
+
+function traceEvidenceFor(message: ChatMessageDetail): number | undefined {
+  return messageTraces.value[message.requestId]?.evidenceCount
 }
 
 function requestDeleteSession(): void {
@@ -732,10 +741,10 @@ onBeforeUnmount(() => active.value?.abort())
           :class="message.role === 'USER' ? 'ml-8 border-r-2 border-[#D8D4CC] pr-3 text-right' : 'mr-4'"
         >
           <p class="text-[10px] tracking-[0.08em] text-[#9A968F]">{{ message.role === 'USER' ? '你' : '伴读' }}</p>
-          <div v-if="message.role === 'ASSISTANT' && messageTraces[message.requestId]?.steps.length" data-testid="book-agent-steps">
+          <div v-if="message.role === 'ASSISTANT' && traceStepsFor(message).length" data-testid="book-agent-steps">
             <AgentTraceBar
-              :steps="messageTraces[message.requestId]!.steps"
-              :evidence-count="messageTraces[message.requestId]!.evidenceCount"
+              :steps="traceStepsFor(message)"
+              :evidence-count="traceEvidenceFor(message)"
               test-id="book-agent-trace"
             />
           </div>

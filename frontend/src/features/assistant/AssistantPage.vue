@@ -48,6 +48,7 @@ import {
   type AssistantCitation,
   type AssistantSession,
   type AssistantStep,
+  traceStepsToAgentSteps,
 } from './assistantApi'
 
 interface Turn {
@@ -271,6 +272,7 @@ async function loadConversation(id: number | null): Promise<void> {
       status: message.status,
       citations: message.citations,
       actions: message.actions,
+      steps: traceStepsToAgentSteps(message.steps),
       note: message.status === 'FAILED' ? '这次没有回答成功' : undefined,
     }))
     stickToBottom.value = true

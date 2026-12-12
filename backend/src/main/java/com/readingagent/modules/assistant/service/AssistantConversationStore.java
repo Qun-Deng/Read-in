@@ -10,6 +10,8 @@ import com.readingagent.modules.assistant.model.vo.AssistantActionVO;
 import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
 import com.readingagent.modules.assistant.model.vo.AssistantConversationVO;
 import com.readingagent.modules.assistant.model.vo.AssistantMessageVO;
+import com.readingagent.modules.agent.graph.AgentRunVO.AgentRunStepVO;
+import com.readingagent.modules.agent.graph.AgentTraceQueryService;
 import com.readingagent.modules.assistant.model.vo.AssistantSessionVO;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -17,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,6 +36,12 @@ public class AssistantConversationStore {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
+    private AgentTraceQueryService traceQueryService;
+
+    @Autowired(required = false)
+    public void setTraceQueryService(AgentTraceQueryService traceQueryService) {
+        this.traceQueryService = traceQueryService;
+    }
 
     public AssistantConversationStore(JdbcTemplate jdbc, ObjectMapper objectMapper) {
         this.jdbc = jdbc;
@@ -239,16 +248,22 @@ public class AssistantConversationStore {
                     rs.getString("cfi"), rs.getObject("spine") == null ? null : rs.getInt("spine"));
             citations.computeIfAbsent(rs.getLong("message_id"), key -> new ArrayList<>()).add(AssistantCitationVO.from(item));
         }, userId, sessionId);
+        Map<UUID, List<AgentRunStepVO>> steps = traceQueryService == null
+                ? Map.of() : traceQueryService.stepsByRequest(userId, sessionId);
         return jdbc.query("""
                 SELECT id, request_id, role, content, status, created_at, actions::text AS actions
                 FROM chat_messages
                 WHERE user_id = ? AND session_id = ? AND (CAST(? AS BIGINT) IS NULL OR id = ?)
                 ORDER BY id
-                """, (rs, i) -> new AssistantMessageVO(rs.getLong("id"), rs.getObject("request_id", UUID.class),
-                rs.getString("role"), rs.getString("content"), rs.getString("status"),
-                rs.getObject("created_at", OffsetDateTime.class),
-                citations.getOrDefault(rs.getLong("id"), List.of()), actions(rs.getString("actions"))),
-                userId, sessionId, onlyMessageId, onlyMessageId);
+                """, (rs, i) -> {
+            String role = rs.getString("role");
+            UUID requestId = rs.getObject("request_id", UUID.class);
+            return new AssistantMessageVO(rs.getLong("id"), requestId,
+                    role, rs.getString("content"), rs.getString("status"),
+                    rs.getObject("created_at", OffsetDateTime.class),
+                    citations.getOrDefault(rs.getLong("id"), List.of()), actions(rs.getString("actions")),
+                    "ASSISTANT".equals(role) ? steps.getOrDefault(requestId, List.of()) : List.of());
+        }, userId, sessionId, onlyMessageId, onlyMessageId);
     }
 
     private String json(List<AssistantActionVO> actions) {
