@@ -59,7 +59,7 @@ function buildStoredZip(entries: Array<{ name: string; content: string }>): Buff
   return Buffer.concat([...locals, centralDir, eocd])
 }
 
-const TEST_EPUB = buildStoredZip([
+const entries = [
   { name: 'mimetype', content: 'application/epub+zip' },
   {
     name: 'META-INF/container.xml',
@@ -97,9 +97,20 @@ const TEST_EPUB = buildStoredZip([
     name: 'OEBPS/b.xhtml',
     content: '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第二章 雨声</title></head><body><h1>第二章 雨声</h1><p>我把钟收进抽屉，改用窗外的雨声计时。</p></body></html>',
   },
-])
+]
+const TEST_EPUB = buildStoredZip(entries)
+const PAGED_EPUB = buildStoredZip(entries.map(({ name, content }) => {
+  if (name === 'OEBPS/nav.xhtml') {
+    content = content.replace('序</a>', '序</a><ol><li><a href="a.xhtml#station">车站</a></li></ol>')
+  }
+  if (name === 'OEBPS/a.xhtml' || name === 'OEBPS/b.xhtml') {
+    const prose = '<p>清晨，车站的钟响了。远处传来淅淅沥沥的雨声，站台上的旅人收起了手里的报纸。</p>'.repeat(65)
+    content = content.replace('</body>', prose + '<h2 id="station">车站</h2>' + prose + '</body>')
+  }
+  return { name, content }
+}))
 
-async function openChapter(page: Page, status = 'READY', openDrawer = true) {
+async function openChapter(page: Page, status = 'READY', openDrawer = true, epub = TEST_EPUB) {
   await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
   await page.route('**/api/auth/me', route => route.fulfill({
     json: { code: 200, data: { userId: 7, username: 'reader' } },
@@ -113,11 +124,11 @@ async function openChapter(page: Page, status = 'READY', openDrawer = true) {
       return route.fulfill({
         status: 200,
         contentType: 'application/epub+zip',
-        body: TEST_EPUB,
+        body: epub,
       })
     }
     const responses: Record<string, unknown> = {
-      '/api/books/7': { id: 7, title: '窗边的时间', fileName: 'time.epub', fileSize: TEST_EPUB.length },
+      '/api/books/7': { id: 7, title: '窗边的时间', fileName: 'time.epub', fileSize: epub.length },
       '/api/books/7/parse-status': { status },
       '/api/books/7/notes': { records: [] },
     }
@@ -129,6 +140,62 @@ async function openChapter(page: Page, status = 'READY', openDrawer = true) {
   await expect(page.getByRole('dialog')).toContainText('第二章 雨声')
   await page.getByRole('tab', { name: '本章回顾' }).click()
 }
+
+test('scales virtual page numbers together without moving the reading percentage', async ({ page }, info) => {
+  await openChapter(page, 'READY', false, PAGED_EPUB)
+  const progress = page.getByLabel('阅读进度')
+  await expect(progress).toHaveText(/^第 \d+ \/ \d+ 页 · [\d.]+%$/)
+  const before = (await progress.innerText()).match(/[\d.]+/g)!.map(Number)
+  const [current, total, percent] = before
+  const chapter = await progress.getAttribute('title')
+  expect(current).toBeGreaterThan(1)
+  expect(total).toBeGreaterThan(current)
+  await page.getByRole('button', { name: '字号与主题' }).click()
+  for (let step = 0; step < 4; step++) await page.getByRole('button', { name: '放大字号' }).click()
+  await page.keyboard.press('Escape')
+  const scale = (22 / 18) ** 1.35
+  const start = Math.round((current - 1) * scale) + 1
+  const label = `第 ${start} / ${Math.round(total * scale)} 页 · ${percent}%`
+  await expect(progress).toHaveText(label)
+  await expect(progress).not.toHaveAttribute('title', chapter!)
+  await page.screenshot({ path: info.outputPath('pages.png'), scale: 'css' })
+  await page.getByRole('button', { name: '目录', exact: true }).click()
+  const pages = page.locator('#reader-toc-panel .tabular-nums')
+  await expect(pages).toHaveCount(3)
+  expect(Number(await pages.nth(1).innerText())).toBeGreaterThan(1)
+  await expect(pages.last()).toHaveText(String(start))
+  await page.screenshot({ path: info.outputPath('toc.png'), scale: 'css', animations: 'disabled' })
+  await page.reload()
+  await expect(progress).toHaveText(label)
+  await page.getByRole('button', { name: '目录', exact: true }).click()
+  await expect(pages.last()).toHaveText(String(start))
+})
+
+test('resizing mid-chapter does not save a new reading position', async ({ page }) => {
+  await page.route('**/api/books?*', route => route.fulfill({
+    json: { code: 200, data: { records: [], total: 0, page: 1, size: 10 } },
+  }))
+  await openChapter(page, 'READY', false, PAGED_EPUB)
+  const progress = page.getByLabel('阅读进度')
+  await expect(progress).toHaveText(/^第 /)
+  const writes: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'PUT' && request.url().endsWith('/progress')) writes.push(request.postData()!)
+  })
+  await page.getByRole('button', { name: '下一页' }).click()
+  await expect(progress).toHaveAttribute('title', /^本章 2 /)
+  await expect.poll(() => writes.length, { timeout: 8000 }).toBe(1)
+  const percent = (await progress.innerText()).split(' · ')[1]
+  const chapter = await progress.getAttribute('title')
+  await page.getByRole('button', { name: '字号与主题' }).click()
+  for (let step = 0; step < 4; step++) await page.getByRole('button', { name: '放大字号' }).click()
+  await page.keyboard.press('Escape')
+  await expect(progress).not.toHaveAttribute('title', chapter!)
+  await expect(progress).toContainText(percent)
+  await page.getByRole('button', { name: '返回书架' }).click()
+  await expect(page).toHaveURL(/\/books$/)
+  expect(writes).toHaveLength(1)
+})
 
 test('continues a book conversation and jumps from a citation', async ({ page }, info) => {
   await openChapter(page, 'READY', false)

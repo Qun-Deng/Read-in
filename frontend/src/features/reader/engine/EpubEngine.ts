@@ -1,6 +1,7 @@
 import ePub, { type Book, type Contents, type Location, type NavItem, type Rendition } from 'epubjs'
 
 import { loadCachedLocations, saveCachedLocations } from './locationsCache'
+import { indexToc, locationIndex } from './tocLocations'
 
 export type ReaderTheme = 'paper' | 'antique' | 'night'
 export type HighlightColor = 'YELLOW' | 'BLUE' | 'GREEN' | 'RED'
@@ -26,6 +27,11 @@ export const HIGHLIGHT_COLORS: Record<HighlightColor, string> = {
 export interface RelocateEvent {
   cfi: string
   percentage: number
+  page?: number
+  totalPages?: number
+  chapterPage?: number
+  chapterTotalPages?: number
+  layoutOnly?: boolean
   spineIndex: number
   chapterTitle: string
   chapterFraction?: number
@@ -59,11 +65,18 @@ export class EpubEngine {
   private book: Book | null = null
   private rendition: Rendition | null = null
   private relocateCallbacks = new Set<RelocateCallback>()
+  private locationsReadyCallbacks = new Set<() => void>()
   private selectCallbacks = new Set<SelectCallback>()
   private contentPointerCallbacks = new Set<ContentPointerCallback>()
   private contentDocuments = new Set<Document>()
   private highlightedRanges = new Set<string>()
-  private lastLocation: Location | null = null
+  private lastLocation: RelocateEvent | null = null
+  private baseIndex: number | undefined
+  private baseTotal = 0
+  private tocIndices: Record<string, number> = {}
+  private reflowFrame: number | undefined
+  private reflowing = false
+  private progressSuppressed = false
   private destroyed = false
   private theme: ReaderTheme = 'paper'
   private fontPx = 18
@@ -133,14 +146,20 @@ export class EpubEngine {
   }
 
   async next(): Promise<void> {
+    this.cancelReflow()
+    this.progressSuppressed = false
     await this.rendition?.next()
   }
 
   async prev(): Promise<void> {
+    this.cancelReflow()
+    this.progressSuppressed = false
     await this.rendition?.prev()
   }
 
   async goTo(target: string): Promise<void> {
+    this.cancelReflow()
+    this.progressSuppressed = false
     await this.rendition?.display(target)
   }
 
@@ -148,7 +167,7 @@ export class EpubEngine {
     if (!Number.isInteger(spineIndex) || spineIndex < 1) return
     const section = this.book?.spine.get(spineIndex - 1)
     if (section?.href) {
-      await this.rendition?.display(section.href)
+      await this.goTo(section.href)
     }
   }
 
@@ -156,9 +175,51 @@ export class EpubEngine {
     return mapToc(this.book?.navigation.toc ?? [])
   }
 
+  getTocPageMap(): Record<string, number> {
+    const pages: Record<string, number> = Object.create(null)
+    if (!this.baseTotal) return pages
+    const scale = this.pageScale()
+    for (const href in this.tocIndices) {
+      pages[href] = scale.pageAt(this.tocIndices[href])
+    }
+    return pages
+  }
+
+  onLocationsReady(callback: () => void): () => void {
+    this.locationsReadyCallbacks.add(callback)
+    if (this.baseTotal) callback()
+    return () => this.locationsReadyCallbacks.delete(callback)
+  }
+
   setFontSize(px: number): void {
-    this.fontPx = Math.min(22, Math.max(14, px))
-    this.applyReaderStyles()
+    const next = Math.min(22, Math.max(14, px))
+    if (this.fontPx === next) return
+    this.fontPx = next
+    this.rendition?.themes.fontSize(`${next}px`)
+    // epub.js emits relocated more than once while a font reflow settles. Keep
+    // marking those events as layout-only until the reader navigates again.
+    this.progressSuppressed = Boolean(this.rendition && this.lastLocation)
+    if (this.lastLocation && this.baseIndex !== undefined) {
+      this.publishLocation(this.lastLocation, true)
+    }
+    // The physical page grid settles after CSS reflow. Re-anchor once per frame
+    // without treating the new page's leading edge as forward/backward reading.
+    const rendition = this.rendition
+    const anchor = this.lastLocation
+    if (!rendition || !anchor?.chapterPage) return
+    this.cancelReflow()
+    this.reflowing = true
+    this.reflowFrame = requestAnimationFrame(() => {
+      this.reflowFrame = undefined
+      const refresh = anchor.chapterPage === 1 ? rendition.reportLocation() : rendition.display(anchor.cfi)
+      void refresh.catch(() => { this.reflowing = false })
+    })
+  }
+
+  private cancelReflow(): void {
+    if (this.reflowFrame !== undefined) cancelAnimationFrame(this.reflowFrame)
+    this.reflowFrame = undefined
+    this.reflowing = false
   }
 
   setTheme(theme: ReaderTheme): void {
@@ -227,7 +288,13 @@ export class EpubEngine {
 
   destroy(): void {
     this.destroyed = true
+    this.cancelReflow()
+    this.progressSuppressed = false
     this.lastLocation = null
+    this.baseIndex = undefined
+    this.baseTotal = 0
+    this.tocIndices = {}
+    this.locationsReadyCallbacks.clear()
     this.relocateCallbacks.clear()
     this.selectCallbacks.clear()
     this.contentPointerCallbacks.clear()
@@ -287,52 +354,93 @@ export class EpubEngine {
   }
 
   private async hydrateLocations(book: Book, cacheKey?: string): Promise<void> {
+    const isCurrent = () => !this.destroyed && this.book === book
     try {
-      if (cacheKey) {
-        const cached = await loadCachedLocations(cacheKey)
-        if (this.destroyed || this.book !== book) return
-        if (cached) {
-          book.locations.load(cached)
-          if (this.lastLocation) this.handleRelocated(this.lastLocation)
-          return
+      let cached = cacheKey ? await loadCachedLocations(cacheKey) : null
+      if (!isCurrent()) return
+      if (cached) {
+        try {
+          book.locations.load(cached.locations)
+          if (!book.locations.length()) cached = null
+        } catch {
+          cached = null
         }
       }
-      await book.locations.generate(1_000)
-      if (this.destroyed || this.book !== book) return
-      if (cacheKey) {
-        const serialized = book.locations.save()
-        if (serialized) void saveCachedLocations(cacheKey, serialized)
+      const tocIndices = cached?.tocIndices ?? await indexToc(book, this.getToc(), !cached, isCurrent)
+      if (!isCurrent()) return
+      this.baseTotal = book.locations.length()
+      if (!this.baseTotal) return
+      this.tocIndices = tocIndices
+      if (cacheKey && !cached?.tocIndices) {
+        const locations = cached?.locations ?? book.locations.save()
+        if (locations) void saveCachedLocations(cacheKey, { locations, tocIndices })
       }
-      if (this.lastLocation) this.handleRelocated(this.lastLocation)
+      if (this.lastLocation) this.publishLocation(this.lastLocation)
+      for (const callback of this.locationsReadyCallbacks) callback()
     } catch (error) {
-      if (!this.destroyed) {
+      if (isCurrent()) {
         console.warn('Background EPUB location generation failed', error)
       }
     }
   }
 
+  // Only the displayed page grid scales. Progress and all anchors stay on the original locations.
+  private pageScale() {
+    const scale = (this.fontPx / 18) ** 1.35
+    const totalPages = Math.max(1, Math.round(this.baseTotal * scale))
+    const pageAt = (index: number) => index > 0 && index === this.baseTotal - 1
+      ? totalPages
+      : Math.min(totalPages, Math.round(index * scale) + 1)
+    return { totalPages, pageAt }
+  }
+
+  private publishLocation(position: RelocateEvent, layoutOnly = false): void {
+    if (this.baseTotal && this.book && !layoutOnly) {
+      this.baseIndex = locationIndex(this.book, position.cfi)
+      const fraction = this.book.locations.percentageFromCfi(position.cfi)
+      if (Number.isFinite(fraction) && fraction >= 0) {
+        position = { ...position, percentage: Math.min(100, Math.round(fraction * 10_000) / 100) }
+      }
+    }
+    this.lastLocation = position
+    const event = { ...position, layoutOnly }
+    if (this.baseIndex !== undefined) {
+      const { pageAt, totalPages } = this.pageScale()
+      event.page = pageAt(this.baseIndex)
+      event.totalPages = totalPages
+    }
+    for (const callback of this.relocateCallbacks) callback(event)
+  }
+
   private readonly handleRelocated = (location: Location): void => {
     const cfi = location.start?.cfi
     if (!cfi) return
-    this.lastLocation = location
-    const generated = this.book?.locations?.percentageFromCfi(cfi) ?? -1
-    const percentage = Number.isFinite(generated) && generated >= 0
-      ? generated * 100
-      : (location.start.percentage || 0) * 100
+    const percentage = (location.start.percentage || 0) * 100
     const displayed = location.start.displayed
-    const chapterFraction = displayed && typeof displayed.total === 'number' && displayed.total > 0
-      ? Math.min(1, Math.max(0, Math.round((displayed.page / displayed.total) * 1000) / 1000))
-      : undefined
+    const validChapter = displayed && displayed.page > 0 && displayed.page <= displayed.total
+    const chapter = validChapter ? {
+      chapterPage: displayed.page,
+      chapterTotalPages: displayed.total,
+      chapterFraction: Math.round((displayed.page / displayed.total) * 1000) / 1000,
+    } : {}
+    const anchor = this.lastLocation
+    const sameSpine = anchor?.spineIndex === location.start.index + 1
+    if ((this.reflowing || this.progressSuppressed) && anchor && sameSpine) {
+      if (this.reflowFrame === undefined) this.reflowing = false
+      this.publishLocation({ ...anchor, ...chapter }, true)
+      return
+    }
+    if (!sameSpine) this.progressSuppressed = false
+    this.cancelReflow()
     const pageAnchorExcerpt = this.extractPageAnchorExcerpt(cfi)
-    const event: RelocateEvent = {
+    this.publishLocation({
       cfi,
       spineIndex: location.start.index + 1,
       chapterTitle: findTocByHref(this.getToc(), location.start.href)?.label ?? '',
       percentage: Math.min(100, Math.max(0, Math.round(percentage * 100) / 100)),
-      ...(chapterFraction !== undefined ? { chapterFraction } : {}),
+      ...chapter,
       ...(pageAnchorExcerpt ? { pageAnchorExcerpt } : {}),
-    }
-    for (const callback of this.relocateCallbacks) callback(event)
+    })
   }
 
   private readonly handleSelected = (cfiRange: string, contents: Contents): void => {

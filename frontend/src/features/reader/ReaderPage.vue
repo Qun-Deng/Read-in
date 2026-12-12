@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ChevronLeft, ChevronRight, Feather, LoaderCircle, X } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -37,6 +37,7 @@ const errorMessage = ref('')
 const bookTitle = ref('阅读器')
 const percentage = ref(0)
 const tocItems = ref<TocItem[]>([])
+const tocPageMap = shallowRef<Record<string, number>>({})
 const tocOpen = ref(false)
 const companionOpen = ref(false)
 const pendingSelectionAsk = ref<SelectionAskRequest | null>(null)
@@ -47,6 +48,7 @@ const bookNotes = ref<BookNote[]>([])
 const editingNote = ref<BookNote | null>(null)
 let engine: EpubEngine | null = null
 let unsubscribeRelocate: (() => void) | null = null
+let unsubscribeLocationsReady: (() => void) | null = null
 let unsubscribeSelect: (() => void) | null = null
 let unsubscribeContentPointer: (() => void) | null = null
 let loadAbortController: AbortController | null = null
@@ -66,9 +68,11 @@ const backgroundColor = computed(() => ({
   night: '#18181B',
 }[theme.value]))
 
-watch([theme, fontPx], ([nextTheme, nextFont]) => {
-  engine?.setTheme(nextTheme)
-  engine?.setFontSize(nextFont)
+watch(theme, value => engine?.setTheme(value))
+watch(fontPx, value => {
+  if (!engine) return
+  engine.setFontSize(value)
+  tocPageMap.value = engine.getTocPageMap()
 })
 
 onMounted(async () => {
@@ -104,14 +108,21 @@ onMounted(async () => {
     if (fileResult.status === 'rejected') throw fileResult.reason
     const epubBuffer = fileResult.value
     const nextEngine = new EpubEngine()
+    engine = nextEngine
+    nextEngine.setTheme(theme.value)
+    nextEngine.setFontSize(fontPx.value)
+    unsubscribeLocationsReady = nextEngine.onLocationsReady(() => {
+      tocPageMap.value = nextEngine.getTocPageMap()
+    })
     unsubscribeRelocate = nextEngine.onRelocate((current) => {
       const previous = location.value
       location.value = current
+      if (current.layoutOnly) return
+      if (current.page != null || current.percentage > 0) percentage.value = current.percentage
       if (loading.value) return
       reflectionPrompts.observe(previous, current)
-      percentage.value = current.percentage
       readingTimer.markActivity()
-      progressSync.schedule(current.cfi, current.percentage, current.spineIndex)
+      progressSync.schedule(current.cfi, percentage.value, current.spineIndex)
       selectionEvent.value = null
     })
     unsubscribeSelect = nextEngine.onSelect((selection) => {
@@ -130,15 +141,8 @@ onMounted(async () => {
         }
       },
     })
-    if (unmounted) {
-      nextEngine.destroy()
-      return
-    }
-    nextEngine.setTheme(theme.value)
-    nextEngine.setFontSize(fontPx.value)
+    if (unmounted) return
     tocItems.value = nextEngine.getToc()
-    engine?.destroy()
-    engine = nextEngine
     loading.value = false
     readingActive.value = true
 
@@ -166,6 +170,7 @@ onBeforeUnmount(() => {
   loadAbortController?.abort()
   loadAbortController = null
   unsubscribeRelocate?.()
+  unsubscribeLocationsReady?.()
   unsubscribeSelect?.()
   unsubscribeContentPointer?.()
   engine?.destroy()
@@ -306,6 +311,7 @@ function retry(): void {
     <ReaderTopBar
       :book-title="bookTitle"
       :percentage="percentage"
+      :location="location"
       :font-px="fontPx"
       :theme="theme"
       :parse-status="parseStatus"
@@ -416,6 +422,7 @@ function retry(): void {
     <TocDrawer
       :open="tocOpen"
       :items="tocItems"
+      :toc-page-map="tocPageMap"
       :notes="bookNotes"
       :book-id="bookId"
       @close="tocOpen = false"

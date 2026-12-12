@@ -3,6 +3,11 @@ const STORE_NAME = 'locations'
 const DB_VERSION = 1
 const IO_TIMEOUT_MS = 2_000
 
+interface CachedLocations {
+  locations: string
+  tocIndices?: Record<string, number>
+}
+
 function openCacheDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null)
   return new Promise((resolve) => {
@@ -34,7 +39,7 @@ function openCacheDb(): Promise<IDBDatabase | null> {
   })
 }
 
-export async function loadCachedLocations(cacheKey: string): Promise<string | null> {
+export async function loadCachedLocations(cacheKey: string): Promise<CachedLocations | null> {
   const db = await openCacheDb()
   if (!db) return null
   return new Promise((resolve) => {
@@ -47,9 +52,10 @@ export async function loadCachedLocations(cacheKey: string): Promise<string | nu
       const request = tx.objectStore(STORE_NAME).get(cacheKey)
       request.onsuccess = () => {
         globalThis.clearTimeout(timer)
-        const result = typeof request.result === 'string' ? request.result : null
+        // Older entries contain only epub.js's serialized 1,000-character locations.
+        const result = typeof request.result === 'string' ? { locations: request.result } : request.result
         db.close()
-        resolve(result)
+        resolve(typeof result?.locations === 'string' ? result : null)
       }
       request.onerror = () => {
         globalThis.clearTimeout(timer)
@@ -64,7 +70,7 @@ export async function loadCachedLocations(cacheKey: string): Promise<string | nu
   })
 }
 
-export async function saveCachedLocations(cacheKey: string, value: string): Promise<void> {
+export async function saveCachedLocations(cacheKey: string, value: CachedLocations): Promise<void> {
   const db = await openCacheDb()
   if (!db) return
   return new Promise((resolve) => {
