@@ -21,6 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ChunkIndexWriter {
+    public static final String LEXICAL_ONLY_MODEL = "lexical-only";
+
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
     private final BookMapper bookMapper;
@@ -105,6 +107,9 @@ public class ChunkIndexWriter {
     }
 
     private String vectorLiteral(float[] embedding) {
+        if (embedding == null || embedding.length == 0) {
+            return null;
+        }
         StringBuilder value = new StringBuilder(embedding.length * 12).append('[');
         for (int i = 0; i < embedding.length; i++) {
             if (i > 0) {

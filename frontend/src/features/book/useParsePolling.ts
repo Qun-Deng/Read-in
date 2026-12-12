@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
 
-import { getParseStatus } from './book-api'
+import { getParseStatus, retryBookParse } from './book-api'
 import type { ParseJob, ParseJobStatus } from './types'
 
 const terminalStatuses = new Set<ParseJobStatus>(['READY', 'FAILED'])
@@ -17,6 +17,7 @@ export function useParsePolling(
   const job = ref<ParseJob | null>(null)
   const error = ref<unknown>(null)
   const isPolling = ref(false)
+  const retrying = ref(false)
   let timer: number | undefined
   let runId = 0
   let requestInFlight = false
@@ -77,6 +78,28 @@ export function useParsePolling(
     void poll(id, currentRun)
   }
 
+  async function retry(): Promise<void> {
+    const id = toValue(bookId)
+    if (!Number.isFinite(id) || id <= 0 || retrying.value) return
+    retrying.value = true
+    error.value = null
+    try {
+      const next = await retryBookParse(id)
+      job.value = next
+      if (!terminalStatuses.has(next.status)) {
+        stop()
+        const currentRun = runId
+        isPolling.value = true
+        schedule(id, currentRun)
+      }
+    } catch (caught) {
+      error.value = caught
+      start()
+    } finally {
+      retrying.value = false
+    }
+  }
+
   watch(() => toValue(bookId), start, { immediate: true })
   onScopeDispose(stop)
 
@@ -85,8 +108,10 @@ export function useParsePolling(
     status,
     error,
     isPolling,
+    retrying,
     isTerminal,
     start,
     stop,
+    retry,
   }
 }

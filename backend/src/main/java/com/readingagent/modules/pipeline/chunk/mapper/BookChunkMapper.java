@@ -66,6 +66,7 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
                 JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
                 WHERE c.user_id = #{userId}
                   <if test="sourceBookId != null">AND c.book_id != #{sourceBookId}</if>
+                  AND c.embedding IS NOT NULL
                   AND c.embedding_model = #{model}
                   AND j.status = 'READY'
                   AND j.embedding_model = #{model}
@@ -146,6 +147,7 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
                 FROM book_chunks c
                 JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
                 WHERE c.user_id = #{userId} AND c.book_id = #{bookId}
+                  AND c.embedding IS NOT NULL
                   AND c.embedding_model = #{model}
                   AND j.status = 'READY' AND j.embedding_model = #{model}
                 <if test="maxChunkIndex != null">
@@ -215,6 +217,7 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
                 FROM book_chunks c
                 JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
                 WHERE c.user_id = #{userId} AND c.book_id = #{bookId}
+                  AND c.embedding IS NOT NULL
                   AND c.embedding_model = #{model}
                   AND j.status = 'READY' AND j.embedding_model = #{model}
                 <if test="maxChunkIndex != null">
@@ -306,6 +309,117 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
 
     @Select("""
             <script>
+            WITH candidates AS (
+                SELECT c.id, c.chunk_index, c.anchor_json ->> 'spineIndex' AS spine_index,
+                       CASE WHEN strpos(lower(c.content), lower(#{rawQuery})) &gt; 0 THEN 1 ELSE 0 END AS literal_hit,
+                       pgroonga_score(c.tableoid, c.ctid) AS lex_score
+                FROM book_chunks c
+                JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
+                WHERE c.user_id = #{userId} AND c.book_id = #{bookId}
+                  AND j.status = 'READY' AND c.embedding_model = j.embedding_model
+                  AND #{pgroongaQuery} &lt;&gt; ''
+                  AND c.content &amp;@~ #{pgroongaQuery}
+                <if test="maxChunkIndex != null">
+                  AND c.chunk_index &lt;= #{maxChunkIndex}
+                  AND (
+                    c.section_role = 'BODY'
+                    OR c.anchor_json ->> 'spineIndex' = (
+                      SELECT bcur.anchor_json ->> 'spineIndex'
+                      FROM book_chunks bcur
+                      WHERE bcur.user_id = #{userId} AND bcur.book_id = #{bookId}
+                        AND bcur.chunk_index = #{maxChunkIndex}
+                      LIMIT 1
+                    )
+                  )
+                </if>
+                ORDER BY literal_hit DESC, lex_score DESC, c.chunk_index ASC
+                LIMIT #{limit}
+            ), matches AS (
+                SELECT *, row_number() OVER (
+                    ORDER BY literal_hit DESC, lex_score DESC, chunk_index ASC
+                ) AS match_rank
+                FROM candidates
+            )
+            SELECT n.id, n.book_id, n.chunk_index, n.chapter_title, n.section_role, n.anchor_json, n.content
+            FROM book_chunks n
+            JOIN parse_jobs j ON j.book_id = n.book_id AND j.user_id = n.user_id
+            JOIN matches m ON n.chunk_index BETWEEN m.chunk_index - 1 AND m.chunk_index + 1
+                          AND n.anchor_json ->> 'spineIndex' = m.spine_index
+            WHERE n.user_id = #{userId} AND n.book_id = #{bookId}
+              AND j.status = 'READY' AND n.embedding_model = j.embedding_model
+            <if test="maxChunkIndex != null">
+              AND n.chunk_index &lt;= #{maxChunkIndex}
+            </if>
+            GROUP BY n.id
+            ORDER BY min(m.match_rank), n.chunk_index
+            </script>
+            """)
+    List<BookChunk> retrievePgroongaLexical(
+            @Param("userId") Long userId,
+            @Param("bookId") Long bookId,
+            @Param("rawQuery") String rawQuery,
+            @Param("pgroongaQuery") String pgroongaQuery,
+            @Param("limit") int limit,
+            @Param("maxChunkIndex") Integer maxChunkIndex);
+
+    @Select("""
+            <script>
+            WITH scored AS (
+                SELECT c.id, c.chunk_index, c.anchor_json ->> 'spineIndex' AS spine_index,
+                       CASE WHEN strpos(lower(c.content), lower(#{query})) &gt; 0 THEN 1 ELSE 0 END AS literal_hit,
+                       word_similarity(lower(#{query}), lower(c.content)) AS trgm_score
+                FROM book_chunks c
+                JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
+                WHERE c.user_id = #{userId} AND c.book_id = #{bookId}
+                  AND j.status = 'READY' AND c.embedding_model = j.embedding_model
+                <if test="maxChunkIndex != null">
+                  AND c.chunk_index &lt;= #{maxChunkIndex}
+                  AND (
+                    c.section_role = 'BODY'
+                    OR c.anchor_json ->> 'spineIndex' = (
+                      SELECT bcur.anchor_json ->> 'spineIndex'
+                      FROM book_chunks bcur
+                      WHERE bcur.user_id = #{userId} AND bcur.book_id = #{bookId}
+                        AND bcur.chunk_index = #{maxChunkIndex}
+                      LIMIT 1
+                    )
+                  )
+                </if>
+            ), candidates AS (
+                SELECT id, chunk_index, spine_index, literal_hit, trgm_score
+                FROM scored
+                WHERE literal_hit = 1 OR trgm_score &gt;= 0.1
+                ORDER BY literal_hit DESC, trgm_score DESC, chunk_index ASC
+                LIMIT #{limit}
+            ), matches AS (
+                SELECT *, row_number() OVER (
+                    ORDER BY literal_hit DESC, trgm_score DESC, chunk_index ASC
+                ) AS match_rank
+                FROM candidates
+            )
+            SELECT n.id, n.book_id, n.chunk_index, n.chapter_title, n.section_role, n.anchor_json, n.content
+            FROM book_chunks n
+            JOIN parse_jobs j ON j.book_id = n.book_id AND j.user_id = n.user_id
+            JOIN matches m ON n.chunk_index BETWEEN m.chunk_index - 1 AND m.chunk_index + 1
+                          AND n.anchor_json ->> 'spineIndex' = m.spine_index
+            WHERE n.user_id = #{userId} AND n.book_id = #{bookId}
+              AND j.status = 'READY' AND n.embedding_model = j.embedding_model
+            <if test="maxChunkIndex != null">
+              AND n.chunk_index &lt;= #{maxChunkIndex}
+            </if>
+            GROUP BY n.id
+            ORDER BY min(m.match_rank), n.chunk_index
+            </script>
+            """)
+    List<BookChunk> retrieveLexical(
+            @Param("userId") Long userId,
+            @Param("bookId") Long bookId,
+            @Param("query") String query,
+            @Param("limit") int limit,
+            @Param("maxChunkIndex") Integer maxChunkIndex);
+
+    @Select("""
+            <script>
             WITH vec_hits AS (
                 SELECT c.id AS chunkId, c.book_id AS bookId, b.title AS bookTitle,
                        c.chunk_index, c.content, c.anchor_json AS anchorJson,
@@ -318,6 +432,7 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
                 JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
                 WHERE c.user_id = #{userId}
                   <if test="sourceBookId != null">AND c.book_id != #{sourceBookId}</if>
+                  AND c.embedding IS NOT NULL
                   AND c.embedding_model = #{model}
                   AND j.status = 'READY'
                   AND j.embedding_model = #{model}
@@ -338,9 +453,8 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
                 JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
                 WHERE c.user_id = #{userId}
                   <if test="sourceBookId != null">AND c.book_id != #{sourceBookId}</if>
-                  AND c.embedding_model = #{model}
                   AND j.status = 'READY'
-                  AND j.embedding_model = #{model}
+                  AND c.embedding_model = j.embedding_model
                   AND #{pgroongaQuery} &lt;&gt; ''
                   AND c.content &amp;@~ #{pgroongaQuery}
                 ORDER BY lex_score DESC, literal_hit DESC, c.book_id ASC, c.chunk_index ASC

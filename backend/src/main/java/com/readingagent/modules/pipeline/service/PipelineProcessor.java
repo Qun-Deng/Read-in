@@ -108,9 +108,21 @@ public class PipelineProcessor {
             }
             markIndexing(job);
 
-            List<IndexedChunk> indexed = embedChunks(chunks, book.getTitle());
+            List<IndexedChunk> indexed;
+            String resolvedEmbeddingModel;
+            try {
+                indexed = embedChunks(chunks, book.getTitle());
+                resolvedEmbeddingModel = embeddingClient.modelName();
+            } catch (RuntimeException embeddingFailure) {
+                log.warn("Embedding unavailable for book {} (job {}); indexing {} chunks in lexical-only mode: {}",
+                        job.getBookId(), job.getId(), chunks.size(), truncateError(embeddingFailure));
+                indexed = chunks.stream()
+                        .map(chunk -> new IndexedChunk(chunk, null))
+                        .toList();
+                resolvedEmbeddingModel = ChunkIndexWriter.LEXICAL_ONLY_MODEL;
+            }
             int count = indexWriter.replaceChunks(job, indexed,
-                    embeddingClient.modelName(), pipelineVersion);
+                    resolvedEmbeddingModel, pipelineVersion);
             if (count == 0) {
                 log.info("Book {} was deleted before indexing completed", job.getBookId());
             }

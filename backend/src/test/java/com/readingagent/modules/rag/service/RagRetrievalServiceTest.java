@@ -7,6 +7,7 @@ import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.pipeline.indexing.ChunkIndexWriter;
 import com.readingagent.modules.pipeline.job.entity.ParseJob;
 import com.readingagent.modules.pipeline.job.mapper.ParseJobMapper;
 import com.readingagent.modules.rag.model.RetrievedChunk;
@@ -177,6 +178,35 @@ class RagRetrievalServiceTest {
 
         assertThat(result).extracting(RetrievedChunk::chunkId).containsExactly(1L);
         verify(chunkMapper).sampleChapter(20L, 10L, 2, null, 6);
+    }
+
+    @Test
+    void retrievesLexicallyWithoutEmbeddingClientWhenBookIsLexicalOnly() {
+        ParseJob lexicalJob = new ParseJob();
+        lexicalJob.setStatus("READY");
+        lexicalJob.setEmbeddingModel(ChunkIndexWriter.LEXICAL_ONLY_MODEL);
+        when(jobMapper.selectOne(any())).thenReturn(lexicalJob);
+        when(chunkMapper.retrieveLexical(20L, 10L, "默尔索", 5, 12))
+                .thenReturn(List.of(bookChunk(1L, 3, "默尔索走回房间")));
+        service = new RagRetrievalService(bookMapper, jobMapper, chunkMapper,
+                Optional.empty(), new ObjectMapper());
+
+        List<RetrievedChunk> result = service.retrieve(10L, "默尔索", 5, 12);
+
+        assertThat(result).extracting(RetrievedChunk::chunkId).containsExactly(1L);
+        verify(chunkMapper).retrieveLexical(20L, 10L, "默尔索", 5, 12);
+    }
+
+    @Test
+    void fallsBackToLexicalRetrievalWhenEmbeddingCallFailsWithProviderError() {
+        when(embeddingClient.embed(anyList())).thenThrow(new RuntimeException("HTTP 404 Not Found"));
+        when(chunkMapper.retrieveLexical(20L, 10L, "太阳", 3, null))
+                .thenReturn(List.of(bookChunk(4L, 1, "烈日炙烤着海滩")));
+
+        List<RetrievedChunk> result = service.retrieve(10L, "太阳", 3, null);
+
+        assertThat(result).extracting(RetrievedChunk::chunkId).containsExactly(4L);
+        verify(chunkMapper).retrieveLexical(20L, 10L, "太阳", 3, null);
     }
 
     private BookChunk bookChunk(Long id, int index, String content) {
