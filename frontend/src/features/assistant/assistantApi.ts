@@ -23,10 +23,16 @@ export interface AssistantContextEvent {
   reflectionRounds?: number
 }
 
-export function citationBasisLabel(citations: Array<{ type?: string | null }>): string {
-  if (citations.length === 0) return '未引用书内资料 · 含通识或推断'
-  const types = new Set(citations.map(citation => citation.type).filter(Boolean))
-  const hasPassage = types.has('PASSAGE') || types.size === 0
+export function citationBasisLabel(citations: readonly unknown[]): string {
+  if (!citations || citations.length === 0) return '未引用书内资料 · 含通识或推断'
+  const types = new Set<string>()
+  for (const citation of citations) {
+    if (citation && typeof citation === 'object' && 'type' in citation) {
+      const type = (citation as { type?: unknown }).type
+      if (typeof type === 'string' && type) types.add(type)
+    }
+  }
+  const hasPassage = types.size === 0 || types.has('PASSAGE')
   const hasNotes = types.has('NOTE') || types.has('REFLECTION')
   if (hasPassage && hasNotes) return '书内原文 + 读者笔记'
   if (hasNotes) return '读者笔记'
