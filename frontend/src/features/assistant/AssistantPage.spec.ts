@@ -7,6 +7,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import AssistantPage from './AssistantPage.vue'
 import * as assistantApi from './assistantApi'
 import * as agentApi from '@/features/agent/agentApi'
+import { listBooks } from '@/features/book/book-api'
 
 vi.mock('./assistantApi', async () => {
   const actual = await vi.importActual<typeof import('./assistantApi')>('./assistantApi')
@@ -206,6 +207,61 @@ describe('AssistantPage', () => {
     expect(mockedDelete).toHaveBeenCalledWith(11)
     expect(router.currentRoute.value.query.session).toBeUndefined()
     expect(wrapper.find('[data-testid="assistant-welcome"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('narrows to a single book read-so-far scope', async () => {
+    vi.mocked(listBooks).mockResolvedValue({
+      records: [{
+        id: 7,
+        title: '局外人',
+        author: '阿尔贝·加缪',
+        fileName: 'alibi.epub',
+        fileSize: 1024,
+        status: 'READING',
+        createdAt: '2026-12-12T08:00:00Z',
+      }],
+      total: 1,
+      page: 1,
+      size: 100,
+      pages: 1,
+    })
+    mockedStreamAgent.mockResolvedValue({
+      sessionId: 99,
+      requestId: 'req-book',
+      scopeLevel: 'READ_SO_FAR',
+      spoilerGuard: true,
+      content: '回答。',
+      citations: [],
+      actions: [],
+    })
+
+    const { wrapper } = await mountPage()
+    await flushPromises()
+    await vi.waitFor(() => {
+      expect(wrapper.get('[aria-label="收窄到单本书"]').findAll('option').length).toBe(2)
+    })
+    const bookSelect = wrapper.get('[aria-label="收窄到单本书"]')
+    ;(bookSelect.element as HTMLSelectElement).value = '7'
+    await bookSelect.trigger('change')
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === '已读防剧透')!.trigger('click')
+    const textarea = wrapper.get('textarea[aria-label="向伴读助手提问"]')
+    await textarea.setValue('这人是谁？')
+    await textarea.element.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushPromises()
+
+    expect(mockedStreamAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: expect.objectContaining({
+          level: 'READ_SO_FAR',
+          bookId: 7,
+          spoilerGuard: true,
+        }),
+      }),
+      expect.anything(),
+      expect.anything(),
+    )
     wrapper.unmount()
   })
 
