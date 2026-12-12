@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowUpRight, BookOpen, Check, ChevronDown, LoaderCircle, Trash2 } from 'lucide-vue-next'
+import { ArrowUpRight, BookOpen, Check, ChevronDown, LoaderCircle, Pencil, Trash2 } from 'lucide-vue-next'
 
 import { prefetchBookFile } from '@/features/reader/readerApi'
 
@@ -15,6 +15,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'update-status': [status: ReadingStatus]
+  rename: []
   delete: []
 }>()
 
@@ -68,6 +69,11 @@ function selectStatus(status: ReadingStatus): void {
   if (status !== props.book.status && !props.updating) {
     emit('update-status', status)
   }
+}
+
+function requestRename(): void {
+  menuOpen.value = false
+  emit('rename')
 }
 
 function requestDelete(): void {
@@ -132,6 +138,15 @@ onBeforeUnmount(removeDocumentListeners)
             <Check v-if="book.status === option.value" :size="13" aria-hidden="true" />
           </button>
           <div class="my-1 h-px bg-[#E5E2DC]" aria-hidden="true" />
+          <button
+            type="button"
+            role="menuitem"
+            class="focus-ring flex w-full items-center gap-2 rounded px-2.5 py-2 text-xs text-[#5F5C56] hover:bg-[#F3F1EC] hover:text-[#1A1918]"
+            @click="requestRename"
+          >
+            <Pencil :size="13" aria-hidden="true" />
+            重命名
+          </button>
           <button
             type="button"
             role="menuitem"

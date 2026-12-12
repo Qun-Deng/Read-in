@@ -8,6 +8,7 @@ import com.readingagent.common.security.UserContext;
 import com.readingagent.common.storage.FileStorageService;
 import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.ReadingStatus;
+import com.readingagent.modules.book.model.dto.UpdateBookRequest;
 import com.readingagent.modules.book.model.dto.UpdateBookStatusRequest;
 import com.readingagent.modules.book.model.entity.Book;
 import com.readingagent.modules.book.model.vo.BookDownloadUrlVO;
@@ -41,6 +42,7 @@ public class BookServiceImpl implements BookService {
     private static final String BOOK_NOT_FOUND_MESSAGE = "\u4e66\u7c4d\u4e0d\u5b58\u5728";
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_KEYWORD_LENGTH = 100;
+    private static final int MAX_TITLE_LENGTH = 255;
 
     private final BookMapper bookMapper;
     private final FileStorageService fileStorageService;
@@ -156,6 +158,37 @@ public class BookServiceImpl implements BookService {
                 .eq(Book::getId, bookId)
                 .eq(Book::getUserId, userId)
                 .set(Book::getReadingStatus, request.status().name())
+                .set(Book::getUpdatedAt, now));
+        if (updated == 0) {
+            throw bookNotFound();
+        }
+        Book book = bookMapper.selectOne(Wrappers.<Book>lambdaQuery()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId));
+        if (book == null) {
+            throw bookNotFound();
+        }
+        return BookVO.from(book);
+    }
+
+    @Override
+    public BookVO renameBook(Long bookId, UpdateBookRequest request) {
+        Long userId = currentUserId();
+        if (bookId == null || bookId <= 0) {
+            throw bookNotFound();
+        }
+        String normalizedTitle = request == null || request.title() == null ? "" : request.title().trim();
+        if (normalizedTitle.isEmpty()) {
+            throw new BusinessException("书名不能为空");
+        }
+        if (normalizedTitle.length() > MAX_TITLE_LENGTH) {
+            throw new BusinessException("书名不能超过 255 个字符");
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        int updated = bookMapper.update(null, Wrappers.<Book>lambdaUpdate()
+                .eq(Book::getId, bookId)
+                .eq(Book::getUserId, userId)
+                .set(Book::getTitle, normalizedTitle)
                 .set(Book::getUpdatedAt, now));
         if (updated == 0) {
             throw bookNotFound();
