@@ -26,12 +26,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import reactor.core.publisher.Flux;
 
@@ -46,6 +49,36 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ReadingAgentEngineTest {
+
+    @Test
+    void backgroundHintIsTurnLocalAndLeavesMixedQuestionsAndToolSchemasAlone() {
+        ChatModel model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(textResponse("回答"));
+        ReadingAgentEngine engine = buildEngine(model, mock(RagRetrievalService.class), mock(JdbcTemplate.class));
+        ResolvedScope scope = new ResolvedScope(
+                1L, ScopeLevel.WHOLE_BOOK, 10L, "局外人", null, false, null, null, null,
+                ZoneId.of("Asia/Shanghai"), UUID.randomUUID());
+
+        for (String question : List.of("这本书的时代背景是什么？", "这本书的时代背景跟我之前划的《西线无战事》笔记有什么共同点？")) {
+            engine.execute(scope, 100L, new ReadingAgentRequest(null, UUID.randomUUID(), question, null, null),
+                    List.of(), null);
+        }
+
+        ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
+        verify(model, times(2)).call(prompts.capture());
+        Prompt background = prompts.getAllValues().getFirst();
+        Prompt mixed = prompts.getAllValues().getLast();
+        assertThat(background.getUserMessage().getText()).contains("<turn_hint>", "外部百科");
+        assertThat(mixed.getUserMessage().getText()).doesNotContain("<turn_hint>");
+        assertThat(background.getSystemMessage().getText()).isEqualTo(mixed.getSystemMessage().getText())
+                .doesNotContain("<turn_hint>");
+        var backgroundTools = ((ToolCallingChatOptions) background.getOptions()).getToolCallbacks();
+        var mixedTools = ((ToolCallingChatOptions) mixed.getOptions()).getToolCallbacks();
+        assertThat(backgroundTools).extracting(ToolCallback::getToolDefinition)
+                .containsExactlyElementsOf(mixedTools.stream().map(ToolCallback::getToolDefinition).toList());
+        assertThat(backgroundTools).extracting(tool -> tool.getToolDefinition().name())
+                .contains("search_notes_and_reflections", "explore_knowledge_graph");
+    }
 
     @Test
     void multiRoundQueryRewriteRecoversFromInitialMissAndHydratesEvidence() {

@@ -70,6 +70,12 @@ public class ReadingAgentEngine {
     public static final String NODE_HYDRATE_CONTEXT = "hydrate_context";
     private static final Logger log = LoggerFactory.getLogger(ReadingAgentEngine.class);
     private static final ObjectMapper TOOL_ARG_MAPPER = new ObjectMapper();
+    private static final List<String> BACKGROUND_TOPICS = List.of(
+            "时代背景", "历史背景", "创作背景", "写作背景", "社会背景", "历史语境", "时代语境",
+            "作者生平", "作者简介", "作者是谁", "作者介绍", "思想流派");
+    private static final List<String> PERSONAL_OR_MIXED_TOPICS = List.of(
+            "我", "划线", "画线", "批注", "笔记", "札记", "图谱", "概念脉络", "跨书", "其他书", "其它书",
+            "别的书", "另一本", "共同点", "对比", "关联", "复盘", "出题", "剧情", "情节", "原文");
 
     public record ExecutionResult(
             ResolvedScope scope,
@@ -369,6 +375,9 @@ public class ReadingAgentEngine {
             sb.append(" intentHint=\"").append(request.intentHint().trim()).append("\"");
         }
         sb.append("/>\n");
+        if (isBackgroundOnly(scope, request)) {
+            sb.append("<turn_hint>这是背景问题，优先直接作答或在可用时查外部百科、书目，不查个人笔记或图谱。</turn_hint>\n");
+        }
         if (scope.level() == ScopeLevel.WHOLE_BOOK && !scope.spoilerGuard()) {
             sb.append("<spoiler_policy guard=\"false\">防剧透已关闭：读者已切换为「整本书」范围，请直接结合全书（含后续章节与结局）完整检索并回答，不受历史对话中先前防剧透态度的限制。</spoiler_policy>\n");
         } else if (scope.spoilerGuard()) {
@@ -399,6 +408,16 @@ public class ReadingAgentEngine {
         }
         sb.append("<question>").append(request.question().strip()).append("</question>");
         return sb.toString();
+    }
+
+    // Advisory only: the question must never change the tool schema or the scope whitelist.
+    private static boolean isBackgroundOnly(ResolvedScope scope, ReadingAgentRequest request) {
+        String question = request.question();
+        return scope.graphAnchor() == null
+                && !"DRAFT_REFLECTION".equalsIgnoreCase(request.intentHint())
+                && !"SOCRATIC_QUIZ".equalsIgnoreCase(request.intentHint())
+                && BACKGROUND_TOPICS.stream().anyMatch(question::contains)
+                && PERSONAL_OR_MIXED_TOPICS.stream().noneMatch(question::contains);
     }
 
     private String loadMemoryBriefSafe(long userId) {

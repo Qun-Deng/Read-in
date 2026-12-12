@@ -43,9 +43,9 @@ public class ReaderKnowledgeTools {
     }
 
     @Tool(name = "search_notes_and_reflections",
-            description = "Search the reader's highlights, annotations and reflections. Leave query empty "
-                    + "with a bookId (or in book scope) to retrieve all highlights/reflections of that book "
-                    + "or chapter for note curation or comprehension quizzes.")
+            description = "严禁用于纯时代背景、作者生平、通识概念或剧情问题。仅当读者明确提及自己的划线、批注、笔记、札记，"
+                    + "或要求整理札记、复盘、出题时调用。bookNotes=0 时不要调用。"
+                    + "按关键词查个人记录；在单书范围或指定 bookId 时可留空 query 列出该书的划线与札记。")
     public String searchNotesAndReflections(
             @ToolParam(required = false, description = "Optional search keyword; omit to list book/chapter notes") String query,
             @ToolParam(required = false, description = "Optional book ID (locked to active book when reading)") Long bookId,
@@ -86,8 +86,8 @@ public class ReaderKnowledgeTools {
     }
 
     @Tool(name = "explore_knowledge_graph",
-            description = "Explore the reader's personal knowledge graph (theme communities, recurring concepts, "
-                    + "and cross-book COMPLEMENT/CONTRAST/EXTENDS links). Pass empty concept for global overview.")
+            description = "严禁用于纯时代背景、作者生平、通识概念或剧情问题。仅当读者明确询问跨书主题关联、"
+                    + "知识图谱或个人概念脉络时调用。按 concept 探索主题社群与跨书联系，留空查看图谱概览。")
     public String exploreKnowledgeGraph(
             @ToolParam(required = false, description = "Concept name to inspect, or empty for global overview") String concept,
             ToolContext toolContext) {
