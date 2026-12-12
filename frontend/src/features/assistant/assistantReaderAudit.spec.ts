@@ -1,0 +1,174 @@
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import AssistantPage from './AssistantPage.vue'
+import * as assistantApi from './assistantApi'
+import * as agentApi from '@/features/agent/agentApi'
+
+vi.mock('./assistantApi', async () => {
+  const actual = await vi.importActual<typeof import('./assistantApi')>('./assistantApi')
+  return {
+    ...actual,
+    listAssistantSessions: vi.fn(),
+    getAssistantConversation: vi.fn(),
+    renameAssistantSession: vi.fn(),
+    deleteAssistantSession: vi.fn(),
+  }
+})
+
+vi.mock('@/features/agent/agentApi', async () => {
+  const actual = await vi.importActual<typeof import('@/features/agent/agentApi')>('@/features/agent/agentApi')
+  return {
+    ...actual,
+    streamReadingAgent: vi.fn(),
+    getMcpStatus: vi.fn(),
+    confirmAgentProposal: vi.fn(),
+  }
+})
+
+const mockedList = vi.mocked(assistantApi.listAssistantSessions)
+const mockedMcpStatus = vi.mocked(agentApi.getMcpStatus)
+const mockedStreamAgent = vi.mocked(agentApi.streamReadingAgent)
+
+/**
+ * Reader-experience audit for the library-wide assistant page.
+ * `it.fails(...)` marks contracts the current page does not meet yet.
+ */
+
+async function mountPage() {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', name: 'root', component: { template: '<div />' } },
+      { path: '/assistant', name: 'assistant', component: AssistantPage },
+      { path: '/books', name: 'books', component: { template: '<div />' } },
+      { path: '/books/:bookId', name: 'book', component: { template: '<div />' } },
+      { path: '/progress', name: 'progress', component: { template: '<div />' } },
+      { path: '/read/:bookId', name: 'reader', component: { template: '<div />' } },
+      { path: '/settings', name: 'settings', component: { template: '<div />' } },
+    ],
+  })
+  await router.push('/assistant')
+  await router.isReady()
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const wrapper = mount(AssistantPage, {
+    attachTo: document.body,
+    global: {
+      plugins: [createPinia(), router, [VueQueryPlugin, { queryClient }]],
+    },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+async function ask(wrapper: Awaited<ReturnType<typeof mountPage>>, question: string): Promise<void> {
+  const textarea = wrapper.get('textarea[aria-label="向伴读助手提问"]')
+  await textarea.setValue(question)
+  textarea.element.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+  await flushPromises()
+}
+
+function mockEmptySessions(): void {
+  mockedList.mockResolvedValue([])
+  mockedMcpStatus.mockResolvedValue([])
+}
+
+describe('AssistantPage reader audit', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    window.localStorage.clear()
+    document.body.innerHTML = ''
+    mockEmptySessions()
+  })
+
+  it('answers library questions with LIBRARY scope and no spoiler guard', async () => {
+    mockedStreamAgent.mockResolvedValue({
+      sessionId: 99,
+      requestId: 'req',
+      scopeLevel: 'LIBRARY',
+      spoilerGuard: false,
+      content: '这是跨书回答。',
+      citations: [],
+      actions: [],
+    })
+
+    const wrapper = await mountPage()
+    await ask(wrapper, '我最近读的书里有哪些反复出现的主题？')
+
+    expect(mockedStreamAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        question: '我最近读的书里有哪些反复出现的主题？',
+        scope: expect.objectContaining({ level: 'LIBRARY', spoilerGuard: false }),
+      }),
+      expect.anything(),
+      expect.anything(),
+    )
+    wrapper.unmount()
+  })
+
+  it.fails(
+    'lets the reader narrow the library assistant to one book or a reading boundary',
+    async () => {
+      const wrapper = await mountPage()
+      expect(wrapper.find('[data-testid="assistant-scope-switcher"]').exists()).toBe(true)
+      wrapper.unmount()
+    },
+  )
+
+  it.fails(
+    'keeps an expandable trace of what the agent did after answering',
+    async () => {
+      mockedStreamAgent.mockImplementation((request, _signal, handlers) => {
+        handlers.onMeta?.({ sessionId: 99, requestId: request.requestId, scopeLevel: 'LIBRARY', spoilerGuard: false })
+        handlers.onStep?.({
+          node: 'tool_round',
+          label: '检索与工具协同',
+          summary: '第 1 轮调用：search_passages（累计证据 2 条）',
+          durationMs: 12,
+        })
+        handlers.onText('跨书回答。')
+        return Promise.resolve({
+          sessionId: 99,
+          requestId: request.requestId,
+          scopeLevel: 'LIBRARY',
+          spoilerGuard: false,
+          content: '跨书回答。',
+          citations: [],
+          actions: [],
+        })
+      })
+
+      const wrapper = await mountPage()
+      await ask(wrapper, '这些书在呼应什么？')
+
+      const steps = wrapper.get('[data-testid="assistant-steps"]')
+      expect(steps.text()).toContain('search_passages')
+      expect(steps.find('button[aria-expanded]').exists()).toBe(true)
+      wrapper.unmount()
+    },
+  )
+
+  it.fails(
+    'warns that a library-wide answer can include passages beyond the reader\u2019s current progress',
+    async () => {
+      mockedStreamAgent.mockResolvedValue({
+        sessionId: 99,
+        requestId: 'req',
+        scopeLevel: 'LIBRARY',
+        spoilerGuard: false,
+        content: '跨书回答。',
+        citations: [],
+        actions: [],
+      })
+
+      const wrapper = await mountPage()
+      await ask(wrapper, '《局外人》最后发生了什么？')
+      expect(wrapper.text()).toContain('未读')
+      wrapper.unmount()
+    },
+  )
+})
