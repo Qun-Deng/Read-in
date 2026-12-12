@@ -150,7 +150,7 @@ public class KnowledgeLinkWriter {
             if (targetBooks.isEmpty()) {
                 throw new BusinessException(404, "Target passage not found");
             }
-            targetType = EchoCandidateType.PASSAGE.name();
+            targetType = EchoCandidateType.CHUNK.name();
             targetRefId = targetChunkId;
             targetBookId = targetBooks.getFirst();
         }
