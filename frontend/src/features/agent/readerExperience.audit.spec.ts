@@ -179,7 +179,7 @@ describe('BookChatPanel reader audit', () => {
     },
   )
 
-  it.fails(
+  it(
     'lets the reader change scope while an answer is streaming instead of silently ignoring it',
     async () => {
       vi.mocked(http.post).mockReturnValue(new Promise(() => {}) as never)
@@ -195,7 +195,7 @@ describe('BookChatPanel reader audit', () => {
     },
   )
 
-  it.fails(
+  it(
     'keeps a durable, reviewable trace after the answer finishes',
     async () => {
       const controlled = controlledStream()
@@ -225,13 +225,16 @@ describe('BookChatPanel reader audit', () => {
       await flushPromises()
       await flushPromises()
 
-      const steps = wrapper.find('[data-testid="book-agent-steps"]')
-      expect(steps.exists()).toBe(true)
-      expect(steps.text()).toContain('search_passages')
+      const steps = wrapper.get('[data-testid="book-agent-steps"]')
+      expect(steps.find('[data-testid="agent-trace-toggle"]').exists()).toBe(true)
+      await steps.get('[data-testid="agent-trace-toggle"]').trigger('click')
+      const timeline = wrapper.get('[data-testid="agent-trace-timeline"]')
+      expect(timeline.text()).toContain('第 1 轮')
+      expect(timeline.text()).toContain('检索原文')
     },
   )
 
-  it.fails(
+  it(
     'distinguishes repeated retrieval rounds instead of rendering identical chips',
     async () => {
       const controlled = controlledStream()
@@ -255,9 +258,11 @@ describe('BookChatPanel reader audit', () => {
       }))
       await flushPromises()
 
-      const steps = wrapper.get('[data-testid="book-agent-steps"]')
-      expect(steps.text()).toMatch(/第\s*1\s*轮|search_passages/)
-      expect(steps.text()).toMatch(/第\s*2\s*轮|explore_knowledge_graph/)
+      const steps = wrapper.get('[data-testid="book-agent-status"]')
+      await steps.get('[data-testid="agent-trace-toggle"]').trigger('click')
+      const timeline = wrapper.get('[data-testid="agent-trace-timeline"]')
+      expect(timeline.text()).toContain('第 1 轮')
+      expect(timeline.text()).toContain('第 2 轮')
     },
   )
 
@@ -342,7 +347,7 @@ describe('BookChatPanel reader audit', () => {
     },
   )
 
-  it.fails(
+  it(
     'offers a discoverable background-knowledge path even when no external MCP server is enabled',
     async () => {
       const wrapper = mountPanel()

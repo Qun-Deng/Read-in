@@ -29,6 +29,10 @@ vi.mock('@/features/agent/agentApi', async () => {
   }
 })
 
+vi.mock('@/features/book/book-api', () => ({
+  listBooks: vi.fn().mockResolvedValue({ records: [], total: 0, page: 1, size: 100 }),
+}))
+
 const mockedList = vi.mocked(assistantApi.listAssistantSessions)
 const mockedMcpStatus = vi.mocked(agentApi.getMcpStatus)
 const mockedStreamAgent = vi.mocked(agentApi.streamReadingAgent)
@@ -110,7 +114,7 @@ describe('AssistantPage reader audit', () => {
     wrapper.unmount()
   })
 
-  it.fails(
+  it(
     'lets the reader narrow the library assistant to one book or a reading boundary',
     async () => {
       const wrapper = await mountPage()
@@ -119,7 +123,7 @@ describe('AssistantPage reader audit', () => {
     },
   )
 
-  it.fails(
+  it(
     'keeps an expandable trace of what the agent did after answering',
     async () => {
       mockedStreamAgent.mockImplementation((request, _signal, handlers) => {
@@ -146,8 +150,12 @@ describe('AssistantPage reader audit', () => {
       await ask(wrapper, '这些书在呼应什么？')
 
       const steps = wrapper.get('[data-testid="assistant-steps"]')
-      expect(steps.text()).toContain('search_passages')
-      expect(steps.find('button[aria-expanded]').exists()).toBe(true)
+      const toggle = steps.get('[data-testid="agent-trace-toggle"]')
+      expect(toggle.attributes('aria-expanded')).toBe('false')
+      await toggle.trigger('click')
+      const timeline = wrapper.get('[data-testid="agent-trace-timeline"]')
+      expect(timeline.text()).toContain('第 1 轮')
+      expect(timeline.text()).toContain('检索原文')
       wrapper.unmount()
     },
   )

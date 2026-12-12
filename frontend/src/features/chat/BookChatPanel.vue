@@ -691,12 +691,13 @@ onBeforeUnmount(() => active.value?.abort())
           :class="message.role === 'USER' ? 'ml-8 border-r-2 border-[#D8D4CC] pr-3 text-right' : 'mr-4'"
         >
           <p class="text-[10px] tracking-[0.08em] text-[#9A968F]">{{ message.role === 'USER' ? '你' : '伴读' }}</p>
-          <AgentTraceBar
-            v-if="message.role === 'ASSISTANT' && messageTraces[message.requestId]?.steps.length"
-            :steps="messageTraces[message.requestId]!.steps"
-            :evidence-count="messageTraces[message.requestId]!.evidenceCount"
-            test-id="book-agent-trace"
-          />
+          <div v-if="message.role === 'ASSISTANT' && messageTraces[message.requestId]?.steps.length" data-testid="book-agent-steps">
+            <AgentTraceBar
+              :steps="messageTraces[message.requestId]!.steps"
+              :evidence-count="messageTraces[message.requestId]!.evidenceCount"
+              test-id="book-agent-trace"
+            />
+          </div>
           <MarkdownContent
             v-if="message.role === 'ASSISTANT' && message.content"
             :content="message.content"
@@ -832,6 +833,9 @@ onBeforeUnmount(() => active.value?.abort())
     </div>
 
     <form class="shrink-0 border-t border-[#E5E2DC] p-4" @submit.prevent="submit">
+      <p v-if="ready" class="mb-2 text-[11px] text-[#8C8881]">
+        想了解作者、时代背景或书籍资料？可以直接问；我会区分书内原文、个人笔记与外部资料。
+      </p>
       <div v-if="!ready" class="mb-3 flex items-center justify-between gap-2 text-xs text-[#7A7770]" role="status">
         <span>
           {{ parseStatus === 'FAILED' ? '书籍解析失败，暂时无法提问。' : '书籍解析完成后即可提问。' }}
@@ -878,7 +882,6 @@ onBeforeUnmount(() => active.value?.abort())
             role="radio"
             :aria-checked="selectedScope === option.value"
             :title="option.hint"
-            :disabled="streaming"
             class="focus-ring rounded-full border px-2.5 py-0.5 text-[11px] transition-colors disabled:opacity-50"
             :class="selectedScope === option.value
               ? 'border-[#B8894A] bg-[#F3EBDD] text-[#7A5A2E]'
@@ -915,6 +918,7 @@ onBeforeUnmount(() => active.value?.abort())
             防剧透
           </span>
         </div>
+        <p v-if="streaming" class="w-full text-[10px] text-[#9A968F]">范围切换将在下一轮生效</p>
       </div>
 
       <div v-if="ready && messages.length > 0 && !streaming" class="mb-2 flex flex-wrap gap-1.5">

@@ -178,7 +178,7 @@ export function groupScheduleEntries(entries: ScheduleEntry[]): ScheduleDay[] {
     }))
 }
 
-export function planErrorMessage(cause: unknown): string {
+export function planErrorMessage(cause: unknown, bookTitles: string[] = []): string {
   if (!(cause instanceof ApiError)) return '计划暂时无法加载'
   if (cause.code === 0) return '网络连接中断，请稍后重试'
   if (cause.code === 503) return '计划服务尚未配置完成'
@@ -189,8 +189,15 @@ export function planErrorMessage(cause: unknown): string {
   if (message.includes('no future dates to replan')) return '当前计划没有可调整的未来日期'
   if (message.includes('adherence does not require replanning')) return '当前阅读进度不需要调整计划'
   if (message.includes('no completed plan days')) return '还没有可评估的计划日'
+  if (message.includes('plan draft contains an invalid item')) {
+    return '计划生成失败：书籍章节数据不完整，请稍后重试'
+  }
   if (message.includes('no eligible reading or selected unread')) return '没有可用于计划的已解析书目'
-  if (message.includes('selected books are unavailable')) return '所选书籍不能用于本次计划'
+  if (message.includes('selected books are unavailable')) {
+    const names = bookTitles.map(title => title.trim()).filter(Boolean).slice(0, 3)
+      .map(title => `《${title}》`).join('、')
+    return names ? `所选书籍不能用于本次计划：${names}` : '所选书籍不能用于本次计划'
+  }
   if (message.includes('no eligible parsed books')) return '没有可用于计划的已解析书目'
   if (message.includes('deleted book')) return '计划包含已删除的书籍，暂时无法调整'
   if (message.includes('did not produce any future changes')) return '本次评估没有产生需要确认的调整'

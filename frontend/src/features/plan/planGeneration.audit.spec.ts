@@ -61,7 +61,7 @@ function mockPlanEndpoints(postImpl: () => Promise<unknown>): void {
 describe('PlanPanel reader audit', () => {
   beforeEach(() => vi.resetAllMocks())
 
-  it.fails(
+  it(
     'explains the current backend failure in Chinese instead of showing a raw server message',
     async () => {
       mockPlanEndpoints(async () => {
@@ -79,7 +79,7 @@ describe('PlanPanel reader audit', () => {
     },
   )
 
-  it.fails(
+  it(
     'tells the reader that candidates must be parsed before a plan can be generated',
     async () => {
       mockPlanEndpoints(async () => {
@@ -93,7 +93,7 @@ describe('PlanPanel reader audit', () => {
     },
   )
 
-  it.fails(
+  it(
     'names the selected book when the backend rejects it as unavailable for planning',
     async () => {
       mockPlanEndpoints(async () => {

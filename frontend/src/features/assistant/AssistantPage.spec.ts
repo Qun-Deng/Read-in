@@ -29,6 +29,10 @@ vi.mock('@/features/agent/agentApi', async () => {
   }
 })
 
+vi.mock('@/features/book/book-api', () => ({
+  listBooks: vi.fn().mockResolvedValue({ records: [], total: 0, page: 1, size: 100 }),
+}))
+
 const mockedList = vi.mocked(assistantApi.listAssistantSessions)
 const mockedConversation = vi.mocked(assistantApi.getAssistantConversation)
 const mockedRename = vi.mocked(assistantApi.renameAssistantSession)
