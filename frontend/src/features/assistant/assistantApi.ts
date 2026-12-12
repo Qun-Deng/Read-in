@@ -23,6 +23,16 @@ export interface AssistantContextEvent {
   reflectionRounds?: number
 }
 
+export function citationBasisLabel(citations: Array<{ type?: string | null }>): string {
+  if (citations.length === 0) return '未引用书内资料 · 含通识或推断'
+  const types = new Set(citations.map(citation => citation.type).filter(Boolean))
+  const hasPassage = types.has('PASSAGE') || types.size === 0
+  const hasNotes = types.has('NOTE') || types.has('REFLECTION')
+  if (hasPassage && hasNotes) return '书内原文 + 读者笔记'
+  if (hasNotes) return '读者笔记'
+  return '书内原文'
+}
+
 export interface AssistantCitation {
   /** N#, R# or C#, as written in the answer. */
   label: string

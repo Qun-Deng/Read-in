@@ -77,6 +77,7 @@ class ReadingAgentEngineTest {
         assertThat(mixed.getUserMessage().getText()).doesNotContain("<turn_hint>");
         assertThat(background.getSystemMessage().getText()).isEqualTo(mixed.getSystemMessage().getText())
                 .doesNotContain("<turn_hint>");
+        assertThat(background.getSystemMessage().getText()).contains("通识或推断");
         var backgroundTools = ((ToolCallingChatOptions) background.getOptions()).getToolCallbacks();
         var mixedTools = ((ToolCallingChatOptions) mixed.getOptions()).getToolCallbacks();
         assertThat(backgroundTools).extracting(ToolCallback::getToolDefinition)

@@ -31,6 +31,7 @@ import {
 } from '@/features/agent/agentApi'
 import AgentTraceBar from '@/features/agent/AgentTraceBar.vue'
 import type { AssistantCitation, AssistantStep } from '@/features/assistant/assistantApi'
+import { citationBasisLabel } from '@/features/assistant/assistantApi'
 import type { ParseJobStatus } from '@/features/book/types'
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
 import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
@@ -706,6 +707,13 @@ onBeforeUnmount(() => active.value?.abort())
           />
           <p v-else class="mt-2 whitespace-pre-wrap text-sm leading-7 [overflow-wrap:anywhere]">
             {{ message.content }}
+          </p>
+          <p
+            v-if="message.role === 'ASSISTANT' && message.content"
+            class="mt-2 text-[10px] text-[#9A968F]"
+            :data-testid="message.citations.length ? 'answer-basis-cited' : 'answer-basis-general'"
+          >
+            依据：{{ citationBasisLabel(message.citations) }}
           </p>
           <div v-if="citationsForMessage(message).length" class="mt-3 space-y-2 text-left">
             <button
