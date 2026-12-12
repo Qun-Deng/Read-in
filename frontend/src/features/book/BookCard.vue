@@ -79,7 +79,10 @@ onBeforeUnmount(removeDocumentListeners)
 </script>
 
 <template>
-  <article class="book-card group relative flex min-h-[148px] flex-col border border-[#E5E2DC] p-4 text-[#1A1918]">
+  <article
+    class="book-card group relative flex min-h-[148px] flex-col border border-[#E5E2DC] p-4 text-[#1A1918]"
+    :class="menuOpen ? 'z-30' : ''"
+  >
     <RouterLink
       :to="{ name: 'book', params: { bookId: book.id } }"
       class="focus-ring absolute inset-0 z-0 rounded"
@@ -87,7 +90,10 @@ onBeforeUnmount(removeDocumentListeners)
       data-testid="book-link"
     />
 
-    <div class="pointer-events-none relative z-10 flex items-start justify-between">
+    <div
+      class="pointer-events-none relative flex items-start justify-between"
+      :class="menuOpen ? 'z-30' : 'z-10'"
+    >
       <BookOpen :size="16" :stroke-width="1.35" class="mt-1 text-[#7A7770]" aria-hidden="true" />
       <div ref="menuRoot" class="pointer-events-auto relative">
         <button
@@ -109,7 +115,7 @@ onBeforeUnmount(removeDocumentListeners)
           v-if="menuOpen"
           role="menu"
           :aria-label="`《${book.title}》操作`"
-          class="absolute right-0 top-8 z-30 w-40 rounded border border-[#D8D4CC] bg-[#FCFBF9] p-1.5 text-left"
+          class="absolute right-0 top-8 z-30 w-40 rounded border border-[#D8D4CC] bg-[#FCFBF9] p-1.5 text-left shadow-[0_8px_24px_rgba(26,25,24,0.08)]"
           @pointerdown.stop
         >
           <p class="px-2.5 pb-1 pt-1.5 text-[10px] tracking-[0.12em] text-[#9A968F]">阅读状态</p>

@@ -54,3 +54,10 @@ export function getParseStatus(bookId: number): Promise<ParseJob> {
     url: `/books/${bookId}/parse-status`,
   })
 }
+
+export function retryBookParse(bookId: number): Promise<ParseJob> {
+  return apiRequest({
+    method: 'POST',
+    url: `/books/${bookId}/parse-retry`,
+  })
+}

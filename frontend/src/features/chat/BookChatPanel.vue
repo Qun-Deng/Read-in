@@ -7,6 +7,7 @@ import {
   Globe,
   LoaderCircle,
   MessageSquarePlus,
+  RefreshCw,
   Send,
   ShieldCheck,
   Sparkles,
@@ -46,6 +47,7 @@ import {
 const props = defineProps<{
   bookId: number
   parseStatus: ParseJobStatus | null
+  parseRetrying?: boolean
   spineIndex?: number
   chapterFraction?: number
   pageAnchorExcerpt?: string
@@ -55,6 +57,7 @@ const emit = defineEmits<{
   jump: [spineIndex: number]
   jumpCfi: [cfi: string]
   consumeSelectionAsk: []
+  retryParse: []
 }>()
 
 interface CitationDisplay {
@@ -604,6 +607,27 @@ onBeforeUnmount(() => active.value?.abort())
               {{ chip.label }}
             </button>
           </div>
+          <div
+            v-else
+            class="mt-5 inline-flex flex-col items-center gap-2 rounded-lg border border-[#E5E2DC] bg-[#F7F5F0] px-4 py-3 text-xs text-[#6F6C65]"
+            data-testid="book-parse-pending-card"
+          >
+            <span class="inline-flex items-center gap-1.5">
+              <LoaderCircle v-if="parseStatus !== 'FAILED'" :size="13" class="animate-spin text-[#B8894A]" aria-hidden="true" />
+              {{ parseStatus === 'FAILED' ? '书籍解析失败，重新解析后即可开始提问' : '正在解析书籍章节，完成后即可提问…' }}
+            </span>
+            <button
+              v-if="parseStatus === 'FAILED' || parseStatus === 'PENDING'"
+              type="button"
+              class="focus-ring inline-flex items-center gap-1 rounded border border-[#D8D4CC] bg-[#FCFBF9] px-3 py-1 text-[11px] text-[#1A1918] transition-colors hover:border-[#B8894A] disabled:opacity-50"
+              :disabled="parseRetrying"
+              data-testid="book-retry-parse-btn"
+              @click="emit('retryParse')"
+            >
+              <RefreshCw :size="11" :class="parseRetrying ? 'animate-spin' : ''" aria-hidden="true" />
+              {{ parseRetrying ? '正在提交解析…' : '重新解析' }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -757,9 +781,21 @@ onBeforeUnmount(() => active.value?.abort())
     </div>
 
     <form class="shrink-0 border-t border-[#E5E2DC] p-4" @submit.prevent="submit">
-      <p v-if="!ready" class="mb-3 text-xs text-[#7A7770]" role="status">
-        {{ parseStatus === 'FAILED' ? '书籍解析失败，暂时无法提问。' : '书籍解析完成后即可提问。' }}
-      </p>
+      <div v-if="!ready" class="mb-3 flex items-center justify-between gap-2 text-xs text-[#7A7770]" role="status">
+        <span>
+          {{ parseStatus === 'FAILED' ? '书籍解析失败，暂时无法提问。' : '书籍解析完成后即可提问。' }}
+        </span>
+        <button
+          v-if="parseStatus === 'FAILED' || parseStatus === 'PENDING'"
+          type="button"
+          class="focus-ring inline-flex shrink-0 items-center gap-1 text-[11px] text-[#7A5A2E] underline underline-offset-4 hover:text-[#1A1918] disabled:opacity-50"
+          :disabled="parseRetrying"
+          @click="emit('retryParse')"
+        >
+          <RefreshCw :size="11" :class="parseRetrying ? 'animate-spin' : ''" aria-hidden="true" />
+          {{ parseRetrying ? '提交中…' : '重新解析' }}
+        </button>
+      </div>
 
       <div
         v-if="activeSelection"

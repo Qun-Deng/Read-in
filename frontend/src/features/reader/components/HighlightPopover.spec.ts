@@ -89,4 +89,18 @@ describe('HighlightPopover', () => {
     }))
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
+
+  it('copies the selected quote text to clipboard with visual confirmation', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    const wrapper = mountPopover()
+    await wrapper.get('[data-testid="highlight-copy-trigger"]').trigger('click')
+    await flushPromises()
+
+    expect(writeText).toHaveBeenCalledWith(selection.quoteText)
+    expect(wrapper.get('[data-testid="highlight-copy-trigger"]').text()).toContain('已复制')
+  })
 })

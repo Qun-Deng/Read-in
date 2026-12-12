@@ -2,7 +2,8 @@
  * Reader highlights are SVG marks drawn by epub.js above the page iframe, in the host document.
  * Each <g> carries a `readin-highlight-<color>` class; the gradients are defined once in ReaderPage.
  *
- * The fill is a highlighter band over the lower part of each line box, so glyph tops stay crisp.
+ * The fill combines a feathered editorial marker wash over the glyph body with a crisp bottom
+ * ink accent band, keeping serif/CJK strokes legible while giving a tactile bookish mark.
  * Rect geometry is left untouched because epub.js hit-tests clicks against the rect bounds.
  */
 .readin-highlight-yellow,
@@ -10,6 +11,7 @@
 .readin-highlight-green,
 .readin-highlight-red {
   mix-blend-mode: multiply;
+  cursor: pointer;
 }
 
 .readin-highlight-yellow { fill: url(#readin-hl-yellow); }
@@ -21,13 +23,29 @@
 .readin-highlight-blue rect,
 .readin-highlight-green rect,
 .readin-highlight-red rect {
-  rx: 2px;
+  rx: 3px;
+  ry: 3px;
+  cursor: pointer;
+  transition: filter 160ms ease, opacity 160ms ease;
 }
 
-.readin-hl-gradients #readin-hl-yellow { --readin-hl: rgb(240 200 72 / 0.62); }
-.readin-hl-gradients #readin-hl-blue { --readin-hl: rgb(104 155 208 / 0.42); }
-.readin-hl-gradients #readin-hl-green { --readin-hl: rgb(108 178 128 / 0.44); }
-.readin-hl-gradients #readin-hl-red { --readin-hl: rgb(216 108 108 / 0.40); }
+.readin-highlight-yellow:hover rect,
+.readin-highlight-blue:hover rect,
+.readin-highlight-green:hover rect,
+.readin-highlight-red:hover rect {
+  filter: saturate(1.18) brightness(0.95);
+}
+
+.readin-hl-gradients #readin-hl-yellow { --readin-hl: rgb(236 196 74 / 0.60); }
+.readin-hl-gradients #readin-hl-blue { --readin-hl: rgb(94 146 198 / 0.46); }
+.readin-hl-gradients #readin-hl-green { --readin-hl: rgb(95 168 118 / 0.48); }
+.readin-hl-gradients #readin-hl-red { --readin-hl: rgb(212 106 98 / 0.44); }
+
+/* Antique paper is slightly warmer, so tune yellow/ink saturation subtly. */
+[data-reader-theme='antique'] .readin-hl-gradients #readin-hl-yellow { --readin-hl: rgb(224 180 56 / 0.58); }
+[data-reader-theme='antique'] .readin-hl-gradients #readin-hl-blue { --readin-hl: rgb(82 134 186 / 0.46); }
+[data-reader-theme='antique'] .readin-hl-gradients #readin-hl-green { --readin-hl: rgb(82 154 106 / 0.48); }
+[data-reader-theme='antique'] .readin-hl-gradients #readin-hl-red { --readin-hl: rgb(202 96 88 / 0.44); }
 
 /* On the dark theme multiply would vanish into the background; lighten with muted tones instead. */
 [data-reader-theme='night'] .readin-highlight-yellow,
@@ -37,11 +55,33 @@
   mix-blend-mode: screen;
 }
 
-[data-reader-theme='night'] .readin-hl-gradients #readin-hl-yellow { --readin-hl: rgb(150 118 30 / 0.75); }
-[data-reader-theme='night'] .readin-hl-gradients #readin-hl-blue { --readin-hl: rgb(52 92 140 / 0.80); }
-[data-reader-theme='night'] .readin-hl-gradients #readin-hl-green { --readin-hl: rgb(50 108 68 / 0.80); }
-[data-reader-theme='night'] .readin-hl-gradients #readin-hl-red { --readin-hl: rgb(136 58 58 / 0.80); }
+[data-reader-theme='night'] .readin-highlight-yellow:hover rect,
+[data-reader-theme='night'] .readin-highlight-blue:hover rect,
+[data-reader-theme='night'] .readin-highlight-green:hover rect,
+[data-reader-theme='night'] .readin-highlight-red:hover rect {
+  filter: brightness(1.18);
+}
+
+[data-reader-theme='night'] .readin-hl-gradients #readin-hl-yellow { --readin-hl: rgb(176 138 42 / 0.72); }
+[data-reader-theme='night'] .readin-hl-gradients #readin-hl-blue { --readin-hl: rgb(66 112 166 / 0.76); }
+[data-reader-theme='night'] .readin-hl-gradients #readin-hl-green { --readin-hl: rgb(62 128 84 / 0.76); }
+[data-reader-theme='night'] .readin-hl-gradients #readin-hl-red { --readin-hl: rgb(164 76 72 / 0.76); }
 
 .readin-hl-gradients stop {
   stop-color: var(--readin-hl);
+}
+
+@keyframes readin-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.readin-popover-enter {
+  animation: readin-popover-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

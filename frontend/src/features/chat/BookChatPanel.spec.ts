@@ -366,4 +366,15 @@ describe('BookChatPanel', () => {
     expect(wrapper.text()).toContain('书籍解析完成后即可提问')
     expect(wrapper.get('textarea').attributes('disabled')).toBeDefined()
   })
+
+  it('offers a retry-parse action when parsing failed', async () => {
+    vi.mocked(apiRequest).mockResolvedValue([])
+
+    const wrapper = mountPanel('FAILED' as unknown as 'INDEXING')
+    await flushPromises()
+
+    const retryBtn = wrapper.get('[data-testid="book-retry-parse-btn"]')
+    await retryBtn.trigger('click')
+    expect(wrapper.emitted('retryParse')).toHaveLength(1)
+  })
 })

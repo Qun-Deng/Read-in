@@ -13,7 +13,7 @@ vi.mock('./locationsCache', () => ({
   saveCachedLocations: (...args: unknown[]) => saveCachedLocations(...(args as [])),
 }))
 
-import { EpubEngine } from './EpubEngine'
+import { computeSelectionAnchorRect, EpubEngine } from './EpubEngine'
 
 function engineWithAnnotations(highlight: (...args: unknown[]) => void) {
   const annotations = { highlight: vi.fn(highlight), remove: vi.fn() }
@@ -195,5 +195,41 @@ describe('EpubEngine.addHighlight', () => {
     engine.removeHighlight('epubcfi(/6/2!/4/8,/1:0,/1:99)')
     expect(annotations.remove).not.toHaveBeenCalled()
     warn.mockRestore()
+  })
+})
+
+describe('computeSelectionAnchorRect', () => {
+  it('anchors horizontally to the first line while spanning vertical lines in the same column', () => {
+    const mockRange = {
+      getClientRects: () => [
+        { left: 100, right: 320, top: 120, bottom: 144, width: 220, height: 24 },
+        { left: 100, right: 280, top: 152, bottom: 176, width: 180, height: 24 },
+      ],
+      getBoundingClientRect: () => ({ left: 100, right: 320, top: 120, bottom: 176, width: 220, height: 56 }),
+    } as unknown as Range
+
+    expect(computeSelectionAnchorRect(mockRange)).toEqual({
+      left: 100,
+      top: 120,
+      width: 220,
+      height: 56,
+    })
+  })
+
+  it('ignores rects from the adjacent spread column so the popover stays on the selection start column', () => {
+    const mockRange = {
+      getClientRects: () => [
+        { left: 80, right: 340, top: 520, bottom: 544, width: 260, height: 24 },
+        { left: 520, right: 760, top: 60, bottom: 84, width: 240, height: 24 },
+      ],
+      getBoundingClientRect: () => ({ left: 80, right: 760, top: 60, bottom: 544, width: 680, height: 484 }),
+    } as unknown as Range
+
+    expect(computeSelectionAnchorRect(mockRange)).toEqual({
+      left: 80,
+      top: 520,
+      width: 260,
+      height: 24,
+    })
   })
 })

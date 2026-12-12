@@ -13,6 +13,7 @@ const props = defineProps<{
   spineIndex: number
   chapterTitle: string
   parseStatus: ParseJobStatus | null
+  parseRetrying?: boolean
   chapterFraction?: number
   pageAnchorExcerpt?: string
   selectionAsk?: SelectionAskRequest | null
@@ -22,6 +23,7 @@ const emit = defineEmits<{
   jump: [spineIndex: number]
   jumpCfi: [cfi: string]
   consumeSelectionAsk: []
+  retryParse: []
 }>()
 
 const dialog = ref<HTMLDialogElement>()
@@ -93,9 +95,11 @@ onBeforeUnmount(() => dialog.value?.close())
           :page-anchor-excerpt="pageAnchorExcerpt"
           :selection-ask="selectionAsk"
           :parse-status="parseStatus"
+          :parse-retrying="parseRetrying"
           @jump="emit('jump', $event)"
           @jump-cfi="emit('jumpCfi', $event)"
           @consume-selection-ask="emit('consumeSelectionAsk')"
+          @retry-parse="emit('retryParse')"
         />
       </div>
       <div id="chapter-review-panel" v-show="activeTab === 'review'" class="flex min-h-0 flex-1 flex-col" role="tabpanel">

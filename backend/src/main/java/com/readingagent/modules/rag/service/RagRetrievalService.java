@@ -12,6 +12,7 @@ import com.readingagent.modules.cache.QueryEmbeddingCache;
 import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.pipeline.indexing.ChunkIndexWriter;
 import com.readingagent.modules.pipeline.job.entity.ParseJob;
 import com.readingagent.modules.pipeline.job.mapper.ParseJobMapper;
 import com.readingagent.modules.pipeline.job.model.ParseJobStatus;
@@ -23,11 +24,14 @@ import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
 import com.readingagent.modules.retrieval.service.PgroongaQuerySanitizer;
 import java.util.List;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
 public class RagRetrievalService {
+    private static final Logger log = LoggerFactory.getLogger(RagRetrievalService.class);
     private static final int MAX_MATCHES = 20;
     // V5 stores embeddings in a fixed vector(1536) column.
     private static final int VECTOR_DIMENSIONS = 1536;
@@ -177,19 +181,43 @@ public class RagRetrievalService {
             throw new BusinessException("Retrieval limit must be between 1 and 20");
         }
         requireOwnedBook(userId, bookId);
+        ParseJob readyJob = requireReadyIndex(userId, bookId);
+        String normalizedQuery = query.trim();
+        boolean usePgroonga = lexicalCapability.isPgroongaAvailable();
+        if (ChunkIndexWriter.LEXICAL_ONLY_MODEL.equals(readyJob.getEmbeddingModel())) {
+            List<BookChunk> rawChunks = retrieveLexicalChunks(
+                    userId, bookId, normalizedQuery, limit, maxChunkIndex, usePgroonga);
+            List<RetrievedChunk> candidates = rawChunks.stream()
+                    .map(this::toRetrievedChunk)
+                    .toList();
+            return reranker.rerank(normalizedQuery, candidates, candidates.size());
+        }
+
         EmbeddingClient modelClient = embeddingClient
                 .orElseThrow(() -> new BusinessException(503, "Embedding model is not configured"));
         String model = modelClient.modelName();
-        if (!model.equals(requireReadyIndex(userId, bookId).getEmbeddingModel())) {
+        if (!model.equals(readyJob.getEmbeddingModel())) {
             throw new BusinessException(409, "Book index uses a different embedding model");
         }
         if (modelClient.dimensions() != VECTOR_DIMENSIONS) {
             throw new IllegalStateException("Embedding dimensions must match vector(1536)");
         }
 
-        String normalizedQuery = query.trim();
-        String vectorJson = embedQueryVectorJson(modelClient, normalizedQuery);
-        boolean usePgroonga = lexicalCapability.isPgroongaAvailable();
+        String vectorJson;
+        try {
+            vectorJson = embedQueryVectorJson(modelClient, normalizedQuery);
+        } catch (IllegalStateException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            log.warn("In-book query embedding failed for book {}, falling back to lexical search: {}",
+                    bookId, exception.getClass().getSimpleName());
+            List<BookChunk> lexicalChunks = retrieveLexicalChunks(
+                    userId, bookId, normalizedQuery, limit, maxChunkIndex, usePgroonga);
+            List<RetrievedChunk> candidates = lexicalChunks.stream()
+                    .map(this::toRetrievedChunk)
+                    .toList();
+            return reranker.rerank(normalizedQuery, candidates, candidates.size());
+        }
         String pgroongaQuery = usePgroonga ? PgroongaQuerySanitizer.toQuery(normalizedQuery) : "";
         List<BookChunk> rawChunks = usePgroonga && !pgroongaQuery.isEmpty()
                 ? chunkMapper.retrievePgroonga(
@@ -200,6 +228,22 @@ public class RagRetrievalService {
                 .map(this::toRetrievedChunk)
                 .toList();
         return reranker.rerank(normalizedQuery, candidates, candidates.size());
+    }
+
+    private List<BookChunk> retrieveLexicalChunks(
+            Long userId, Long bookId, String normalizedQuery, int limit,
+            Integer maxChunkIndex, boolean usePgroonga) {
+        if (usePgroonga) {
+            String pgroongaQuery = PgroongaQuerySanitizer.toQuery(normalizedQuery);
+            if (!pgroongaQuery.isEmpty()) {
+                List<BookChunk> hits = chunkMapper.retrievePgroongaLexical(
+                        userId, bookId, normalizedQuery, pgroongaQuery, limit, maxChunkIndex);
+                if (!hits.isEmpty()) {
+                    return hits;
+                }
+            }
+        }
+        return chunkMapper.retrieveLexical(userId, bookId, normalizedQuery, limit, maxChunkIndex);
     }
 
     private void requireOwnedBook(Long userId, Long bookId) {

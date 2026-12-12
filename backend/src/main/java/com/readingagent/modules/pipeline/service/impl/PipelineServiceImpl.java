@@ -24,6 +24,7 @@ public class PipelineServiceImpl implements PipelineService {
     private static final String BOOK_NOT_FOUND_MESSAGE = "\u4e66\u7c4d\u4e0d\u5b58\u5728";
     private static final String JOB_NOT_FOUND_MESSAGE = "Parse job not found";
     private static final String RETRY_NOT_ALLOWED_MESSAGE = "Only failed parse jobs can be retried";
+    private static final long STALE_RETRY_MINUTES = 2;
 
     private final ParseJobMapper jobMapper;
     private final BookMapper bookMapper;
@@ -81,10 +82,18 @@ public class PipelineServiceImpl implements PipelineService {
         requireOwnedBook(userId, bookId);
 
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        OffsetDateTime staleCutoff = now.minusMinutes(STALE_RETRY_MINUTES);
         int updated = jobMapper.update(null, Wrappers.<ParseJob>lambdaUpdate()
                 .eq(ParseJob::getBookId, bookId)
                 .eq(ParseJob::getUserId, userId)
-                .eq(ParseJob::getStatus, ParseJobStatus.FAILED.name())
+                .and(wrapper -> wrapper
+                        .eq(ParseJob::getStatus, ParseJobStatus.FAILED.name())
+                        .or(stale -> stale
+                                .in(ParseJob::getStatus,
+                                        ParseJobStatus.PENDING.name(),
+                                        ParseJobStatus.PARSING.name(),
+                                        ParseJobStatus.INDEXING.name())
+                                .lt(ParseJob::getUpdatedAt, staleCutoff)))
                 .set(ParseJob::getStatus, ParseJobStatus.PENDING.name())
                 .set(ParseJob::getTotalChunks, 0)
                 .set(ParseJob::getErrorMessage, null)
