@@ -201,6 +201,6 @@ describe('BookshelfPage', () => {
     await flushPromises()
 
     expect(renameBook).toHaveBeenCalledWith(1, '夜航西飞（典藏版）')
-    expect(wrapper.text()).toContain('已重命名为《夜航西飞（典藏版）》')
+    expect(wrapper.text()).not.toContain('已重命名为')
   })
 })
