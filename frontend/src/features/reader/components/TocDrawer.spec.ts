@@ -39,6 +39,26 @@ function mountDrawer() {
   })
 }
 
+describe('TocDrawer page numbers', () => {
+  it('renders nested start pages when available without changing link targets', async () => {
+    const child = { id: 'sub', label: '小节', href: 'chapter.xhtml#sub', children: [] }
+    const parent = { id: 'chapter', label: '正文', href: 'chapter.xhtml', children: [child] }
+    const wrapper = mount(TocDrawer, {
+      props: { open: true, items: [parent], notes: [], bookId: 7 },
+      global: { stubs: { Teleport: true } },
+    })
+    const links = wrapper.findAll('nav button')
+    expect(links.map(link => link.text())).toEqual(['正文', '小节'])
+    await wrapper.setProps({ tocPageMap: { [child.href]: 45 } })
+    expect(links[0].text()).toBe('正文')
+    expect(links[1].get('.tabular-nums').text()).toBe('45')
+    await wrapper.setProps({ tocPageMap: { [parent.href]: 18, [child.href]: 59 } })
+    expect(wrapper.findAll('nav .tabular-nums').map(label => label.text())).toEqual(['18', '59'])
+    await links[1].trigger('click')
+    expect(wrapper.emitted('select')).toEqual([[child]])
+  })
+})
+
 describe('TocDrawer notes tab', () => {
   beforeEach(() => {
     vi.resetAllMocks()

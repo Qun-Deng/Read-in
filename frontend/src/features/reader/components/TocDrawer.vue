@@ -14,6 +14,7 @@ import TocBranch from './TocBranch.vue'
 const props = defineProps<{
   open: boolean
   items: TocItem[]
+  tocPageMap?: Record<string, number>
   notes: BookNote[]
   bookId: number
 }>()
@@ -73,7 +74,7 @@ async function exportNotes(): Promise<void> {
 <template>
   <Transition name="drawer">
     <div v-if="open" class="absolute inset-0 z-40 bg-[#1A1918]/20" @click.self="emit('close')">
-      <aside class="flex h-full w-[360px] flex-col border-r border-[#E5E2DC] bg-[#FCFBF9] text-[#1A1918]">
+      <aside class="flex h-full w-[360px] max-w-full flex-col border-r border-[#E5E2DC] bg-[#FCFBF9] text-[#1A1918]">
         <div class="flex items-center justify-between border-b border-[#E5E2DC] px-5 py-4">
           <div>
             <p class="text-[10px] tracking-[0.18em] text-[#8C8881]">READING NOTES</p>
@@ -113,7 +114,10 @@ async function exportNotes(): Promise<void> {
 
         <nav v-if="activeTab === 'toc'" id="reader-toc-panel" role="tabpanel" aria-labelledby="reader-toc-tab" class="flex-1 overflow-y-auto py-2">
           <ul>
-            <TocBranch v-for="item in items" :key="item.id" :item="item" :depth="0" @select="emit('select', $event)" />
+            <TocBranch
+              v-for="item in items" :key="item.id" :item="item" :depth="0"
+              :toc-page-map="tocPageMap" @select="emit('select', $event)"
+            />
           </ul>
           <p v-if="items.length === 0" class="px-5 py-8 text-center text-sm text-[#7A7770]">这本书没有可用目录</p>
         </nav>
