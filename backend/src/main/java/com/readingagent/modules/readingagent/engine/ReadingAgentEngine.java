@@ -206,9 +206,12 @@ public class ReadingAgentEngine {
         EvidenceRegistry registry = new EvidenceRegistry();
 
         long scopeStart = System.nanoTime();
-        String memoryBriefMd = loadMemoryBriefSafe(scope.userId());
+        // Cross-session summaries/memories carry no book position, so they cannot be proven to sit
+        // before the reader's current page. Suppress them in a spoiler-guarded book turn.
+        boolean allowCrossSessionMemory = crossSessionMemoryAllowed(scope);
+        String memoryBriefMd = allowCrossSessionMemory ? loadMemoryBriefSafe(scope.userId()) : null;
         String profileGuidance = memoryBriefMd != null ? null : loadProfileGuidanceSafe(scope.userId());
-        MemoryService.MemorySnapshot memory = scope.level() == ScopeLevel.SELECTION
+        MemoryService.MemorySnapshot memory = !allowCrossSessionMemory || scope.level() == ScopeLevel.SELECTION
                 ? MemoryService.MemorySnapshot.empty()
                 : memoryService.map(svc -> svc.loadForTurn(scope.userId(), sessionId, request.question(), scope.bookId()))
                         .orElseGet(MemoryService.MemorySnapshot::empty);
@@ -459,6 +462,11 @@ public class ReadingAgentEngine {
         }
         sb.append("<question>").append(request.question().strip()).append("</question>");
         return sb.toString();
+    }
+
+    // A question never changes the tool schema or scope whitelist; this only gates memory recall.
+    public static boolean crossSessionMemoryAllowed(ResolvedScope scope) {
+        return !(scope != null && scope.spoilerGuard() && scope.isBookLocked());
     }
 
     // Advisory plus execution guard: a question never changes the tool schema or the scope whitelist,
