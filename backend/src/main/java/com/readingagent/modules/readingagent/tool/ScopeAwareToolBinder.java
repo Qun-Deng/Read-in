@@ -52,11 +52,11 @@ public class ScopeAwareToolBinder {
                     "propose_note_or_reflection"),
             ScopeLevel.WHOLE_BOOK, Set.of(
                     "search_passages",
+                    "read_chapter",
                     "get_book_outline",
                     "search_notes_and_reflections",
                     "explore_knowledge_graph",
-                    "propose_note_or_reflection",
-                    "propose_graph_link"),
+                    "propose_note_or_reflection"),
             ScopeLevel.LIBRARY, Set.of(
                     "search_passages",
                     "search_notes_and_reflections",

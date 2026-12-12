@@ -2,6 +2,7 @@ package com.readingagent.modules.memory.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.assistant.tool.TextSimilarity;
 import com.readingagent.modules.memory.model.MemoryType;
@@ -79,11 +80,12 @@ public class SpringAiMemoryConsolidator implements MemoryConsolidator {
                     """.formatted(
                     escape(existingSummary == null ? "" : existingSummary),
                     escape(objectMapper.writeValueAsString(overflowMessages)));
-            String result = Mono.fromCallable(() -> chatClient.prompt()
+            Long userId = UserContext.getUserId();
+            String result = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
                             .system(SUMMARY_SYSTEM)
                             .user(user)
                             .call()
-                            .content())
+                            .content()))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .block();
@@ -115,11 +117,12 @@ public class SpringAiMemoryConsolidator implements MemoryConsolidator {
                     escape(objectMapper.writeValueAsString(bookTitles == null ? List.of() : bookTitles)),
                     escape(question),
                     escape(answer));
-            ExtractionResponse response = Mono.fromCallable(() -> chatClient.prompt()
+            Long userId = UserContext.getUserId();
+            ExtractionResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
                             .system(EXTRACT_SYSTEM)
                             .user(user)
                             .call()
-                            .entity(ExtractionResponse.class))
+                            .entity(ExtractionResponse.class)))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .block();
@@ -183,11 +186,12 @@ public class SpringAiMemoryConsolidator implements MemoryConsolidator {
                     candidate.type().name(),
                     escape(candidate.content()),
                     escape(objectMapper.writeValueAsString(existingPayload)));
-            ResolutionResponse response = Mono.fromCallable(() -> chatClient.prompt()
+            Long userId = UserContext.getUserId();
+            ResolutionResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
                             .system(RESOLVE_SYSTEM)
                             .user(user)
                             .call()
-                            .entity(ResolutionResponse.class))
+                            .entity(ResolutionResponse.class)))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .block();
@@ -226,11 +230,12 @@ public class SpringAiMemoryConsolidator implements MemoryConsolidator {
                     """.formatted(
                     escape(objectMapper.writeValueAsString(bookTitles == null ? List.of() : bookTitles)),
                     escape(objectMapper.writeValueAsString(overflowMessages)));
-            FlushResponse response = Mono.fromCallable(() -> chatClient.prompt()
+            Long userId = UserContext.getUserId();
+            FlushResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
                             .system(FLUSH_SYSTEM)
                             .user(user)
                             .call()
-                            .entity(FlushResponse.class))
+                            .entity(FlushResponse.class)))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .block();

@@ -3,6 +3,7 @@ package com.readingagent.modules.echo.judge;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.echo.model.EchoCandidate;
 import com.readingagent.modules.echo.model.EchoJudgeResponse;
 import com.readingagent.modules.echo.model.EchoJudgement;
@@ -67,12 +68,13 @@ public class SpringAiEchoRelationJudge implements EchoRelationJudge {
             throw new BusinessException(503, "Language model is not configured");
         }
         String userPrompt = prompt(source, candidates, maxSuggestions);
+        Long userId = UserContext.getUserId();
         try {
-            EchoJudgeResponse response = Mono.fromCallable(() -> chatClient.prompt()
+            EchoJudgeResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
                             .system(SYSTEM_PROMPT)
                             .user(userPrompt)
                             .call()
-                            .entity(EchoJudgeResponse.class))
+                            .entity(EchoJudgeResponse.class)))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .onErrorMap(TimeoutException.class,

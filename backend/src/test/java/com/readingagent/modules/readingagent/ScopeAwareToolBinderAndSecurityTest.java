@@ -58,6 +58,11 @@ class ScopeAwareToolBinderAndSecurityTest {
         // SELECTION never gets plan adjustment or graph exploration
         assertThat(binder.bindMap(ScopeLevel.SELECTION).keySet())
                 .doesNotContain("propose_plan_adjustment", "explore_knowledge_graph", "get_reading_state");
+
+        // WHOLE_BOOK binds read_chapter so full-book questions can inspect ending chapters directly
+        assertThat(binder.bindMap(ScopeLevel.WHOLE_BOOK).keySet())
+                .contains("read_chapter", "get_book_outline", "search_passages")
+                .doesNotContain("propose_graph_link");
     }
 
     @Test

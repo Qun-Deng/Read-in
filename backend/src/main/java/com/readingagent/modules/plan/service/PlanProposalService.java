@@ -217,12 +217,11 @@ public class PlanProposalService {
 
     private String explanation(PlanDraft draft) {
         String capacity = draft.overCapacity()
-                ? " The remaining content exceeds the selected window."
-                : "";
-        return "Generated " + draft.items().size()
-                + " reading intervals using an estimated "
-                + draft.estimatedCharsPerMinute() + " characters per minute."
-                + capacity;
+                ? "，剩余内容超出当前计划周期，可按实际节奏顺延。"
+                : "。";
+        return "已按每分钟约 " + draft.estimatedCharsPerMinute()
+                + " 字的阅读速度，为你安排了 " + draft.items().size()
+                + " 段阅读计划" + capacity;
     }
 
     private boolean jsonEquals(String left, String right) {

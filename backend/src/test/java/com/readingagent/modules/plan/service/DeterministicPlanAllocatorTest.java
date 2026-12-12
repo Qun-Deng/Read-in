@@ -101,6 +101,34 @@ class DeterministicPlanAllocatorTest {
         assertThat(draft.overCapacity()).isFalse();
     }
 
+    @Test
+    void neverWrapsBackwardsToEarlierChaptersWhenCurrentSpineIsMidBook() {
+        InitialPlanInput input = new InitialPlanInput(
+                LocalDate.of(2026, 12, 7), 7, 20, List.of());
+        PlanBookOutlineTool.BookOutline midRead = new PlanBookOutlineTool.BookOutline(
+                39L, "Mid-book novel", "READING", new BigDecimal("60"), 4, "READY",
+                List.of(
+                        new PlanBookOutlineTool.Chapter(1, "Ch 1", 0, 10, 5000),
+                        new PlanBookOutlineTool.Chapter(2, "Ch 2", 11, 20, 5000),
+                        new PlanBookOutlineTool.Chapter(3, "Ch 3", 21, 30, 5000),
+                        new PlanBookOutlineTool.Chapter(4, "Ch 4", 31, 40, 5000),
+                        new PlanBookOutlineTool.Chapter(5, "Ch 5", 41, 50, 5000)),
+                0);
+
+        PlanDraft draft = allocator.allocate(
+                input,
+                new PlanRankingResponse(List.of(39L), PlanIntensity.BALANCED),
+                List.of(midRead),
+                false);
+
+        assertThat(draft.items()).isNotEmpty();
+        assertThat(draft.items()).allSatisfy(item -> {
+            assertThat(item.startSpineIndex()).isGreaterThanOrEqualTo(4);
+            assertThat(item.endSpineIndex()).isGreaterThanOrEqualTo(item.startSpineIndex());
+            assertThat(item.startChunkIndex()).isLessThanOrEqualTo(item.endChunkIndex());
+        });
+    }
+
     private PlanBookOutlineTool.BookOutline book(
             long id, String title, String status, Integer spine, int chapter, long characters) {
         return new PlanBookOutlineTool.BookOutline(
