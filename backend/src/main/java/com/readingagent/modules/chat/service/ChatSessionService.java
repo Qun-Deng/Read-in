@@ -30,6 +30,8 @@ public interface ChatSessionService {
 
     ChatConversationVO getConversation(Long bookId, Long sessionId);
 
+    void deleteSession(Long bookId, Long sessionId);
+
     List<ConversationMessage> recentCompletedMessages(
             Long sessionId, Long beforeMessageId, int limit);
 }

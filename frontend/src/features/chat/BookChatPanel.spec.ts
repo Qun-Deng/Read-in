@@ -108,6 +108,48 @@ describe('BookChatPanel', () => {
     expect(wrapper.emitted('jump')).toEqual([[2]])
   })
 
+  it('deletes the selected book conversation after confirmation', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.url === '/books/7/chat/sessions') {
+        return [{
+          id: 11,
+          preview: '作者如何看待时间？',
+          questionCount: 1,
+          createdAt: '2026-12-07T08:00:00Z',
+          updatedAt: '2026-12-07T08:01:00Z',
+        }]
+      }
+      if (config.url === '/books/7/chat/sessions/11' && config.method === 'GET') {
+        return {
+          id: 11,
+          bookId: 7,
+          createdAt: '2026-12-07T08:00:00Z',
+          updatedAt: '2026-12-07T08:01:00Z',
+          messages: [],
+        }
+      }
+      if (config.url === '/books/7/chat/sessions/11' && config.method === 'DELETE') return null
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await flushPromises()
+    await wrapper.get('[aria-label="删除当前对话"]').trigger('click')
+    await flushPromises()
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const confirm = [...dialog.querySelectorAll('button')].find(button => button.textContent?.trim() === '删除')!
+    confirm.click()
+    await flushPromises()
+
+    expect(apiRequest).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'DELETE',
+      url: '/books/7/chat/sessions/11',
+    }))
+    expect(wrapper.text()).toContain('和这本书聊点什么')
+  })
+
   it('streams a new conversation via /agent/stream with default READ_SO_FAR spoiler-safe scope', async () => {
     vi.mocked(apiRequest).mockImplementation(async (config) => {
       if (config.url === '/books/7/chat/sessions') return []
@@ -269,6 +311,32 @@ describe('BookChatPanel', () => {
       }),
       expect.anything(),
     )
+  })
+
+  it('uses a whole-book quick prompt when WHOLE_BOOK is selected', async () => {
+    vi.mocked(apiRequest).mockResolvedValue([])
+    vi.mocked(http.post).mockResolvedValue({
+      data: responseStream(
+        'event:done\ndata:{"sessionId":11,"requestId":"r-whole","scopeLevel":"WHOLE_BOOK","spoilerGuard":false,"content":"全书人物梳理","citations":[],"actions":[]}\n\n',
+      ),
+    })
+
+    const wrapper = mountPanel('READY', { spineIndex: 2 })
+    await flushPromises()
+    await wrapper.get('[data-testid="book-scope-switcher"]').findAll('button').find(b => b.text() === '整本书')!.trigger('click')
+    await wrapper.findAll('button').find(b => b.text() === '梳理已出场人物')!.trigger('click')
+    await flushPromises()
+
+    expect(http.post).toHaveBeenCalledWith(
+      '/agent/stream',
+      expect.objectContaining({
+        question: expect.stringContaining('全书'),
+        scope: expect.objectContaining({ level: 'WHOLE_BOOK', spoilerGuard: false }),
+      }),
+      expect.anything(),
+    )
+    expect((vi.mocked(http.post).mock.calls[0]![1] as { question: string }).question)
+      .not.toContain('不剧透')
   })
 
   it('keeps WHOLE_BOOK scope without spoiler guard when a selection ask arrives in WHOLE_BOOK mode', async () => {

@@ -9,6 +9,7 @@ export interface Book {
   fileSize: number
   status: ReadingStatus
   createdAt: string
+  parseStatus?: ParseJobStatus | null
 }
 
 export interface BookListParams {

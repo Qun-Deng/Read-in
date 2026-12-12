@@ -12,13 +12,14 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  Trash2,
   X,
 } from 'lucide-vue-next'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import {
-  BOOK_QUICK_PROMPTS,
   BOOK_SCOPE_OPTIONS,
+  bookQuickPromptsForScope,
   confirmAgentProposal,
   getMcpStatus,
   SCOPE_LEVEL_LABELS,
@@ -36,10 +37,12 @@ import type { ParseJobStatus } from '@/features/book/types'
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
 import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
 import { ApiError } from '@/shared/api/api-error'
+import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
 
 import {
   chatSessionsQuery,
+  deleteChatSession,
   getChatConversation,
   type ChatCitation,
   type ChatConversation,
@@ -109,6 +112,9 @@ const scrollArea = ref<HTMLElement | null>(null)
 const messageActions = ref<Record<string, AgentActionProposal[]>>({})
 const messageCitationsMeta = ref<Record<string, CitationDisplay[]>>({})
 const messageTraces = ref<Record<string, { steps: AssistantStep[]; evidenceCount: number }>>({})
+const deletingSession = ref(false)
+const deleteBusy = ref(false)
+const deleteError = ref('')
 const proposalState = ref<Record<number, 'confirming' | 'confirmed' | 'rejected' | 'error'>>({})
 const actionCardState = ref<Record<string, { status: 'confirming' | 'confirmed' | 'rejected' | 'error'; message?: string }>>({})
 let lastRequest: ReadingAgentRequest | null = null
@@ -163,6 +169,7 @@ const canSend = computed(() => (
 const activeScopeOption = computed(() => (
   BOOK_SCOPE_OPTIONS.find((item) => item.value === selectedScope.value) ?? BOOK_SCOPE_OPTIONS[0]!
 ))
+const quickPrompts = computed(() => bookQuickPromptsForScope(selectedScope.value))
 const effectiveSpoilerGuard = computed(() => (
   activeSelection.value
     ? selectedScope.value !== 'WHOLE_BOOK'
@@ -259,6 +266,30 @@ function traceStepsFor(message: ChatMessageDetail): AssistantStep[] {
 
 function traceEvidenceFor(message: ChatMessageDetail): number | undefined {
   return messageTraces.value[message.requestId]?.evidenceCount
+}
+
+function requestDeleteSession(): void {
+  if (selectedSessionId.value === null || streaming.value) return
+  deleteError.value = ''
+  deletingSession.value = true
+}
+
+async function confirmDeleteSession(): Promise<void> {
+  const sessionId = selectedSessionId.value
+  if (sessionId === null) return
+  deleteBusy.value = true
+  deleteError.value = ''
+  try {
+    await deleteChatSession(props.bookId, sessionId)
+    await queryClient.invalidateQueries({ queryKey: ['chat-sessions', props.bookId] })
+    queryClient.removeQueries({ queryKey: ['chat-conversation', props.bookId, sessionId] })
+    deletingSession.value = false
+    startNewConversation()
+  } catch (cause) {
+    deleteError.value = cause instanceof ApiError ? cause.message : '删除对话失败，请重试'
+  } finally {
+    deleteBusy.value = false
+  }
 }
 
 function clearActiveSelection(): void {
@@ -519,9 +550,8 @@ function submit(): void {
 
 function triggerQuickPrompt(chip: QuickPromptChip): void {
   if (!ready.value || streaming.value || hasUnresolvedRequest.value) return
-  const keepCurrentScope = selectedScope.value === 'WHOLE_BOOK' || selectedScope.value === 'CHAPTER'
-  const targetScope = keepCurrentScope ? selectedScope.value : (chip.recommendedScope ?? selectedScope.value)
-  selectedScope.value = targetScope
+  // The prompt text follows the selected scope; never silently change the reader's range.
+  const targetScope = selectedScope.value
   activeSelection.value = null
   lastRequest = buildRequest(chip.question, chip.intentHint, null, targetScope)
   void runStream(lastRequest)
@@ -630,6 +660,16 @@ onBeforeUnmount(() => active.value?.abort())
         </select>
       </label>
       <button
+        v-if="selectedSessionId !== null"
+        type="button"
+        class="focus-ring grid size-9 shrink-0 place-items-center border border-[#E5E2DC] text-[#7A7770] hover:text-[#8B4940] disabled:opacity-50"
+        aria-label="删除当前对话"
+        :disabled="streaming"
+        @click="requestDeleteSession"
+      >
+        <Trash2 :size="15" aria-hidden="true" />
+      </button>
+      <button
         type="button"
         class="focus-ring grid size-9 shrink-0 place-items-center border border-[#E5E2DC] text-[#7A7770] hover:text-[#1A1918] disabled:opacity-50"
         aria-label="开始新对话"
@@ -660,7 +700,7 @@ onBeforeUnmount(() => active.value?.abort())
           <p class="mt-1.5 text-xs text-[#8C8881]">{{ scopeEmptyHint }}</p>
           <div v-if="ready" class="mt-5 grid grid-cols-2 gap-2" data-testid="book-quick-prompts">
             <button
-              v-for="chip in BOOK_QUICK_PROMPTS"
+              v-for="chip in quickPrompts"
               :key="chip.id"
               type="button"
               class="focus-ring rounded border border-[#E5E2DC] bg-[#FCFBF9] px-3 py-2 text-left text-xs text-[#3F3D39] transition-colors hover:border-[#B8894A] hover:bg-[#FBF6EC]"
@@ -933,7 +973,7 @@ onBeforeUnmount(() => active.value?.abort())
 
       <div v-if="ready && messages.length > 0 && !streaming" class="mb-2 flex flex-wrap gap-1.5">
         <button
-          v-for="chip in BOOK_QUICK_PROMPTS"
+          v-for="chip in quickPrompts"
           :key="chip.id"
           type="button"
           class="focus-ring rounded border border-[#EFECE6] bg-[#F7F5F0] px-2 py-0.5 text-[11px] text-[#5F5C56] hover:border-[#B8894A] hover:text-[#1A1918]"
@@ -967,5 +1007,16 @@ onBeforeUnmount(() => active.value?.abort())
         </button>
       </div>
     </form>
+
+    <ConfirmModal
+      :open="deletingSession"
+      title="删除这条对话？"
+      description="这条对话及其中的全部问答、引用都会被永久删除，无法恢复。"
+      confirm-label="删除"
+      :busy="deleteBusy"
+      :error="deleteError"
+      @cancel="deletingSession = false"
+      @confirm="confirmDeleteSession"
+    />
   </div>
 </template>

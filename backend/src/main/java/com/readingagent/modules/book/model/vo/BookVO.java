@@ -10,10 +10,15 @@ public record BookVO(
         String fileName,
         Long fileSize,
         String status,
-        OffsetDateTime createdAt) {
+        OffsetDateTime createdAt,
+        String parseStatus) {
 
     public static BookVO from(Book book) {
+        return from(book, null);
+    }
+
+    public static BookVO from(Book book, String parseStatus) {
         return new BookVO(book.getId(), book.getTitle(), book.getAuthor(), book.getOriginalFilename(),
-                book.getFileSize(), book.getReadingStatus(), book.getCreatedAt());
+                book.getFileSize(), book.getReadingStatus(), book.getCreatedAt(), parseStatus);
     }
 }

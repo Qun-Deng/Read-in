@@ -135,6 +135,16 @@ public class ChatSessionServiceImpl implements ChatSessionService {
 
     @Override
     @Transactional
+    public void deleteSession(Long bookId, Long sessionId) {
+        Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+        ChatSession session = requireOwnedSession(userId, bookId, sessionId);
+        // Messages and citation rows cascade from the session.
+        sessionMapper.deleteById(session.getId());
+    }
+
+    @Override
+    @Transactional
     public void failTurn(Long sessionId, UUID requestId, String errorMessage) {
         if (sessionId == null || requestId == null) {
             return;
