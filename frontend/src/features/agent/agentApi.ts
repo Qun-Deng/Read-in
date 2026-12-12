@@ -160,6 +160,36 @@ export const BOOK_QUICK_PROMPTS: QuickPromptChip[] = [
   },
 ]
 
+const SCOPE_QUESTION_OVERRIDES: Record<BookDrawerScopeLevel, Partial<Record<string, string>>> = {
+  READ_SO_FAR: {},
+  CHAPTER: {
+    catchup: '请回顾本章之前的关键情节、核心概念与人物关系，方便我接上继续读。',
+    quiz: '请根据本章内容，出 2 道能检验深度理解的思考题（先别给答案，等我回答）。',
+    characters: '请聚焦当前章节，梳理本章出现的重要人物、核心概念及其关系。',
+    reflection: '请结合我在这本书本章的划线和批注，帮我整理成一段结构清晰的读书札记草稿。',
+  },
+  WHOLE_BOOK: {
+    catchup: '请结合全书（含后续章节与结局），从整体结构回顾关键情节、核心概念与人物脉络。',
+    quiz: '请根据全书内容（含后续章节与结局），出 2 道能检验深度理解的思考题（先别给答案，等我回答）。',
+    characters: '请结合全书（含后续章节与结局），梳理重要人物、核心概念及其关系。',
+    reflection: '请结合我在整本书里的划线和批注，帮我整理成一段结构清晰的读书札记草稿。',
+  },
+  LIBRARY: {
+    catchup: '请跨书回顾相关书籍的关键情节、核心概念与人物脉络。',
+    quiz: '请根据书架中相关书籍，出 2 道能检验跨书理解的思考题（先别给答案，等我回答）。',
+    characters: '请跨书梳理相关人物、核心概念及其关系。',
+    reflection: '请结合相关书籍的划线和批注，帮我整理成一段结构清晰的跨书札记草稿。',
+  },
+}
+
+export function bookQuickPromptsForScope(scope: BookDrawerScopeLevel): QuickPromptChip[] {
+  const overrides = SCOPE_QUESTION_OVERRIDES[scope] ?? {}
+  return BOOK_QUICK_PROMPTS.map(chip => ({
+    ...chip,
+    question: overrides[chip.id] ?? chip.question,
+  }))
+}
+
 export const SCOPE_LEVEL_LABELS: Record<ScopeLevel, string> = {
   SELECTION: '选中片段',
   CHAPTER: '当前章',

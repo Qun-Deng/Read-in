@@ -313,6 +313,32 @@ describe('BookChatPanel', () => {
     )
   })
 
+  it('uses a whole-book quick prompt when WHOLE_BOOK is selected', async () => {
+    vi.mocked(apiRequest).mockResolvedValue([])
+    vi.mocked(http.post).mockResolvedValue({
+      data: responseStream(
+        'event:done\ndata:{"sessionId":11,"requestId":"r-whole","scopeLevel":"WHOLE_BOOK","spoilerGuard":false,"content":"全书人物梳理","citations":[],"actions":[]}\n\n',
+      ),
+    })
+
+    const wrapper = mountPanel('READY', { spineIndex: 2 })
+    await flushPromises()
+    await wrapper.get('[data-testid="book-scope-switcher"]').findAll('button').find(b => b.text() === '整本书')!.trigger('click')
+    await wrapper.findAll('button').find(b => b.text() === '梳理已出场人物')!.trigger('click')
+    await flushPromises()
+
+    expect(http.post).toHaveBeenCalledWith(
+      '/agent/stream',
+      expect.objectContaining({
+        question: expect.stringContaining('全书'),
+        scope: expect.objectContaining({ level: 'WHOLE_BOOK', spoilerGuard: false }),
+      }),
+      expect.anything(),
+    )
+    expect((vi.mocked(http.post).mock.calls[0]![1] as { question: string }).question)
+      .not.toContain('不剧透')
+  })
+
   it('keeps WHOLE_BOOK scope without spoiler guard when a selection ask arrives in WHOLE_BOOK mode', async () => {
     vi.mocked(apiRequest).mockResolvedValue([])
     vi.mocked(http.post).mockResolvedValue({
