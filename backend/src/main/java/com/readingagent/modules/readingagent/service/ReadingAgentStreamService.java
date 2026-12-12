@@ -9,6 +9,7 @@ import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
 import com.readingagent.modules.assistant.service.AssistantSessionTitleService;
 import com.readingagent.modules.memory.service.MemoryService;
+import com.readingagent.modules.readingagent.context.SpoilerBoundary;
 import com.readingagent.modules.readingagent.engine.ReadingAgentEngine;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO;
@@ -148,7 +149,9 @@ public class ReadingAgentStreamService {
                         }
                     });
 
-            List<EvidenceItem> allowedEvidence = execution.registry().allEvidence();
+            List<EvidenceItem> allowedEvidence = execution.registry().allEvidence().stream()
+                    .filter(item -> SpoilerBoundary.allows(scope, item))
+                    .toList();
             stream.send("context", Map.of(
                     "scopeLevel", scope.level().name(),
                     "spoilerGuard", scope.spoilerGuard(),
@@ -217,7 +220,9 @@ public class ReadingAgentStreamService {
             return;
         }
         try {
-            List<EvidenceItem> allowedEvidence = execution.registry().allEvidence();
+            List<EvidenceItem> allowedEvidence = execution.registry().allEvidence().stream()
+                    .filter(item -> SpoilerBoundary.allows(scope, item))
+                    .toList();
             CitationFilter.Result filtered = CitationFilter.apply(raw, allowedEvidence);
             if (filtered.text().isBlank()) {
                 throw new BusinessException(502, "The reading agent returned an empty answer");

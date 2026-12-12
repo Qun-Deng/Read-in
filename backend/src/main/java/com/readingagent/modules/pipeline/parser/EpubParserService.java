@@ -45,6 +45,9 @@ public class EpubParserService {
             "(?i)(^(封面|版权页?|版权声明|版权信息|目录|内容简介|作者简介|出版说明|出版信息|制作说明|编者按|前言|引言|导读|导言|总序|自序|代序|译序|译者序|中文版序|序言|序[一二三四五六七八九十\\d]?|献词|题记|ご利用上の注意|注意書き|はじめに|目次|まえがき|cover|title\\s*page|copyright|contents|table of contents|preface|foreword|introduction|translator'?s? note|notice).*|.*(导读|译者序|译本序|译序|导言|出版说明|版权信息|ご利用上の注意).*)");
     private static final Pattern FRONT_MATTER_HREF = Pattern.compile(
             "(?i)(^|/)(cover|titlepage|copyright|colophon|toc|nav|preface|foreword|intro|introduction|frontmatter|dedication|notice|caution|chui)[^/]*$");
+    // Essays/commentary named after the work itself ("《局外人》的社会现实内涵…") are front matter even
+    // when a body chapter precedes them in the spine; they routinely discuss the ending.
+    private static final Pattern COMMENTARY_TITLE = Pattern.compile("(?i)^(《[^》]{1,100}》|关于《).*");
     private static final Pattern BACK_MATTER_TITLE = Pattern.compile(
             "(?i)(^(后记|译后记|跋|附录|参考文献|注释|年表|大事记|作者年表|致谢|奥付|あとがき|解説|底本|書誌|afterword|postscript|appendix|bibliography|notes|colophon|acknowledg(e)?ments).*|.*(译后记|后记|附录|奥付|あとがき).*)");
     private static final Pattern BACK_MATTER_HREF = Pattern.compile(
@@ -437,6 +440,10 @@ public class EpubParserService {
         return builder.toString();
     }
 
+    static boolean isCommentaryTitle(String title) {
+        return title != null && !title.isBlank() && COMMENTARY_TITLE.matcher(title.trim()).matches();
+    }
+
     private SectionRole classifySectionRole(
             SpineSection section, int sectionIndex, int totalSections, boolean bodyStarted) {
         String types = section.epubTypes();
@@ -457,6 +464,9 @@ public class EpubParserService {
                 || BACK_MATTER_HREF.matcher(path).find()
                 || hasBoilerplateText)) {
             return SectionRole.BACK_MATTER;
+        }
+        if (isCommentaryTitle(title)) {
+            return SectionRole.FRONT_MATTER;
         }
         if (!bodyStarted && BODY_CHAPTER_TITLE.matcher(title).matches()) {
             return SectionRole.BODY;

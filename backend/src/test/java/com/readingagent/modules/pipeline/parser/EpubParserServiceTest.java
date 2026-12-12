@@ -16,6 +16,14 @@ class EpubParserServiceTest {
     private final EpubParserService parser = new EpubParserService();
 
     @Test
+    void treatsWorkNamedCommentaryAsFrontMatter() {
+        assertThat(EpubParserService.isCommentaryTitle("《局外人》的社会现实内涵与人性内涵")).isTrue();
+        assertThat(EpubParserService.isCommentaryTitle("关于《局外人》的评论")).isTrue();
+        assertThat(EpubParserService.isCommentaryTitle("第十六章 海滩")).isFalse();
+        assertThat(EpubParserService.isCommentaryTitle(null)).isFalse();
+    }
+
+    @Test
     void parsesSpineInOrderAndCreatesOverlappingAnchoredChunks() throws Exception {
         byte[] epub = epub();
 
