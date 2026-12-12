@@ -15,7 +15,22 @@ public record ReadingScope(
         @Size(max = 500) String pageAnchorExcerpt,
         Integer maxChunkIndex,
         @Valid SelectionAnchor selection,
-        @Valid GraphAnchor graphAnchor) {
+        @Valid GraphAnchor graphAnchor,
+        Boolean allowExternalKnowledge) {
+
+    public ReadingScope(
+            ScopeLevel level,
+            Long bookId,
+            Integer spineIndex,
+            Boolean spoilerGuard,
+            Double chapterFraction,
+            String pageAnchorExcerpt,
+            Integer maxChunkIndex,
+            SelectionAnchor selection,
+            GraphAnchor graphAnchor) {
+        this(level, bookId, spineIndex, spoilerGuard, chapterFraction, pageAnchorExcerpt,
+                maxChunkIndex, selection, graphAnchor, false);
+    }
 
     public ScopeLevel effectiveLevel() {
         if (level != null) {
@@ -32,7 +47,11 @@ public record ReadingScope(
         return spoilerGuard != null ? spoilerGuard : resolved.defaultSpoilerGuard();
     }
 
+    public boolean effectiveAllowExternalKnowledge() {
+        return Boolean.TRUE.equals(allowExternalKnowledge);
+    }
+
     public static ReadingScope library() {
-        return new ReadingScope(ScopeLevel.LIBRARY, null, null, false, null, null, null, null, null);
+        return new ReadingScope(ScopeLevel.LIBRARY, null, null, false, null, null, null, null, null, false);
     }
 }

@@ -79,6 +79,10 @@ services:
       EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
       EMBEDDING_QUERY_INSTRUCTION: ${EMBEDDING_QUERY_INSTRUCTION:-}
       EMBEDDING_ZERO_PAD: ${EMBEDDING_ZERO_PAD:-false}
+      MCP_ENABLED: ${MCP_ENABLED:-false}
+      MCP_WIKIPEDIA_URL: ${MCP_WIKIPEDIA_URL:-http://mcp-wikipedia:3010}
+      MCP_OPEN_LIBRARY_URL: ${MCP_OPEN_LIBRARY_URL:-http://mcp-openlibrary:3011}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     depends_on:
@@ -98,6 +102,34 @@ services:
       - "127.0.0.1:${WEB_PORT:-5173}:80"
     depends_on:
       - backend
+    restart: unless-stopped
+
+  # Optional external knowledge MCP sidecars (Streamable HTTP).
+  # Start locally via: docker compose --profile mcp up -d
+  mcp-wikipedia:
+    profiles: ["mcp", "full"]
+    image: node:22-alpine
+    command: ["npx", "-y", "@cyanheads/wikipedia-mcp-server"]
+    environment:
+      MCP_TRANSPORT_TYPE: http
+      MCP_HTTP_HOST: 0.0.0.0
+      MCP_HTTP_PORT: 3010
+      MCP_HTTP_ENDPOINT_PATH: /mcp
+    ports:
+      - "127.0.0.1:${MCP_WIKIPEDIA_PORT:-3010}:3010"
+    restart: unless-stopped
+
+  mcp-openlibrary:
+    profiles: ["mcp", "full"]
+    image: node:22-alpine
+    command: ["npx", "-y", "@cyanheads/openlibrary-mcp-server"]
+    environment:
+      MCP_TRANSPORT_TYPE: http
+      MCP_HTTP_HOST: 0.0.0.0
+      MCP_HTTP_PORT: 3011
+      MCP_HTTP_ENDPOINT_PATH: /mcp
+    ports:
+      - "127.0.0.1:${MCP_OPEN_LIBRARY_PORT:-3011}:3011"
     restart: unless-stopped
 
   # Local embedding model for setups without an embedding API (e.g. chat on DeepSeek).

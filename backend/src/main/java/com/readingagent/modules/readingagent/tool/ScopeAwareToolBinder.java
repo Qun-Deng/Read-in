@@ -1,19 +1,26 @@
 package com.readingagent.modules.readingagent.tool;
 
+import com.readingagent.modules.readingagent.mcp.ExternalKnowledgeMcpTools;
+import com.readingagent.modules.readingagent.mcp.McpServerKey;
+import com.readingagent.modules.readingagent.mcp.McpToolInvoker;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
  * Scope-aware dynamic tool binder enforcing two invariants:
  * <ol>
- *   <li>Every scope binds strictly &le; 6 active tools to prevent schema bloat and tool mis-selection.</li>
+ *   <li>Every scope binds strictly &le; 6 internal tools (plus up to 3 curated external MCP tools
+ *       only when explicitly enabled by the reader via {@code allowExternalKnowledge=true}).</li>
  *   <li>Tool definitions are emitted in deterministic alphabetical order so L0 Provider KV Prefix Cache
  *       remains byte-identical across turns within the same scope.</li>
  * </ol>
@@ -21,6 +28,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class ScopeAwareToolBinder {
     public static final int MAX_TOOLS_PER_SCOPE = 6;
+    public static final int MAX_EXTERNAL_MCP_TOOLS = 3;
 
     private static final Map<ScopeLevel, Set<String>> SCOPE_TOOL_NAMES = Map.of(
             ScopeLevel.SELECTION, Set.of(
@@ -58,41 +66,88 @@ public class ScopeAwareToolBinder {
                     "propose_plan_adjustment"));
 
     private final Map<String, ToolCallback> callbacksByName;
+    private final Map<String, ToolCallback> externalCallbacksByName;
+    private final McpToolInvoker mcpToolInvoker;
 
     public ScopeAwareToolBinder(
             ReadingRetrievalTools retrievalTools,
             ReaderKnowledgeTools knowledgeTools,
             ReaderActionProposalTools actionProposalTools) {
+        this(retrievalTools, knowledgeTools, actionProposalTools, Optional.empty(), Optional.empty());
+    }
+
+    @Autowired
+    public ScopeAwareToolBinder(
+            ReadingRetrievalTools retrievalTools,
+            ReaderKnowledgeTools knowledgeTools,
+            ReaderActionProposalTools actionProposalTools,
+            Optional<ExternalKnowledgeMcpTools> externalMcpTools,
+            Optional<McpToolInvoker> mcpToolInvoker) {
         Map<String, ToolCallback> map = new LinkedHashMap<>();
         for (ToolCallback callback : ToolCallbacks.from(retrievalTools, knowledgeTools, actionProposalTools)) {
             map.put(callback.getToolDefinition().name(), callback);
         }
         this.callbacksByName = Map.copyOf(map);
+
+        Map<String, ToolCallback> extMap = new LinkedHashMap<>();
+        if (externalMcpTools != null && externalMcpTools.isPresent()) {
+            for (ToolCallback callback : ToolCallbacks.from(externalMcpTools.get())) {
+                extMap.put(callback.getToolDefinition().name(), callback);
+            }
+        }
+        this.externalCallbacksByName = Map.copyOf(extMap);
+        this.mcpToolInvoker = mcpToolInvoker == null ? null : mcpToolInvoker.orElse(null);
     }
 
     public List<ToolCallback> bind(ScopeLevel level) {
+        return bind(level, false);
+    }
+
+    public List<ToolCallback> bind(ScopeLevel level, boolean allowExternalKnowledge) {
         ScopeLevel effective = level == null ? ScopeLevel.LIBRARY : level;
         Set<String> allowed = SCOPE_TOOL_NAMES.getOrDefault(effective, SCOPE_TOOL_NAMES.get(ScopeLevel.LIBRARY));
-        List<ToolCallback> bound = allowed.stream()
+        List<ToolCallback> internalBound = allowed.stream()
                 .map(callbacksByName::get)
                 .filter(cb -> cb != null)
-                .sorted(Comparator.comparing(cb -> cb.getToolDefinition().name()))
                 .toList();
-        if (bound.size() > MAX_TOOLS_PER_SCOPE) {
+        if (internalBound.size() > MAX_TOOLS_PER_SCOPE) {
             throw new IllegalStateException("Scope " + effective + " exceeded max tool count " + MAX_TOOLS_PER_SCOPE);
         }
-        return bound;
+
+        Set<ToolCallback> combined = new LinkedHashSet<>(internalBound);
+        if (allowExternalKnowledge && mcpToolInvoker != null && !externalCallbacksByName.isEmpty()) {
+            int addedExternal = 0;
+            for (McpServerKey server : McpServerKey.values()) {
+                if (addedExternal >= MAX_EXTERNAL_MCP_TOOLS) {
+                    break;
+                }
+                if (mcpToolInvoker.isAvailable(server)) {
+                    ToolCallback callback = externalCallbacksByName.get(server.agentToolName());
+                    if (callback != null) {
+                        combined.add(callback);
+                        addedExternal++;
+                    }
+                }
+            }
+        }
+        return combined.stream()
+                .sorted(Comparator.comparing(cb -> cb.getToolDefinition().name()))
+                .toList();
     }
 
     public Map<String, ToolCallback> bindMap(ScopeLevel level) {
+        return bindMap(level, false);
+    }
+
+    public Map<String, ToolCallback> bindMap(ScopeLevel level, boolean allowExternalKnowledge) {
         Map<String, ToolCallback> map = new LinkedHashMap<>();
-        for (ToolCallback callback : bind(level)) {
+        for (ToolCallback callback : bind(level, allowExternalKnowledge)) {
             map.put(callback.getToolDefinition().name(), callback);
         }
         return Map.copyOf(map);
     }
 
     public int totalRegisteredTools() {
-        return callbacksByName.size();
+        return callbacksByName.size() + externalCallbacksByName.size();
     }
 }

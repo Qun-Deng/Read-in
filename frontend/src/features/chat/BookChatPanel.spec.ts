@@ -268,6 +268,48 @@ describe('BookChatPanel', () => {
     )
   })
 
+  it('shows the external knowledge toggle when MCP servers are enabled and sends allowExternalKnowledge=true', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.url === '/books/7/chat/sessions') return []
+      if (config.url === '/agent/mcp/status') {
+        return [
+          { key: 'wikipedia', label: 'Wikipedia 百科', toolName: 'lookup_wikipedia', enabled: true, connected: false, discoveredTools: 0 },
+          { key: 'tavily', label: 'Tavily 联网搜索', toolName: 'search_web_background', enabled: true, connected: false, discoveredTools: 0 },
+          { key: 'openLibrary', label: 'Open Library 书目库', toolName: 'lookup_open_library', enabled: true, connected: false, discoveredTools: 0 },
+        ]
+      }
+      return []
+    })
+    vi.mocked(http.post).mockResolvedValue({
+      data: responseStream(
+        'event:done\ndata:{"sessionId":11,"requestId":"r-mcp","scopeLevel":"READ_SO_FAR","spoilerGuard":true,"content":"已结合书外百科背景解答。","citations":[],"actions":[]}\n\n',
+      ),
+    })
+
+    const wrapper = mountPanel('READY', { spineIndex: 2 })
+    await flushPromises()
+    const toggle = wrapper.get('[data-testid="external-knowledge-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    expect(toggle.attributes('title')).toContain('Wikipedia 百科')
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+
+    await wrapper.get('textarea').setValue('存在主义的历史背景是什么？')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(http.post).toHaveBeenCalledWith(
+      '/agent/stream',
+      expect.objectContaining({
+        scope: expect.objectContaining({
+          allowExternalKnowledge: true,
+        }),
+      }),
+      expect.anything(),
+    )
+  })
+
   it('retries a failed stream with the same request id', async () => {
     vi.mocked(apiRequest).mockImplementation(async (config) => {
       if (config.url === '/books/7/chat/sessions') return []
