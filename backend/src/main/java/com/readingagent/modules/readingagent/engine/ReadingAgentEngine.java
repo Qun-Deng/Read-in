@@ -1,5 +1,7 @@
 package com.readingagent.modules.readingagent.engine;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.graph.StepListener;
@@ -67,6 +69,7 @@ public class ReadingAgentEngine {
     public static final String NODE_TOOL_ROUND = "tool_round";
     public static final String NODE_HYDRATE_CONTEXT = "hydrate_context";
     private static final Logger log = LoggerFactory.getLogger(ReadingAgentEngine.class);
+    private static final ObjectMapper TOOL_ARG_MAPPER = new ObjectMapper();
 
     public record ExecutionResult(
             ResolvedScope scope,
@@ -235,13 +238,12 @@ public class ReadingAgentEngine {
                     scope.userId(), executableCalls, allowedByName, toolContext);
             totalToolCalls += executableCalls.size();
 
-            String calledNames = executableCalls.stream()
-                    .map(ToolCall::name)
-                    .distinct()
-                    .collect(Collectors.joining("、"));
-            emitStep(steps, stepCounter, listener, NODE_TOOL_ROUND,
-                    "第 %d 轮调用：%s（累计证据 %d 条）".formatted(round, calledNames, registry.evidenceCount()),
-                    elapsedMs(roundStart));
+            long roundElapsed = elapsedMs(roundStart);
+            for (ToolCall call : executableCalls) {
+                emitStep(steps, stepCounter, listener, "tool:" + call.name(),
+                        describeToolCall(call),
+                        roundElapsed);
+            }
 
             loopMessages.add(assistantMsg);
             loopMessages.add(ToolResponseMessage.builder().responses(toolResponses).build());
@@ -360,13 +362,21 @@ public class ReadingAgentEngine {
         if (scope.bookTitle() != null && !scope.bookTitle().isBlank()) {
             sb.append(" bookTitle=\"").append(scope.bookTitle().replace("\"", "")).append("\"");
         }
-        if (scope.spineIndex() != null) {
+        if (scope.spineIndex() != null && scope.level() != ScopeLevel.WHOLE_BOOK) {
             sb.append(" spineIndex=\"").append(scope.spineIndex()).append("\"");
         }
         if (request.intentHint() != null && !request.intentHint().isBlank()) {
             sb.append(" intentHint=\"").append(request.intentHint().trim()).append("\"");
         }
         sb.append("/>\n");
+        if (scope.level() == ScopeLevel.WHOLE_BOOK && !scope.spoilerGuard()) {
+            sb.append("<spoiler_policy guard=\"false\">防剧透已关闭：读者已切换为「整本书」范围，请直接结合全书（含后续章节与结局）完整检索并回答，不受历史对话中先前防剧透态度的限制。</spoiler_policy>\n");
+        } else if (scope.spoilerGuard()) {
+            sb.append("<spoiler_policy guard=\"true\">防剧透已开启：严禁泄露当前阅读进度之后的剧情、人物命运或结局。</spoiler_policy>\n");
+        }
+        if ("DRAFT_REFLECTION".equalsIgnoreCase(request.intentHint() == null ? "" : request.intentHint().trim())) {
+            sb.append("<action_directive>检索并整理完笔记/原文后，必须调用 propose_note_or_reflection(mode=\"DRAFT_REFLECTION\") 生成待确认札记草稿卡片。</action_directive>\n");
+        }
         if (scope.allowExternalKnowledge() && scope.spoilerGuard()) {
             sb.append("<external_policy>仅查询历史/概念/作者/书目等书外背景，严禁利用外部工具查询本书未读剧情或角色结局。</external_policy>\n");
         }
@@ -429,6 +439,70 @@ public class ReadingAgentEngine {
         if (listener != null) {
             listener.onStep(trace);
         }
+    }
+
+    public static String describeToolCall(ToolCall call) {
+        if (call == null || call.name() == null) {
+            return "检索参考资料";
+        }
+        JsonNode args = parseToolArgs(call.arguments());
+        String query = shortArg(args, "query", 18);
+        String concept = shortArg(args, "concept", 18);
+        String mode = textArg(args, "mode");
+        int spine = args != null && args.path("spineIndex").isInt() ? args.path("spineIndex").asInt(-1) : -1;
+
+        return switch (call.name()) {
+            case "search_passages" -> {
+                if ("FIRST_MENTION".equalsIgnoreCase(mode) && !query.isBlank()) {
+                    yield "定位首次出场「" + query + "」";
+                }
+                yield !query.isBlank() ? "检索原文「" + query + "」" : "检索书中原文";
+            }
+            case "read_chapter" -> spine > 0 ? "翻阅第 " + spine + " 章" : "翻阅当前章节";
+            case "get_book_outline" -> "梳理章节脉络";
+            case "search_notes_and_reflections" ->
+                    !query.isBlank() ? "查阅笔记「" + query + "」" : "查阅划线与札记";
+            case "explore_knowledge_graph" ->
+                    !concept.isBlank() ? "探索图谱「" + concept + "」" : "浏览知识图谱";
+            case "get_reading_state" -> "查看阅读进度与计划";
+            case "propose_note_or_reflection" ->
+                    "SAVE_ANNOTATION".equalsIgnoreCase(mode) ? "生成批注保存卡片" : "起草读书札记卡片";
+            case "propose_graph_link" -> "生成图谱关联建议";
+            case "propose_plan_adjustment" -> "生成计划调整建议";
+            case "lookup_wikipedia" ->
+                    !query.isBlank() ? "查询百科「" + query + "」" : "查询 Wikipedia 百科";
+            case "search_web_background" ->
+                    !query.isBlank() ? "联网查背景「" + query + "」" : "联网检索书外背景";
+            case "lookup_open_library" ->
+                    !query.isBlank() ? "查询书目「" + query + "」" : "查询 Open Library 书目";
+            default -> "检索参考资料";
+        };
+    }
+
+    private static JsonNode parseToolArgs(String rawArgs) {
+        if (rawArgs == null || rawArgs.isBlank()) {
+            return null;
+        }
+        try {
+            return TOOL_ARG_MAPPER.readTree(rawArgs);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String textArg(JsonNode node, String field) {
+        if (node == null || !node.has(field) || node.get(field).isNull()) {
+            return "";
+        }
+        return node.get(field).asText("").replaceAll("\\s+", " ").strip();
+    }
+
+    private static String shortArg(JsonNode node, String field, int maxChars) {
+        String value = textArg(node, field);
+        if (value.length() <= maxChars) {
+            return value;
+        }
+        return value.substring(0, Math.max(1, maxChars - 1)) + "…";
     }
 
     private static long elapsedMs(long startNanos) {

@@ -139,6 +139,22 @@ class ReadingAgentEngineTest {
         assertThat(String.join("", result.tokenStream().collectList().block())).contains("当前选段");
     }
 
+    @Test
+    void formatsToolTraceSummariesInConciseChineseWithoutRawToolNames() {
+        assertThat(ReadingAgentEngine.describeToolCall(new ToolCall(
+                "1", "function", "search_passages", "{\"query\":\"雷蒙\",\"mode\":\"FIRST_MENTION\"}")))
+                .isEqualTo("定位首次出场「雷蒙」");
+        assertThat(ReadingAgentEngine.describeToolCall(new ToolCall(
+                "2", "function", "read_chapter", "{\"spineIndex\":12}")))
+                .isEqualTo("翻阅第 12 章");
+        assertThat(ReadingAgentEngine.describeToolCall(new ToolCall(
+                "3", "function", "explore_knowledge_graph", "{}")))
+                .isEqualTo("浏览知识图谱");
+        assertThat(ReadingAgentEngine.describeToolCall(new ToolCall(
+                "4", "function", "lookup_wikipedia", "{\"query\":\"阿尔及利亚殖民史\"}")))
+                .isEqualTo("查询百科「阿尔及利亚殖民史」");
+    }
+
     private ReadingAgentEngine buildEngine(ChatModel chatModel, RagRetrievalService rag, JdbcTemplate jdbc) {
         ScopeAwareToolBinder binder = new ScopeAwareToolBinder(
                 new ReadingRetrievalTools(rag, mock(LibraryPassageRetrievalService.class),

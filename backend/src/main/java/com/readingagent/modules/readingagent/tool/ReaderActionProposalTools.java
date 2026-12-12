@@ -184,10 +184,25 @@ public class ReaderActionProposalTools {
                         + (proposal.explanation() == null ? "" : proposal.explanation()));
                 return "Plan adjustment proposal #" + proposal.id() + " created and awaiting reader confirmation.";
             } catch (BusinessException exception) {
-                registry.addFact("当前无法自动生成阅读计划重排提案：" + exception.getMessage());
-                return "Unable to create plan adjustment proposal: " + exception.getMessage();
+                String friendlyReason = localizePlanError(exception.getMessage());
+                registry.addFact(friendlyReason);
+                return friendlyReason;
             }
         });
+    }
+
+    private static String localizePlanError(String rawMessage) {
+        if (rawMessage == null || rawMessage.isBlank()) {
+            return "当前暂时无法生成阅读计划调整建议，请到「阅读进程」页面查看。";
+        }
+        String lower = rawMessage.toLowerCase();
+        if (lower.contains("no active reading plan")) {
+            return "当前还没有生效中的阅读计划，暂时无法直接调整节奏；请先前往「阅读进程」页面创建一份阅读计划，之后我随时可以帮你微调每日时长。";
+        }
+        if (lower.contains("no eligible")) {
+            return "当前书架上暂无可纳入计划的已解析书目，请先上传并等待书籍解析完成。";
+        }
+        return "当前无法生成阅读计划调整建议：" + rawMessage;
     }
 
     private static String truncate(String text, int maxChars) {

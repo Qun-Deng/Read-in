@@ -36,7 +36,8 @@ class EvidenceRegistryAndAssemblerTest {
         assertThat(registry.evidenceCount()).isEqualTo(2);
 
         String card = EvidenceRegistry.toCompactIndexCard(first);
-        assertThat(card).startsWith("[C1]").hasSizeLessThanOrEqualTo(60);
+        assertThat(card).startsWith("[C1]").hasSizeLessThanOrEqualTo(EvidenceRegistry.MAX_INDEX_CARD_CHARS);
+        assertThat(card).contains("萨拉玛诺老头都要牵狗出门散步");
     }
 
     @Test
