@@ -140,7 +140,11 @@ async function generateInitialPlan(value: InitialPlanFormValue): Promise<void> {
     })
     showInitialForm.value = false
   } catch (cause) {
-    planError.value = planErrorMessage(cause)
+    const failedTitles = books.value
+      .filter(book => book.status !== 'FINISHED'
+        && (value.selectedBookIds.length === 0 || value.selectedBookIds.includes(book.id)))
+      .map(book => book.title)
+    planError.value = planErrorMessage(cause, failedTitles)
     if (cause instanceof ApiError
         && cause.code === 409
         && /active plan already exists/i.test(cause.message)) {

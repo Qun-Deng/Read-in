@@ -125,6 +125,7 @@ function submit(): void {
         <h3 class="font-serif text-xl">候选书目</h3>
         <p class="text-[11px] text-[#8C8881]">{{ formatPlanDate(startDate) || '未选择' }} 至 {{ endDate ? formatPlanDate(endDate) : '未确定' }}</p>
       </div>
+      <p class="mt-2 text-[11px] text-[#8C8881]">候选书需解析完成后才能生成计划。</p>
 
       <div v-if="booksLoading" class="mt-4 flex items-center gap-2 border-y border-[#E5E2DC] py-8 text-sm text-[#7A7770]" role="status">
         <LoaderCircle class="animate-spin" :size="16" aria-hidden="true" />

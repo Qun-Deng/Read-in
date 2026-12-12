@@ -32,6 +32,8 @@ import {
   type GraphAnchor,
 } from '@/features/agent/agentApi'
 import AgentTraceBar from '@/features/agent/AgentTraceBar.vue'
+import { listBooks } from '@/features/book/book-api'
+import type { Book } from '@/features/book/types'
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
 
 import {
@@ -101,6 +103,14 @@ const sessionId = computed<number | null>(() => {
 
 const sessionsQuery = useQuery({ queryKey: ['assistant-sessions'], queryFn: listAssistantSessions, staleTime: 10_000 })
 const sessions = computed(() => sessionsQuery.data.value ?? [])
+const booksQuery = useQuery({
+  queryKey: ['assistant-books'],
+  queryFn: () => listBooks({ page: 1, size: 100 }),
+  staleTime: 60_000,
+})
+const books = computed<Book[]>(() => booksQuery.data.value?.records ?? [])
+const selectedBookId = ref<number | null>(null)
+const selectedBook = computed(() => books.value.find(book => book.id === selectedBookId.value) ?? null)
 const activeSession = computed(() =>
   sessionId.value === null ? null : sessions.value.find((item) => item.id === sessionId.value) ?? null,
 )
@@ -500,10 +510,11 @@ async function send(text = question.value): Promise<void> {
         question: trimmed,
         ...(intentHint ? { intentHint } : {}),
         scope: {
-          level: 'LIBRARY',
+          level: selectedBook.value ? 'WHOLE_BOOK' : 'LIBRARY',
+          ...(selectedBook.value ? { bookId: selectedBook.value.id } : {}),
           spoilerGuard: false,
           ...(allowExternalKnowledge.value ? { allowExternalKnowledge: true } : {}),
-          ...(graphAnchorSnapshot ? { graphAnchor: graphAnchorSnapshot } : {}),
+          ...(graphAnchorSnapshot && !selectedBook.value ? { graphAnchor: graphAnchorSnapshot } : {}),
         },
       },
       controller.signal,
@@ -655,7 +666,28 @@ onBeforeUnmount(() => {
 <template>
   <AppShell active="assistant">
     <PageHeader eyebrow="COMPANION" title="伴读助手" />
-    <p class="mt-2 text-[11px] text-[#8A6A2F]" data-testid="library-unread-warning">
+    <div class="mt-3 flex flex-wrap items-center gap-2 text-[11px]" data-testid="assistant-scope-switcher">
+      <span class="text-[#8C8881]">范围</span>
+      <button
+        type="button"
+        class="focus-ring rounded-full border px-2.5 py-0.5 transition-colors"
+        :class="selectedBook ? 'border-[#E5E2DC] text-[#6F6C65] hover:border-[#C9C4BA]' : 'border-[#B8894A] bg-[#F3EBDD] text-[#7A5A2E]'"
+        :aria-pressed="!selectedBook"
+        @click="selectedBookId = null"
+      >
+        全库
+      </button>
+      <select
+        v-model="selectedBookId"
+        aria-label="收窄到单本书"
+        class="focus-ring h-7 max-w-[240px] rounded border border-[#E5E2DC] bg-[#FCFBF9] px-2 text-[11px] text-[#5F5C56]"
+      >
+        <option :value="null">选择一本书…</option>
+        <option v-for="book in books" :key="book.id" :value="book.id">{{ book.title }}</option>
+      </select>
+      <span v-if="selectedBook" class="text-[#8A6A2F]">仅《{{ selectedBook.title }}》，按全书回答</span>
+    </div>
+    <p v-if="!selectedBook" class="mt-2 text-[11px] text-[#8A6A2F]" data-testid="library-unread-warning">
       全库检索，可能包含你尚未读到的章节内容。
     </p>
 
