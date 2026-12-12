@@ -9,6 +9,7 @@ import com.readingagent.modules.assistant.tool.LibraryNoteSearchTool;
 import com.readingagent.modules.assistant.tool.ReadingOverviewTool;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry.RegisteredEvidence;
+import com.readingagent.modules.readingagent.context.SpoilerBoundary;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import java.util.ArrayList;
 import java.util.List;
@@ -77,8 +78,16 @@ public class ReaderKnowledgeTools {
             if (rawItems.isEmpty()) {
                 return "No matching highlights or reflections found.";
             }
-            List<String> cards = new ArrayList<>(rawItems.size());
-            for (EvidenceItem item : rawItems) {
+            List<EvidenceItem> visibleItems = rawItems.stream()
+                    .filter(item -> SpoilerBoundary.allows(scope, item))
+                    .toList();
+            if (visibleItems.isEmpty()) {
+                return scope.spoilerGuard()
+                        ? "No highlights or reflections within the current reading boundary."
+                        : "No matching highlights or reflections found.";
+            }
+            List<String> cards = new ArrayList<>(visibleItems.size());
+            for (EvidenceItem item : visibleItems) {
                 RegisteredEvidence entry = registry.registerItem(item);
                 if (entry != null) {
                     cards.add(EvidenceRegistry.toCompactIndexCard(entry));
@@ -101,17 +110,29 @@ public class ReaderKnowledgeTools {
 
         return UserContext.callAs(scope.userId(), () -> {
             ToolResult result = conceptGraphTool.execute(new ConceptGraphTool.Input(target));
-            registry.addFacts(result.facts());
+            List<EvidenceItem> visibleEvidence = result.evidence().stream()
+                    .filter(item -> SpoilerBoundary.allows(scope, item))
+                    .toList();
+            // Free-form graph facts cannot be attributed to a position, so keep them out of a
+            // spoiler-guarded book turn; only in-bound evidence cards are surfaced.
+            boolean concealFacts = scope.spoilerGuard() && scope.isBookLocked();
+            if (!concealFacts) {
+                registry.addFacts(result.facts());
+            }
             List<String> cards = new ArrayList<>();
-            for (EvidenceItem item : result.evidence()) {
+            for (EvidenceItem item : visibleEvidence) {
                 RegisteredEvidence entry = registry.registerItem(item);
                 if (entry != null) {
                     cards.add(EvidenceRegistry.toCompactIndexCard(entry));
                 }
             }
             StringBuilder out = new StringBuilder();
-            out.append("Graph facts (").append(result.facts().size()).append("): ");
-            out.append(result.facts().stream().limit(5).collect(Collectors.joining(" | ")));
+            if (concealFacts) {
+                out.append("Graph facts are hidden in a spoiler-guarded book scope; only in-bound evidence is shown. ");
+            } else {
+                out.append("Graph facts (").append(result.facts().size()).append("): ");
+                out.append(result.facts().stream().limit(5).collect(Collectors.joining(" | ")));
+            }
             if (!cards.isEmpty()) {
                 out.append("\nLinked evidence:\n").append(cards.stream().limit(6).collect(Collectors.joining("\n")));
             }

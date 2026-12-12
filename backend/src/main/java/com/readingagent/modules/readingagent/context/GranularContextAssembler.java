@@ -134,6 +134,12 @@ public class GranularContextAssembler {
         };
     }
 
+    private static List<RegisteredEvidence> visibleRegistered(ResolvedScope scope, EvidenceRegistry registry) {
+        return registry.allRegistered().stream()
+                .filter(entry -> SpoilerBoundary.allows(scope, entry.item()))
+                .toList();
+    }
+
     private PromptEnvelope assembleSelection(
             ResolvedScope scope,
             String staticPrefix,
@@ -142,7 +148,7 @@ public class GranularContextAssembler {
             List<HistoryMessage> history,
             EvidenceRegistry registry) {
         // SELECTION suppresses library-wide facts and unrelated cross-book episodic memories.
-        List<RegisteredEvidence> ordered = sortNarrativeOrder(registry.allRegistered());
+        List<RegisteredEvidence> ordered = sortNarrativeOrder(visibleRegistered(scope, registry));
         HydrationResult hydrated = hydrateWithinBudget(ordered, BUDGET_SELECTION, Integer.MAX_VALUE);
 
         StringBuilder user = new StringBuilder();
@@ -176,7 +182,7 @@ public class GranularContextAssembler {
         int digestTokens = appendDigests(user, registry.chapterDigests(), Math.min(1800, remainingBudget / 3));
         remainingBudget = Math.max(800, remainingBudget - digestTokens);
 
-        List<RegisteredEvidence> ordered = sortNarrativeOrder(registry.allRegistered());
+        List<RegisteredEvidence> ordered = sortNarrativeOrder(visibleRegistered(scope, registry));
         HydrationResult hydrated = hydrateWithinBudget(ordered, remainingBudget, Integer.MAX_VALUE);
 
         appendFacts(user, registry.facts());
@@ -210,10 +216,11 @@ public class GranularContextAssembler {
         remainingBudget = Math.max(1200, remainingBudget - digestTokens);
 
         // Prioritize reader's notes/reflections (L2) and cap raw passages (L0) at WHOLE_BOOK_MAX_PASSAGES.
-        List<RegisteredEvidence> notesAndReflections = sortNarrativeOrder(registry.allRegistered().stream()
+        List<RegisteredEvidence> visible = visibleRegistered(scope, registry);
+        List<RegisteredEvidence> notesAndReflections = sortNarrativeOrder(visible.stream()
                 .filter(e -> e.item().type() != EvidenceType.PASSAGE)
                 .toList());
-        List<RegisteredEvidence> passages = sortNarrativeOrder(registry.allRegistered().stream()
+        List<RegisteredEvidence> passages = sortNarrativeOrder(visible.stream()
                 .filter(e -> e.item().type() == EvidenceType.PASSAGE)
                 .limit(WHOLE_BOOK_MAX_PASSAGES)
                 .toList());
@@ -254,7 +261,7 @@ public class GranularContextAssembler {
         // Group evidence by book into isolated <book_dossier> slots with strict per-book quota caps
         // so one large book never crowds out comparison books.
         Map<String, List<RegisteredEvidence>> byBook = new LinkedHashMap<>();
-        for (RegisteredEvidence entry : registry.allRegistered()) {
+        for (RegisteredEvidence entry : visibleRegistered(scope, registry)) {
             String bookKey = bookSlotKey(entry.item());
             byBook.computeIfAbsent(bookKey, ignored -> new ArrayList<>()).add(entry);
         }

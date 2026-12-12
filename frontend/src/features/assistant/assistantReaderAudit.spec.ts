@@ -152,7 +152,7 @@ describe('AssistantPage reader audit', () => {
     },
   )
 
-  it.fails(
+  it(
     'warns that a library-wide answer can include passages beyond the reader\u2019s current progress',
     async () => {
       mockedStreamAgent.mockResolvedValue({

@@ -655,6 +655,9 @@ onBeforeUnmount(() => {
 <template>
   <AppShell active="assistant">
     <PageHeader eyebrow="COMPANION" title="伴读助手" />
+    <p class="mt-2 text-[11px] text-[#8A6A2F]" data-testid="library-unread-warning">
+      全库检索，可能包含你尚未读到的章节内容。
+    </p>
 
     <div
       class="mt-6 grid gap-4 transition-[grid-template-columns] duration-200"
