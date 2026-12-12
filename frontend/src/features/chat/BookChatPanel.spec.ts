@@ -104,6 +104,7 @@ describe('BookChatPanel', () => {
     expect(wrapper.text()).toContain('作者如何看待时间？')
     expect(wrapper.text()).toContain('时间来自记忆。[C1]')
     expect(wrapper.text()).toContain('时间并不是刻度。')
+    expect(wrapper.get('[data-testid="answer-basis-cited"]').text()).toContain('书内原文')
     await wrapper.findAll('button').find(button => button.text().includes('时间并不是刻度'))!.trigger('click')
     expect(wrapper.emitted('jump')).toEqual([[2]])
   })

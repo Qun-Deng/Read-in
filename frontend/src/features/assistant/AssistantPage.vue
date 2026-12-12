@@ -38,6 +38,7 @@ import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi
 
 import {
   CITATION_TYPE_LABELS,
+  citationBasisLabel,
   citationLocation,
   deleteAssistantSession,
   getAssistantConversation,
@@ -110,8 +111,14 @@ const booksQuery = useQuery({
   staleTime: 60_000,
 })
 const books = computed<Book[]>(() => booksQuery.data.value?.records ?? [])
-const selectedBookId = ref<number | null>(null)
-const selectedBook = computed(() => books.value.find(book => book.id === selectedBookId.value) ?? null)
+const selectedBookId = ref<string | null>(null)
+const selectedBookMode = ref<'WHOLE_BOOK' | 'READ_SO_FAR'>('WHOLE_BOOK')
+const selectedBook = computed(() => books.value.find(book => String(book.id) === selectedBookId.value) ?? null)
+
+function onBookSelect(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  selectedBookId.value = value || null
+}
 const activeSession = computed(() =>
   sessionId.value === null ? null : sessions.value.find((item) => item.id === sessionId.value) ?? null,
 )
@@ -512,9 +519,9 @@ async function send(text = question.value): Promise<void> {
         question: trimmed,
         ...(intentHint ? { intentHint } : {}),
         scope: {
-          level: selectedBook.value ? 'WHOLE_BOOK' : 'LIBRARY',
+          level: selectedBook.value ? selectedBookMode.value : 'LIBRARY',
           ...(selectedBook.value ? { bookId: selectedBook.value.id } : {}),
-          spoilerGuard: false,
+          spoilerGuard: selectedBook.value ? selectedBookMode.value === 'READ_SO_FAR' : false,
           ...(allowExternalKnowledge.value ? { allowExternalKnowledge: true } : {}),
           ...(graphAnchorSnapshot && !selectedBook.value ? { graphAnchor: graphAnchorSnapshot } : {}),
         },
@@ -680,15 +687,39 @@ onBeforeUnmount(() => {
         全库
       </button>
       <select
-        v-model="selectedBookId"
+        :value="selectedBookId ?? ''"
         aria-label="收窄到单本书"
         class="focus-ring h-7 max-w-[240px] rounded border border-[#E5E2DC] bg-[#FCFBF9] px-2 text-[11px] text-[#5F5C56]"
+        @change="onBookSelect"
       >
-        <option :value="null">选择一本书…</option>
-        <option v-for="book in books" :key="book.id" :value="book.id">{{ book.title }}</option>
+        <option value="">选择一本书…</option>
+        <option v-for="book in books" :key="book.id" :value="String(book.id)">{{ book.title }}</option>
       </select>
-      <span v-if="selectedBook" class="text-[#8A6A2F]">仅《{{ selectedBook.title }}》，按全书回答</span>
+      <span v-if="selectedBook" class="text-[#8A6A2F]">仅《{{ selectedBook.title }}》</span>
+      <template v-if="selectedBook">
+        <button
+          type="button"
+          class="focus-ring rounded-full border px-2.5 py-0.5 transition-colors"
+          :class="selectedBookMode === 'WHOLE_BOOK' ? 'border-[#B8894A] bg-[#F3EBDD] text-[#7A5A2E]' : 'border-[#E5E2DC] text-[#6F6C65] hover:border-[#C9C4BA]'"
+          :aria-pressed="selectedBookMode === 'WHOLE_BOOK'"
+          @click="selectedBookMode = 'WHOLE_BOOK'"
+        >
+          整本
+        </button>
+        <button
+          type="button"
+          class="focus-ring rounded-full border px-2.5 py-0.5 transition-colors"
+          :class="selectedBookMode === 'READ_SO_FAR' ? 'border-[#5F7F6A] bg-[#EDF3EE] text-[#40604B]' : 'border-[#E5E2DC] text-[#6F6C65] hover:border-[#C9C4BA]'"
+          :aria-pressed="selectedBookMode === 'READ_SO_FAR'"
+          @click="selectedBookMode = 'READ_SO_FAR'"
+        >
+          已读防剧透
+        </button>
+      </template>
     </div>
+    <p v-if="selectedBook && selectedBookMode === 'READ_SO_FAR'" class="mt-2 text-[11px] text-[#5F7F6A]">
+      仅使用这本书已读进度内的原文与笔记。
+    </p>
     <p v-if="!selectedBook" class="mt-2 text-[11px] text-[#8A6A2F]" data-testid="library-unread-warning">
       全库检索，可能包含你尚未读到的章节内容。
     </p>
@@ -1009,6 +1040,13 @@ onBeforeUnmount(() => {
                 :hide-unknown-citations="turn.status !== 'PENDING'"
                 @citation-click="(label) => focusCitation(turn, label)"
               />
+              <p
+                v-if="turn.status === 'COMPLETED' && turn.content"
+                class="mt-2 text-[10px] text-[#9A968F]"
+                :data-testid="turn.citations.length ? 'answer-basis-cited' : 'answer-basis-general'"
+              >
+                依据：{{ citationBasisLabel(turn.citations) }}
+              </p>
 
               <p v-if="turn.status === 'FAILED' && !turn.content" class="text-xs text-[#8B4940]">这次没有回答成功。</p>
 
