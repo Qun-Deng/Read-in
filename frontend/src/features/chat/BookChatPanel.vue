@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  Trash2,
   X,
 } from 'lucide-vue-next'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -35,10 +36,12 @@ import type { ParseJobStatus } from '@/features/book/types'
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
 import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
 import { ApiError } from '@/shared/api/api-error'
+import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
 
 import {
   chatSessionsQuery,
+  deleteChatSession,
   getChatConversation,
   type ChatCitation,
   type ChatConversation,
@@ -108,6 +111,9 @@ const scrollArea = ref<HTMLElement | null>(null)
 const messageActions = ref<Record<string, AgentActionProposal[]>>({})
 const messageCitationsMeta = ref<Record<string, CitationDisplay[]>>({})
 const messageTraces = ref<Record<string, { steps: AssistantStep[]; evidenceCount: number }>>({})
+const deletingSession = ref(false)
+const deleteBusy = ref(false)
+const deleteError = ref('')
 const proposalState = ref<Record<number, 'confirming' | 'confirmed' | 'rejected' | 'error'>>({})
 const actionCardState = ref<Record<string, { status: 'confirming' | 'confirmed' | 'rejected' | 'error'; message?: string }>>({})
 let lastRequest: ReadingAgentRequest | null = null
@@ -249,6 +255,30 @@ function startNewConversation(): void {
   streamError.value = ''
   lastRequest = null
   question.value = ''
+}
+
+function requestDeleteSession(): void {
+  if (selectedSessionId.value === null || streaming.value) return
+  deleteError.value = ''
+  deletingSession.value = true
+}
+
+async function confirmDeleteSession(): Promise<void> {
+  const sessionId = selectedSessionId.value
+  if (sessionId === null) return
+  deleteBusy.value = true
+  deleteError.value = ''
+  try {
+    await deleteChatSession(props.bookId, sessionId)
+    await queryClient.invalidateQueries({ queryKey: ['chat-sessions', props.bookId] })
+    queryClient.removeQueries({ queryKey: ['chat-conversation', props.bookId, sessionId] })
+    deletingSession.value = false
+    startNewConversation()
+  } catch (cause) {
+    deleteError.value = cause instanceof ApiError ? cause.message : '删除对话失败，请重试'
+  } finally {
+    deleteBusy.value = false
+  }
 }
 
 function clearActiveSelection(): void {
@@ -620,6 +650,16 @@ onBeforeUnmount(() => active.value?.abort())
         </select>
       </label>
       <button
+        v-if="selectedSessionId !== null"
+        type="button"
+        class="focus-ring grid size-9 shrink-0 place-items-center border border-[#E5E2DC] text-[#7A7770] hover:text-[#8B4940] disabled:opacity-50"
+        aria-label="删除当前对话"
+        :disabled="streaming"
+        @click="requestDeleteSession"
+      >
+        <Trash2 :size="15" aria-hidden="true" />
+      </button>
+      <button
         type="button"
         class="focus-ring grid size-9 shrink-0 place-items-center border border-[#E5E2DC] text-[#7A7770] hover:text-[#1A1918] disabled:opacity-50"
         aria-label="开始新对话"
@@ -957,5 +997,16 @@ onBeforeUnmount(() => active.value?.abort())
         </button>
       </div>
     </form>
+
+    <ConfirmModal
+      :open="deletingSession"
+      title="删除这条对话？"
+      description="这条对话及其中的全部问答、引用都会被永久删除，无法恢复。"
+      confirm-label="删除"
+      :busy="deleteBusy"
+      :error="deleteError"
+      @cancel="deletingSession = false"
+      @confirm="confirmDeleteSession"
+    />
   </div>
 </template>

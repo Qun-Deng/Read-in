@@ -74,6 +74,13 @@ export function getChatConversation(bookId: number, sessionId: number): Promise<
   })
 }
 
+export function deleteChatSession(bookId: number, sessionId: number): Promise<void> {
+  return apiRequest({
+    method: 'DELETE',
+    url: `/books/${bookId}/chat/sessions/${sessionId}`,
+  })
+}
+
 export function chatSessionsQuery(bookId: number) {
   return queryOptions({
     queryKey: ['chat-sessions', bookId],

@@ -36,6 +36,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -154,6 +155,33 @@ class GroundedChatControllerIntegrationTest {
                                 "question", "question"))))
                 .andExpect(status().isNotFound());
         verify(answerGenerator, never()).generate(any());
+    }
+
+    @Test
+    void deletesOwnedBookChatSessionsAndCascadesTheirMessages() throws Exception {
+        AuthenticatedUser owner = registerAndLogin("cdel_o_" + shortId());
+        AuthenticatedUser other = registerAndLogin("cdel_x_" + shortId());
+        Long bookId = seedBook(owner.id());
+        Long sessionId = jdbc.queryForObject("""
+                INSERT INTO chat_sessions (user_id, book_id) VALUES (?, ?) RETURNING id
+                """, Long.class, owner.id(), bookId);
+        jdbc.update("""
+                INSERT INTO chat_messages (session_id, user_id, request_id, role, content, status)
+                VALUES (?, ?, ?, 'USER', 'question', 'COMPLETED')
+                """, sessionId, owner.id(), UUID.randomUUID());
+
+        mvc.perform(delete("/api/books/{bookId}/chat/sessions/{sessionId}", bookId, sessionId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + other.token()))
+                .andExpect(status().isNotFound());
+
+        mvc.perform(delete("/api/books/{bookId}/chat/sessions/{sessionId}", bookId, sessionId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner.token()))
+                .andExpect(status().isOk());
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM chat_sessions WHERE id = ?", Long.class, sessionId)).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM chat_messages WHERE session_id = ?", Long.class, sessionId)).isZero();
     }
 
     private Long seedBook(Long userId) {
