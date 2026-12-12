@@ -108,7 +108,7 @@ services:
   # Start locally via: docker compose --profile mcp up -d
   mcp-wikipedia:
     profiles: ["mcp", "full"]
-    image: node:22-alpine
+    image: node:24-alpine
     command: ["npx", "-y", "@cyanheads/wikipedia-mcp-server"]
     environment:
       MCP_TRANSPORT_TYPE: http
@@ -121,7 +121,7 @@ services:
 
   mcp-openlibrary:
     profiles: ["mcp", "full"]
-    image: node:22-alpine
+    image: node:24-alpine
     command: ["npx", "-y", "@cyanheads/openlibrary-mcp-server"]
     environment:
       MCP_TRANSPORT_TYPE: http
