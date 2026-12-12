@@ -18,6 +18,7 @@ import com.readingagent.modules.readingagent.model.ReadingScope;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
 import com.readingagent.modules.readingagent.tool.AgentToolContextKeys;
+import com.readingagent.modules.readingagent.tool.ReaderKnowledgeTools;
 import com.readingagent.modules.readingagent.tool.ScopeAwareToolBinder;
 import com.readingagent.modules.retrieval.model.ReadingPositionQuery;
 import com.readingagent.modules.retrieval.service.ReadingPositionResolver;
@@ -70,6 +71,12 @@ public class ReadingAgentEngine {
     public static final String NODE_HYDRATE_CONTEXT = "hydrate_context";
     private static final Logger log = LoggerFactory.getLogger(ReadingAgentEngine.class);
     private static final ObjectMapper TOOL_ARG_MAPPER = new ObjectMapper();
+    private static final List<String> BACKGROUND_TOPICS = List.of(
+            "时代背景", "历史背景", "创作背景", "写作背景", "社会背景", "历史语境", "时代语境",
+            "作者生平", "作者简介", "作者是谁", "作者介绍", "思想流派");
+    private static final List<String> PERSONAL_OR_MIXED_TOPICS = List.of(
+            "我", "划线", "画线", "批注", "笔记", "札记", "图谱", "概念脉络", "跨书", "其他书", "其它书",
+            "别的书", "另一本", "共同点", "对比", "关联", "复盘", "出题", "剧情", "情节", "原文");
 
     public record ExecutionResult(
             ResolvedScope scope,
@@ -131,13 +138,23 @@ public class ReadingAgentEngine {
             throw new BusinessException(400, "bookId is required for scope " + level.name());
         }
         String bookTitle = null;
+        Long bookNotes = null;
         if (bookId != null) {
-            List<String> titles = jdbc.queryForList(
-                    "SELECT title FROM books WHERE id = ? AND user_id = ?", String.class, bookId, userId);
-            if (titles.isEmpty()) {
+            // Count both sources searched by the notes tool in the existing ownership lookup.
+            record BookInfo(String title, Long notes) {}
+            List<BookInfo> books = jdbc.query("""
+                    SELECT b.title, CASE WHEN ? THEN
+                        (SELECT count(*) FROM reading_notes n WHERE n.user_id = b.user_id AND n.book_id = b.id)
+                      + (SELECT count(*) FROM reading_reflections r WHERE r.user_id = b.user_id AND r.book_id = b.id)
+                    END AS book_notes
+                    FROM books b WHERE b.id = ? AND b.user_id = ?
+                    """, (rs, row) -> new BookInfo(rs.getString("title"), rs.getObject("book_notes", Long.class)),
+                    level.requiresBook(), bookId, userId);
+            if (books.isEmpty()) {
                 throw new BusinessException(404, "书籍不存在");
             }
-            bookTitle = titles.getFirst();
+            bookTitle = books.getFirst().title();
+            bookNotes = books.getFirst().notes();
         }
         boolean spoilerGuard = raw.effectiveSpoilerGuard();
         Integer maxChunkIndex = null;
@@ -164,7 +181,8 @@ public class ReadingAgentEngine {
                 raw.graphAnchor(),
                 zoneId,
                 request.requestId(),
-                raw.effectiveAllowExternalKnowledge());
+                raw.effectiveAllowExternalKnowledge(),
+                bookNotes);
     }
 
     public ExecutionResult execute(
@@ -210,6 +228,7 @@ public class ReadingAgentEngine {
 
         int decisionRounds = 0;
         int totalToolCalls = 0;
+        int remainingBudget = maxToolCalls;
         String directAnswer = null;
 
         for (int round = 1; round <= maxDecisionRounds; round++) {
@@ -226,7 +245,6 @@ public class ReadingAgentEngine {
                 break;
             }
 
-            int remainingBudget = maxToolCalls - totalToolCalls;
             if (remainingBudget <= 0) {
                 break;
             }
@@ -236,10 +254,15 @@ public class ReadingAgentEngine {
 
             List<ToolResponse> toolResponses = executeToolRoundParallel(
                     scope.userId(), executableCalls, allowedByName, toolContext);
-            totalToolCalls += executableCalls.size();
+            remainingBudget -= executableCalls.size();
 
             long roundElapsed = elapsedMs(roundStart);
             for (ToolCall call : executableCalls) {
+                // Keep the matching tool response in the model history, but don't report a lookup that never ran.
+                if (scope.hasNoBookNotes() && ReaderKnowledgeTools.SEARCH_NOTES.equals(call.name())) {
+                    continue;
+                }
+                totalToolCalls++;
                 emitStep(steps, stepCounter, listener, "tool:" + call.name(),
                         describeToolCall(call),
                         roundElapsed);
@@ -359,6 +382,9 @@ public class ReadingAgentEngine {
         if (scope.bookId() != null) {
             sb.append(" bookId=\"").append(scope.bookId()).append("\"");
         }
+        if (scope.isBookLocked() && scope.bookNotes() != null) {
+            sb.append(" bookNotes=\"").append(scope.bookNotes()).append("\"");
+        }
         if (scope.bookTitle() != null && !scope.bookTitle().isBlank()) {
             sb.append(" bookTitle=\"").append(scope.bookTitle().replace("\"", "")).append("\"");
         }
@@ -369,6 +395,12 @@ public class ReadingAgentEngine {
             sb.append(" intentHint=\"").append(request.intentHint().trim()).append("\"");
         }
         sb.append("/>\n");
+        if (scope.hasNoBookNotes()) {
+            sb.append("<note_policy>本书暂无个人划线，无需查个人笔记。整理札记或出题时请依据原文。</note_policy>\n");
+        }
+        if (isBackgroundOnly(scope, request)) {
+            sb.append("<turn_hint>这是背景问题，优先直接作答或在可用时查外部百科、书目，不查个人笔记或图谱。</turn_hint>\n");
+        }
         if (scope.level() == ScopeLevel.WHOLE_BOOK && !scope.spoilerGuard()) {
             sb.append("<spoiler_policy guard=\"false\">防剧透已关闭：读者已切换为「整本书」范围，请直接结合全书（含后续章节与结局）完整检索并回答，不受历史对话中先前防剧透态度的限制。</spoiler_policy>\n");
         } else if (scope.spoilerGuard()) {
@@ -399,6 +431,16 @@ public class ReadingAgentEngine {
         }
         sb.append("<question>").append(request.question().strip()).append("</question>");
         return sb.toString();
+    }
+
+    // Advisory only: the question must never change the tool schema or the scope whitelist.
+    private static boolean isBackgroundOnly(ResolvedScope scope, ReadingAgentRequest request) {
+        String question = request.question();
+        return scope.graphAnchor() == null
+                && !"DRAFT_REFLECTION".equalsIgnoreCase(request.intentHint())
+                && !"SOCRATIC_QUIZ".equalsIgnoreCase(request.intentHint())
+                && BACKGROUND_TOPICS.stream().anyMatch(question::contains)
+                && PERSONAL_OR_MIXED_TOPICS.stream().noneMatch(question::contains);
     }
 
     private String loadMemoryBriefSafe(long userId) {
@@ -460,7 +502,7 @@ public class ReadingAgentEngine {
             }
             case "read_chapter" -> spine > 0 ? "翻阅第 " + spine + " 章" : "翻阅当前章节";
             case "get_book_outline" -> "梳理章节脉络";
-            case "search_notes_and_reflections" ->
+            case ReaderKnowledgeTools.SEARCH_NOTES ->
                     !query.isBlank() ? "查阅笔记「" + query + "」" : "查阅划线与札记";
             case "explore_knowledge_graph" ->
                     !concept.isBlank() ? "探索图谱「" + concept + "」" : "浏览知识图谱";

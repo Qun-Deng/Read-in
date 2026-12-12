@@ -4,7 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
+import com.readingagent.modules.readingagent.engine.ReadingAgentEngine;
+import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
+import com.readingagent.modules.readingagent.model.ReadingScope;
+import com.readingagent.modules.readingagent.model.ScopeLevel;
 import io.jsonwebtoken.Jwts;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -69,8 +74,31 @@ class ReadingAgentStreamIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ReadingAgentEngine engine;
     @MockitoBean(name = "userScopedChatModel") ChatModel chatModel;
     @MockitoBean EmbeddingClient embeddingClient;
+
+    @Test
+    void countsOnlyTheLockedBooksNotesAndReflectionsAndNeverShortCircuitsLibraryScope() {
+        long userId = jdbc.queryForObject("""
+                INSERT INTO users (username, password_hash) VALUES (?, 'unused') RETURNING id
+                """, Long.class, "reader_" + UUID.randomUUID());
+        long bookId = seedBook(userId, "局外人");
+        long otherBookId = seedBook(userId, "西线无战事");
+        jdbc.update("INSERT INTO reading_notes (user_id, book_id, quote) VALUES (?, ?, 'other')", userId, otherBookId);
+        var book = new ReadingScope(ScopeLevel.WHOLE_BOOK, bookId, null, false, null, null, null, null, null);
+        var request = new ReadingAgentRequest(null, UUID.randomUUID(), "我的札记", null, book);
+        assertThat(engine.resolveScope(userId, request, ZoneOffset.UTC).bookNotes()).isZero();
+
+        jdbc.update("INSERT INTO reading_reflections (user_id, book_id, content) VALUES (?, ?, 'reflection')", userId, bookId);
+        assertThat(engine.resolveScope(userId, request, ZoneOffset.UTC).bookNotes()).isEqualTo(1L);
+        jdbc.update("INSERT INTO reading_notes (user_id, book_id, quote) VALUES (?, ?, 'quote')", userId, bookId);
+        assertThat(engine.resolveScope(userId, request, ZoneOffset.UTC).bookNotes()).isEqualTo(2L);
+
+        var library = new ReadingScope(ScopeLevel.LIBRARY, bookId, null, false, null, null, null, null, null);
+        var mixed = new ReadingAgentRequest(null, UUID.randomUUID(), "跨书比较", null, library);
+        assertThat(engine.resolveScope(userId, mixed, ZoneOffset.UTC).bookNotes()).isNull();
+    }
 
     @Test
     void streamsSpoilerSafeSelectionAnswerPersistsScopeMetadataAndReplaysIdempotently() throws Exception {

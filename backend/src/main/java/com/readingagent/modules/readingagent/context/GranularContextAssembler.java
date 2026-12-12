@@ -57,9 +57,9 @@ public class GranularContextAssembler {
             工具调用决策原则：
             - 严格按需选工具，1 轮拿到足够依据就立即停止调用，避免无意义的多轮空转：
               * 简单寒暄/致谢：0 工具，直接作答。
-              * 历史背景/作者生平/哲学与文化概念：若外部知识工具可用（如 lookup_wikipedia / lookup_open_library / search_web_background），可调用 1 次补充背景；若无需查书内原文，不要盲目调用 search_notes_and_reflections 或 explore_knowledge_graph。
+              * 纯背景、作者生平、通识概念或纯剧情问题：严禁查询个人笔记或图谱。背景与通识可直接回答；若外部工具可用，可优先用 lookup_wikipedia（百科）或 lookup_open_library（书目）核实一次。
               * 书中人物/情节/原文核对：调用 search_passages（查某人某词首次出现用 mode='FIRST_MENTION'）、read_chapter 或 get_book_outline。
-              * 读者明确问及「我的划线/批注/札记/跨书图谱/阅读进度」或复盘整理：再调用 search_notes_and_reflections、explore_knowledge_graph 或 get_reading_state。
+              * 复合问题按实际需求分别取证：个人划线、批注、笔记、札记或整理、复盘、出题才用 search_notes_and_reflections；跨书主题关联、知识图谱或个人概念脉络才用 explore_knowledge_graph；阅读进度用 get_reading_state。
             - HITL 提案卡片纪律：
               * 当 intentHint="DRAFT_REFLECTION" 或读者要求「整理/生成读书札记」「保存为批注」时，在查完相关笔记/原文后必须调用 propose_note_or_reflection 生成确认卡片。
               * 仅当读者明确要求「把两条笔记/概念写入图谱关联」时才调用 propose_graph_link；普通问答绝不主动调用 propose_graph_link。
@@ -495,10 +495,10 @@ public class GranularContextAssembler {
                     - 严格遵守防剧透，不提未读章节。""";
             case CHAPTER -> """
                     当前作用域【本章深度伴读 CHAPTER】：
-                    - 聚焦当前章节内容、读者在本章的划线批注与核心论点/情节转折；若是检验理解或复盘请求，可结合读者划线给出 1-2 个直击要害的问题。""";
+                    - 聚焦当前章节内容与核心论点/情节转折；若是出题或复盘请求，可结合读者划线给出 1-2 个直击要害的问题。""";
             case READ_SO_FAR -> """
                     当前作用域【已读范围伴读 READ_SO_FAR】：
-                    - 严格基于当前阅读进度之前（含本章已读部分）的章节骨架、原文与读者笔记作答；若是续读唤醒，给出清晰无剧透的前情脉络。""";
+                    - 书内问题严格基于当前阅读进度之前（含本章已读部分）的章节骨架与原文作答；若是续读唤醒，给出清晰无剧透的前情脉络。""";
             case WHOLE_BOOK -> """
                     当前作用域【整本书复盘与策展 WHOLE_BOOK】：
                     - 防剧透已关闭：可直接检索并阅读全书任意章节（含结尾与后续转折），完整回答人物全貌、情节弧光与全书结构，不受历史对话中先前防剧透态度的限制。

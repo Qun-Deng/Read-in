@@ -36,8 +36,8 @@ public class ExternalKnowledgeMcpTools {
     }
 
     @Tool(name = "lookup_wikipedia",
-            description = "Look up historical events, philosophical concepts, geographic places, or author biographies "
-                    + "on Wikipedia via MCP. NEVER use this to look up plot summaries or character fates when spoilerGuard is true.")
+            description = "需要核实时代背景、创作背景、历史语境、作者生平、思想流派或通识概念时优先查 Wikipedia 百科。"
+                    + "可查历史事件与地理信息。防剧透开启时严禁查询剧情梗概或人物命运。")
     public String lookupWikipedia(
             @ToolParam(description = "Encyclopedia search query or exact article title") String query,
             @ToolParam(required = false, description = "Optional mode: SEARCH (default) or ARTICLE") String mode,
@@ -105,8 +105,8 @@ public class ExternalKnowledgeMcpTools {
     }
 
     @Tool(name = "lookup_open_library",
-            description = "Query Open Library via MCP for book metadata, author bibliographies, editions, "
-                    + "and related reading recommendations.")
+            description = "需要核实创作背景中的出版年代、版本、作者书目或相关作品时优先查 Open Library。"
+                    + "可按书名、作者、主题或 ISBN 检索书目与延伸阅读；作者生平、时代背景与思想流派优先查百科。")
     public String lookupOpenLibrary(
             @ToolParam(description = "Book title, author name, subject, or ISBN") String query,
             @ToolParam(required = false, description = "Optional mode: BOOKS (default) or AUTHORS") String mode,
