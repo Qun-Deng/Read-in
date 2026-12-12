@@ -17,6 +17,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+/**
+ * Event-driven deterministic retrieval workflow invoked asynchronously when a reader saves a note.
+ * Collects cross-book and same-book note/passage candidates for {@code EchoRelationJudge} and
+ * {@code KnowledgeLinkWriter}; not a conversational agent.
+ */
 @Service
 public class CrossBookEchoSkill {
     private static final Logger log = LoggerFactory.getLogger(CrossBookEchoSkill.class);

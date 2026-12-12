@@ -1,6 +1,7 @@
 package com.readingagent.modules.graph.index;
 
 import com.readingagent.modules.cache.GraphVersionCache;
+import com.readingagent.modules.graph.community.GraphCommunityRefreshTrigger;
 import com.readingagent.modules.graph.concept.ConceptExtractor;
 import com.readingagent.modules.graph.concept.ConceptNormalizer;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
@@ -36,13 +37,23 @@ public class ConceptIndexer {
     private final ObjectProvider<EmbeddingClient> embeddingClient;
     private final double mergeSimilarity;
     private final GraphVersionCache graphVersionCache;
+    private final GraphCommunityRefreshTrigger communityRefreshTrigger;
 
     public ConceptIndexer(
             JdbcTemplate jdbc,
             ConceptExtractor extractor,
             ObjectProvider<EmbeddingClient> embeddingClient,
             @Value("${graph.concept.merge-similarity:0.9}") double mergeSimilarity) {
-        this(jdbc, extractor, embeddingClient, mergeSimilarity, Optional.empty());
+        this(jdbc, extractor, embeddingClient, mergeSimilarity, Optional.empty(), Optional.empty());
+    }
+
+    public ConceptIndexer(
+            JdbcTemplate jdbc,
+            ConceptExtractor extractor,
+            ObjectProvider<EmbeddingClient> embeddingClient,
+            @Value("${graph.concept.merge-similarity:0.9}") double mergeSimilarity,
+            Optional<GraphVersionCache> graphVersionCache) {
+        this(jdbc, extractor, embeddingClient, mergeSimilarity, graphVersionCache, Optional.empty());
     }
 
     @Autowired
@@ -51,12 +62,15 @@ public class ConceptIndexer {
             ConceptExtractor extractor,
             ObjectProvider<EmbeddingClient> embeddingClient,
             @Value("${graph.concept.merge-similarity:0.9}") double mergeSimilarity,
-            Optional<GraphVersionCache> graphVersionCache) {
+            Optional<GraphVersionCache> graphVersionCache,
+            Optional<GraphCommunityRefreshTrigger> communityRefreshTrigger) {
         this.jdbc = jdbc;
         this.extractor = extractor;
         this.embeddingClient = embeddingClient;
         this.mergeSimilarity = mergeSimilarity;
         this.graphVersionCache = graphVersionCache == null ? null : graphVersionCache.orElse(null);
+        this.communityRefreshTrigger = communityRefreshTrigger == null
+                ? null : communityRefreshTrigger.orElse(null);
     }
 
     record Source(long id, long userId, String text, String contentHash, boolean indexed) {
@@ -98,6 +112,9 @@ public class ConceptIndexer {
                 """, userId);
         if (graphVersionCache != null) {
             graphVersionCache.bump(userId);
+        }
+        if (communityRefreshTrigger != null) {
+            communityRefreshTrigger.recordMutation(userId);
         }
         return true;
     }

@@ -74,6 +74,12 @@ public class ReaderActionProposalTools {
         payload.put("bookId", effectiveBookId);
         if (noteId != null) {
             payload.put("noteId", noteId);
+        } else if (AgentActionProposal.SAVE_ANNOTATION.equals(normalizedMode)
+                && scope.selection() != null
+                && scope.selection().cfi() != null && !scope.selection().cfi().isBlank()
+                && scope.selection().quote() != null && !scope.selection().quote().isBlank()) {
+            payload.put("cfi", scope.selection().cfi());
+            payload.put("quote", truncate(scope.selection().quote(), 2000));
         }
         if (spineIndex != null && spineIndex >= 1) {
             payload.put("spineIndex", spineIndex);
