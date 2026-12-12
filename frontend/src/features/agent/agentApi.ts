@@ -31,6 +31,16 @@ export interface ReadingScope {
   maxChunkIndex?: number | null
   selection?: SelectionAnchor | null
   graphAnchor?: GraphAnchor | null
+  allowExternalKnowledge?: boolean
+}
+
+export interface McpServerStatus {
+  key: 'wikipedia' | 'tavily' | 'openLibrary' | string
+  label: string
+  toolName: string
+  enabled: boolean
+  connected: boolean
+  discoveredTools: number
 }
 
 export interface ReadingAgentRequest {
@@ -162,6 +172,11 @@ export interface ConfirmAgentProposalResult {
   type: AgentActionType
   resourceId: number | null
   message: string
+}
+
+export async function getMcpStatus(): Promise<McpServerStatus[]> {
+  const data = await apiRequest<McpServerStatus[]>({ method: 'GET', url: '/agent/mcp/status' })
+  return Array.isArray(data) ? data : []
 }
 
 export function confirmAgentProposal(

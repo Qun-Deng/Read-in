@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   BookOpen,
   CalendarClock,
+  Globe,
   LoaderCircle,
   MessageSquarePlus,
   Send,
@@ -18,6 +19,7 @@ import {
   BOOK_QUICK_PROMPTS,
   BOOK_SCOPE_OPTIONS,
   confirmAgentProposal,
+  getMcpStatus,
   SCOPE_LEVEL_LABELS,
   streamReadingAgent,
   type AgentActionProposal,
@@ -68,6 +70,7 @@ interface CitationDisplay {
 const queryClient = useQueryClient()
 const selectedSessionId = ref<number | null>(null)
 const selectedScope = ref<BookDrawerScopeLevel>('READ_SO_FAR')
+const allowExternalKnowledge = ref(false)
 const activeSelection = ref<SelectionAskRequest['selection'] | null>(null)
 const question = ref('')
 const pendingQuestion = ref('')
@@ -85,6 +88,24 @@ let lastRequest: ReadingAgentRequest | null = null
 let initializedSelection = false
 
 const sessions = useQuery(chatSessionsQuery(props.bookId))
+const mcpStatusQuery = useQuery({
+  queryKey: ['agent-mcp-status'],
+  queryFn: async () => {
+    try {
+      return await getMcpStatus()
+    } catch {
+      return []
+    }
+  },
+  staleTime: 60_000,
+})
+const enabledMcpServers = computed(() => (
+  (mcpStatusQuery.data.value ?? []).filter((item) => item.enabled)
+))
+const externalKnowledgeHint = computed(() => {
+  const names = enabledMcpServers.value.map((item) => item.label).join('、')
+  return names ? `允许调用外部 MCP（${names}）查询书外背景知识` : '允许联网查询书外背景知识'
+})
 const conversation = useQuery({
   queryKey: computed(() => ['chat-conversation', props.bookId, selectedSessionId.value]),
   queryFn: () => getChatConversation(props.bookId, selectedSessionId.value!),
@@ -219,6 +240,7 @@ function buildScope(
         beforeContext: selection.beforeContext ?? null,
         afterContext: selection.afterContext ?? null,
       },
+      ...(allowExternalKnowledge.value ? { allowExternalKnowledge: true } : {}),
     }
   }
   const level = scopeOverride ?? selectedScope.value
@@ -230,6 +252,7 @@ function buildScope(
     spoilerGuard: option.spoilerGuard,
     chapterFraction: props.chapterFraction ?? null,
     pageAnchorExcerpt: props.pageAnchorExcerpt ?? null,
+    ...(allowExternalKnowledge.value ? { allowExternalKnowledge: true } : {}),
   }
 }
 
@@ -776,14 +799,33 @@ onBeforeUnmount(() => active.value?.abort())
             {{ option.label }}
           </button>
         </div>
-        <span
-          v-if="effectiveSpoilerGuard"
-          class="inline-flex items-center gap-1 text-[10px] text-[#5F7F6A]"
-          data-testid="spoiler-guard-badge"
-        >
-          <ShieldCheck :size="11" aria-hidden="true" />
-          防剧透
-        </span>
+        <div class="flex items-center gap-2">
+          <button
+            v-if="enabledMcpServers.length > 0"
+            type="button"
+            role="switch"
+            :aria-checked="allowExternalKnowledge"
+            :title="externalKnowledgeHint"
+            :disabled="streaming"
+            class="focus-ring inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] transition-colors disabled:opacity-50"
+            :class="allowExternalKnowledge
+              ? 'border-[#4F6D8B] bg-[#EEF3F7] text-[#35526E]'
+              : 'border-[#E5E2DC] bg-transparent text-[#6F6C65] hover:border-[#C9C4BA]'"
+            data-testid="external-knowledge-toggle"
+            @click="allowExternalKnowledge = !allowExternalKnowledge"
+          >
+            <Globe :size="10" aria-hidden="true" />
+            联网查背景
+          </button>
+          <span
+            v-if="effectiveSpoilerGuard"
+            class="inline-flex items-center gap-1 text-[10px] text-[#5F7F6A]"
+            data-testid="spoiler-guard-badge"
+          >
+            <ShieldCheck :size="11" aria-hidden="true" />
+            防剧透
+          </span>
+        </div>
       </div>
 
       <div v-if="ready && messages.length > 0 && !streaming" class="mb-2 flex flex-wrap gap-1.5">
