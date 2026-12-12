@@ -2,7 +2,6 @@ package com.readingagent.modules.readingagent.tool;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
-import com.readingagent.modules.plan.model.dto.CreateReplanProposalRequest;
 import com.readingagent.modules.plan.replan.PlanReplanService;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry;
 import com.readingagent.modules.readingagent.model.AgentActionProposal;
@@ -75,6 +74,12 @@ public class ReaderActionProposalTools {
         payload.put("bookId", effectiveBookId);
         if (noteId != null) {
             payload.put("noteId", noteId);
+        } else if (AgentActionProposal.SAVE_ANNOTATION.equals(normalizedMode)
+                && scope.selection() != null
+                && scope.selection().cfi() != null && !scope.selection().cfi().isBlank()
+                && scope.selection().quote() != null && !scope.selection().quote().isBlank()) {
+            payload.put("cfi", scope.selection().cfi());
+            payload.put("quote", truncate(scope.selection().quote(), 2000));
         }
         if (spineIndex != null && spineIndex >= 1) {
             payload.put("spineIndex", spineIndex);
@@ -165,7 +170,7 @@ public class ReaderActionProposalTools {
                 ("reading-agent-replan:" + scope.requestId()).getBytes(StandardCharsets.UTF_8));
         return UserContext.callAs(scope.userId(), () -> {
             try {
-                var proposal = replanService.get().createManual(new CreateReplanProposalRequest(proposalRequestId));
+                var proposal = replanService.get().proposeAdjusted(proposalRequestId, targetDailyMinutes);
                 Map<String, Object> payload = new LinkedHashMap<>();
                 if (targetDailyMinutes != null && targetDailyMinutes > 0) {
                     payload.put("requestedDailyMinutes", targetDailyMinutes);

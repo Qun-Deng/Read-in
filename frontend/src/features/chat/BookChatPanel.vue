@@ -17,6 +17,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   BOOK_QUICK_PROMPTS,
   BOOK_SCOPE_OPTIONS,
+  confirmAgentProposal,
   SCOPE_LEVEL_LABELS,
   streamReadingAgent,
   type AgentActionProposal,
@@ -79,6 +80,7 @@ const scrollArea = ref<HTMLElement | null>(null)
 const messageActions = ref<Record<string, AgentActionProposal[]>>({})
 const messageCitationsMeta = ref<Record<string, CitationDisplay[]>>({})
 const proposalState = ref<Record<number, 'confirming' | 'confirmed' | 'rejected' | 'error'>>({})
+const actionCardState = ref<Record<string, { status: 'confirming' | 'confirmed' | 'rejected' | 'error'; message?: string }>>({})
 let lastRequest: ReadingAgentRequest | null = null
 let initializedSelection = false
 
@@ -482,6 +484,43 @@ async function decidePlanProposal(action: AgentActionProposal, accept: boolean):
   }
 }
 
+function isConfirmableAction(action: AgentActionProposal): boolean {
+  return (
+    action.type === 'SAVE_ANNOTATION'
+    || action.type === 'DRAFT_REFLECTION'
+    || action.type === 'GRAPH_LINK'
+  ) && Boolean(action.payload && Object.keys(action.payload).length > 0)
+}
+
+function actionCardKey(requestId: string, action: AgentActionProposal, idx: number): string {
+  return `${requestId}-${action.type}-${action.proposalId ?? idx}`
+}
+
+async function confirmActionCard(key: string, action: AgentActionProposal): Promise<void> {
+  if (!action.payload) return
+  actionCardState.value[key] = { status: 'confirming' }
+  try {
+    const result = await confirmAgentProposal(action.type, action.payload)
+    actionCardState.value[key] = { status: 'confirmed', message: result.message || '已保存' }
+    if (action.type === 'SAVE_ANNOTATION') {
+      await queryClient.invalidateQueries({ queryKey: ['book-notes', props.bookId] })
+    } else if (action.type === 'DRAFT_REFLECTION') {
+      await queryClient.invalidateQueries({ queryKey: ['book-reflections', props.bookId] })
+    } else if (action.type === 'GRAPH_LINK') {
+      await queryClient.invalidateQueries({ queryKey: ['knowledge-graph'] })
+    }
+  } catch (error) {
+    actionCardState.value[key] = {
+      status: 'error',
+      message: error instanceof ApiError ? error.message : '保存失败，请稍后重试',
+    }
+  }
+}
+
+function rejectActionCard(key: string): void {
+  actionCardState.value[key] = { status: 'rejected' }
+}
+
 onBeforeUnmount(() => active.value?.abort())
 </script>
 
@@ -611,6 +650,49 @@ onBeforeUnmount(() => active.value?.abort())
                     @click="decidePlanProposal(action, false)"
                   >
                     保留原计划
+                  </button>
+                </div>
+              </template>
+            </template>
+            <template v-else-if="isConfirmableAction(action)">
+              <p
+                v-if="actionCardState[actionCardKey(message.requestId, action, idx)]?.status === 'confirmed'"
+                class="mt-2 text-xs text-[#5F7F6A]"
+                data-testid="book-agent-proposal-confirmed"
+              >
+                {{ actionCardState[actionCardKey(message.requestId, action, idx)]?.message ?? '已保存' }}
+              </p>
+              <p
+                v-else-if="actionCardState[actionCardKey(message.requestId, action, idx)]?.status === 'rejected'"
+                class="mt-2 text-xs text-[#7A7770]"
+              >
+                已忽略此建议。
+              </p>
+              <template v-else>
+                <p
+                  v-if="actionCardState[actionCardKey(message.requestId, action, idx)]?.status === 'error'"
+                  role="alert"
+                  class="mt-1.5 text-xs text-[#8B4940]"
+                >
+                  {{ actionCardState[actionCardKey(message.requestId, action, idx)]?.message ?? '保存失败，请稍后重试' }}
+                </p>
+                <div class="mt-2.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    class="focus-ring h-7 rounded bg-[#1A1918] px-3 text-xs text-white disabled:opacity-60"
+                    :disabled="actionCardState[actionCardKey(message.requestId, action, idx)]?.status === 'confirming'"
+                    data-testid="book-agent-proposal-confirm"
+                    @click="confirmActionCard(actionCardKey(message.requestId, action, idx), action)"
+                  >
+                    {{ actionCardState[actionCardKey(message.requestId, action, idx)]?.status === 'confirming' ? '保存中…' : '确认保存' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="focus-ring h-7 rounded border border-[#D8D4CC] px-3 text-xs text-[#5F5C56]"
+                    :disabled="actionCardState[actionCardKey(message.requestId, action, idx)]?.status === 'confirming'"
+                    @click="rejectActionCard(actionCardKey(message.requestId, action, idx))"
+                  >
+                    忽略
                   </button>
                 </div>
               </template>

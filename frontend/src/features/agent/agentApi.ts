@@ -1,4 +1,5 @@
 import { postEventStream } from '@/shared/api/eventStream'
+import { apiRequest } from '@/shared/api/http'
 import type { AssistantCitation, AssistantStep } from '@/features/assistant/assistantApi'
 import { readerTimeZone } from '@/features/stats/statsApi'
 
@@ -155,6 +156,23 @@ export const SCOPE_LEVEL_LABELS: Record<ScopeLevel, string> = {
   READ_SO_FAR: '已读防剧透',
   WHOLE_BOOK: '整本书',
   LIBRARY: '全书架',
+}
+
+export interface ConfirmAgentProposalResult {
+  type: AgentActionType
+  resourceId: number | null
+  message: string
+}
+
+export function confirmAgentProposal(
+  type: AgentActionType,
+  payload: Record<string, unknown>,
+): Promise<ConfirmAgentProposalResult> {
+  return apiRequest({
+    method: 'POST',
+    url: '/agent/proposals/confirm',
+    data: { type, payload },
+  })
 }
 
 export function streamReadingAgent(

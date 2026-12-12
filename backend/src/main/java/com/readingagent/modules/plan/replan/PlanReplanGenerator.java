@@ -106,6 +106,10 @@ public class PlanReplanGenerator {
     }
 
     public Preparation prepare(ReplanTrigger trigger) {
+        return prepareAdjusted(trigger, null);
+    }
+
+    public Preparation prepareAdjusted(ReplanTrigger trigger, Integer targetDailyMinutes) {
         ReadingPlan basePlan = store.active();
         if (basePlan == null) {
             throw new BusinessException(409, "No active reading plan");
@@ -116,20 +120,26 @@ public class PlanReplanGenerator {
             throw new BusinessException(409, "The active plan has no future dates to replan");
         }
 
+        boolean explicitAdjustment = targetDailyMinutes != null;
+        int requestedFutureMinutes = explicitAdjustment
+                ? Math.max(minimumReducedDailyMinutes, Math.min(240, targetDailyMinutes))
+                : basePlan.dailyMinutes();
+
         AgentRunBudget budget = new AgentRunBudget(
                 new AgentBudgetSpec(maxSteps, maxToolCalls, timeoutMs));
         PlanAdherenceTool.Snapshot adherence = budget.call(
                 adherenceTool, new PlanAdherenceTool.Query(evaluationDate));
-        if (!adherence.hasPlan() || adherence.plannedDays() == 0) {
+        if (!explicitAdjustment && (!adherence.hasPlan() || adherence.plannedDays() == 0)) {
             throw new BusinessException(409, "No completed plan days are available for evaluation");
         }
-        if (!adherence.planId().equals(basePlan.id())
-                || !adherence.planVersion().equals(basePlan.version())) {
+        if (adherence.hasPlan()
+                && (!adherence.planId().equals(basePlan.id())
+                        || !adherence.planVersion().equals(basePlan.version()))) {
             throw new BusinessException(409, "Active plan changed during evaluation");
         }
         List<ReplanInput.BookAdjustment> adjustments =
                 adjustments(basePlan, adherence);
-        if (!requiresReplan(adherence, adjustments)) {
+        if (!explicitAdjustment && !requiresReplan(adherence, adjustments)) {
             throw new BusinessException(409, "Plan adherence does not require replanning");
         }
 
@@ -172,14 +182,16 @@ public class PlanReplanGenerator {
 
         int planningDays = Math.toIntExact(
                 ChronoUnit.DAYS.between(rescheduleFrom, basePlan.endDate()) + 1);
-        Map<Long, Integer> caps = adjustments.stream().collect(
-                java.util.stream.Collectors.toMap(
-                        ReplanInput.BookAdjustment::bookId,
-                        ReplanInput.BookAdjustment::futureDailyMinuteCap));
+        Map<Long, Integer> caps = explicitAdjustment
+                ? Map.of()
+                : adjustments.stream().collect(
+                        java.util.stream.Collectors.toMap(
+                                ReplanInput.BookAdjustment::bookId,
+                                ReplanInput.BookAdjustment::futureDailyMinuteCap));
         PlanDraft future = allocator.allocate(
                 rescheduleFrom,
                 planningDays,
-                basePlan.dailyMinutes(),
+                requestedFutureMinutes,
                 normalized,
                 rankedBooks,
                 outline.chaptersTruncated() || candidates.stream()
@@ -196,8 +208,19 @@ public class PlanReplanGenerator {
             throw new BusinessException(409, "Replanning did not produce any future changes");
         }
 
+        int maxPreservedDayMinutes = preserved.stream()
+                .collect(java.util.stream.Collectors.groupingBy(
+                        PlanDraft.Item::scheduledDate,
+                        java.util.stream.Collectors.summingInt(PlanDraft.Item::plannedMinutes)))
+                .values().stream()
+                .mapToInt(Integer::intValue)
+                .max()
+                .orElse(0);
+        int draftDailyMinutes = Math.max(requestedFutureMinutes, maxPreservedDayMinutes);
+
         String dedupKey = dedupKey(
-                basePlan, adherence, evaluationDate, rescheduleFrom, adjustments, diff);
+                basePlan, adherence, evaluationDate, rescheduleFrom, adjustments, diff,
+                explicitAdjustment ? requestedFutureMinutes : null);
         ReplanInput input = new ReplanInput(
                 basePlan.id(),
                 basePlan.version(),
@@ -216,7 +239,7 @@ public class PlanReplanGenerator {
         PlanDraft fullDraft = new PlanDraft(
                 basePlan.startDate(),
                 basePlan.endDate(),
-                basePlan.dailyMinutes(),
+                draftDailyMinutes,
                 future.estimatedCharsPerMinute(),
                 true,
                 future.overCapacity(),
@@ -228,7 +251,7 @@ public class PlanReplanGenerator {
                 ChronoUnit.DAYS.between(basePlan.startDate(), basePlan.endDate()) + 1);
         validator.validate(
                 new com.readingagent.modules.plan.model.InitialPlanInput(
-                        basePlan.startDate(), totalDays, basePlan.dailyMinutes(),
+                        basePlan.startDate(), totalDays, draftDailyMinutes,
                         List.copyOf(selectedBookIds)),
                 fullDraft);
         budget.step();
@@ -353,7 +376,8 @@ public class PlanReplanGenerator {
             LocalDate evaluationDate,
             LocalDate rescheduleFrom,
             List<ReplanInput.BookAdjustment> adjustments,
-            PlanDraftDiff diff) {
+            PlanDraftDiff diff,
+            Integer targetDailyMinutes) {
         StringBuilder source = new StringBuilder()
                 .append(plan.id()).append(':')
                 .append(plan.version()).append(':')
@@ -364,6 +388,9 @@ public class PlanReplanGenerator {
                 .append(diff.addedItemCount()).append(':')
                 .append(diff.removedItemCount()).append(':')
                 .append(diff.modifiedItemCount());
+        if (targetDailyMinutes != null) {
+            source.append(":target=").append(targetDailyMinutes);
+        }
         adjustments.stream()
                 .sorted(Comparator.comparingLong(ReplanInput.BookAdjustment::bookId))
                 .forEach(adjustment -> source.append(':')

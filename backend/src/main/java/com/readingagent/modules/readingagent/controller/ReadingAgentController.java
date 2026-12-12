@@ -1,9 +1,13 @@
 package com.readingagent.modules.readingagent.controller;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.result.Result;
 import com.readingagent.common.security.AiRateLimiter;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.readingagent.model.ConfirmAgentProposalRequest;
+import com.readingagent.modules.readingagent.model.ConfirmAgentProposalResponseVO;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
+import com.readingagent.modules.readingagent.service.AgentActionProposalService;
 import com.readingagent.modules.readingagent.service.ReadingAgentStreamService;
 import jakarta.validation.Valid;
 import java.time.DateTimeException;
@@ -20,22 +24,26 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
- * Unified Reading Agent endpoint handling all four reading granularities
- * ({@code SELECTION}, {@code CHAPTER}, {@code READ_SO_FAR}, {@code WHOLE_BOOK}, {@code LIBRARY}).
+ * Unified Reading Agent endpoint handling all reading granularities
+ * ({@code SELECTION}, {@code CHAPTER}, {@code READ_SO_FAR}, {@code WHOLE_BOOK}, {@code LIBRARY})
+ * and Human-in-the-Loop proposal confirmation.
  */
 @RestController
 @RequestMapping("/api/agent")
 public class ReadingAgentController {
     private final ReadingAgentStreamService streamService;
+    private final Optional<AgentActionProposalService> proposalService;
     private final Optional<AiRateLimiter> rateLimiter;
     private final ZoneId defaultZone;
 
     @Autowired
     public ReadingAgentController(
             ReadingAgentStreamService streamService,
+            Optional<AgentActionProposalService> proposalService,
             Optional<AiRateLimiter> rateLimiter,
             @Value("${reading.default-zone:Asia/Shanghai}") String defaultZone) {
         this.streamService = streamService;
+        this.proposalService = proposalService == null ? Optional.empty() : proposalService;
         this.rateLimiter = rateLimiter == null ? Optional.empty() : rateLimiter;
         this.defaultZone = ZoneId.of(defaultZone);
     }
@@ -58,6 +66,14 @@ public class ReadingAgentController {
             permit.close();
             throw exception;
         }
+    }
+
+    @PostMapping("/proposals/confirm")
+    public Result<ConfirmAgentProposalResponseVO> confirmProposal(
+            @Valid @RequestBody ConfirmAgentProposalRequest request) {
+        AgentActionProposalService service = proposalService.orElseThrow(
+                () -> new BusinessException(503, "Proposal confirmation service is unavailable"));
+        return Result.success(service.confirm(request));
     }
 
     private ZoneId resolveZone(String tz) {
