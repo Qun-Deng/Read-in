@@ -7,7 +7,7 @@ import { ApiError } from '@/shared/api/api-error'
 
 import type { BookNote } from '@/features/note/noteApi'
 import { deleteNote, updateNote } from '@/features/note/noteApi'
-import { HIGHLIGHT_OPTIONS } from '@/features/note/highlightOptions'
+import { HIGHLIGHT_OPTIONS, highlightAccent } from '@/features/note/highlightOptions'
 import NoteLinks from '@/features/graph/NoteLinks.vue'
 import type { HighlightColor } from '../engine/EpubEngine'
 
@@ -38,6 +38,13 @@ watch(() => props.note, (note) => {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && !deleteOpen.value) emit('close')
+}
+
+function handleNoteKeydown(event: KeyboardEvent): void {
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault()
+    void save()
+  }
 }
 
 async function save(): Promise<void> {
@@ -79,8 +86,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
-  <div class="fixed inset-0 z-50 grid place-items-center bg-[#1A1918]/20 px-6" @mousedown.self="emit('close')">
-    <section role="dialog" aria-modal="true" aria-label="编辑划线笔记" class="w-full max-w-[430px] rounded border border-[#D8D4CC] bg-[#FCFBF9] p-6 text-[#1A1918]">
+  <div class="fixed inset-0 z-50 grid place-items-center bg-[#1A1918]/25 px-6 backdrop-blur-[1px]" @mousedown.self="emit('close')">
+    <section role="dialog" aria-modal="true" aria-label="编辑划线笔记" class="readin-popover-enter w-full max-w-[430px] rounded-xl border border-[#DDD7CC] bg-[#FCFBF9] p-6 text-[#1A1918] shadow-[0_16px_40px_rgba(26,25,24,0.14)]">
       <div class="flex items-start justify-between gap-4">
         <div>
           <p class="text-[10px] tracking-[0.16em] text-[#8C8881]">HIGHLIGHT</p>
@@ -91,7 +98,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
         </button>
       </div>
 
-      <blockquote class="mt-5 border-l-2 border-[#D8D4CC] pl-3 font-serif text-sm leading-6 text-[#5F5C56]">
+      <blockquote
+        class="mt-5 border-l-2 pl-3 font-serif text-sm leading-6 text-[#5F5C56] transition-colors"
+        :style="{ borderLeftColor: highlightAccent(selectedColor) }"
+      >
         {{ note.quoteText }}
       </blockquote>
 
@@ -100,12 +110,17 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
           v-for="color in HIGHLIGHT_OPTIONS"
           :key="color.value"
           type="button"
-          class="focus-ring grid size-8 place-items-center rounded-full hover:bg-[#F3F1EC]"
+          class="group focus-ring grid size-8 place-items-center rounded-full transition-colors hover:bg-[#F3F1EC]"
           :aria-label="color.label"
+          :title="color.label"
           :aria-pressed="selectedColor === color.value"
           @click="selectedColor = color.value"
         >
-          <span class="size-4 rounded-full border border-black/10" :style="{ backgroundColor: color.swatch }" />
+          <span
+            class="size-4 rounded-full border border-black/10 transition-transform duration-150 group-hover:scale-110"
+            :class="selectedColor === color.value ? 'scale-110 ring-2 ring-[#B8894A] ring-offset-2 ring-offset-[#FCFBF9]' : ''"
+            :style="{ backgroundColor: color.swatch }"
+          />
         </button>
         <span class="ml-auto text-[10px] text-[#8C8881]">{{ note.chapterTitle }}</span>
       </div>
@@ -114,8 +129,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
         v-model="noteContent"
         rows="4"
         maxlength="10000"
-        class="focus-ring mt-4 block w-full resize-none rounded border border-[#E5E2DC] bg-transparent p-3 text-xs leading-5 outline-none placeholder:text-[#9A968F]"
-        placeholder="写下你的想法"
+        class="focus-ring mt-4 block w-full resize-none rounded-lg border border-[#E5E2DC] bg-white/80 p-3 text-xs leading-5 outline-none placeholder:text-[#9A968F]"
+        placeholder="写下你的想法（Ctrl / ⌘ + Enter 保存）"
+        @keydown="handleNoteKeydown"
       />
       <p v-if="errorMessage" role="alert" class="mt-2 text-xs text-[#8B4940]">{{ errorMessage }}</p>
 

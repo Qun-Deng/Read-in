@@ -4,13 +4,18 @@ export const HIGHLIGHT_OPTIONS: {
   value: HighlightColor
   label: string
   swatch: string
+  accent: string
 }[] = [
-  { value: 'YELLOW', label: '核心观点', swatch: '#EAC54F' },
-  { value: 'BLUE', label: '概念定义', swatch: '#689BD0' },
-  { value: 'GREEN', label: '实践方法', swatch: '#6CB280' },
-  { value: 'RED', label: '存疑 / 反驳', swatch: '#D86C6C' },
+  { value: 'YELLOW', label: '核心观点', swatch: '#E8BE4A', accent: '#C49524' },
+  { value: 'BLUE', label: '概念定义', swatch: '#5E92C6', accent: '#3F72A6' },
+  { value: 'GREEN', label: '实践方法', swatch: '#5FA876', accent: '#3F8657' },
+  { value: 'RED', label: '存疑 / 反驳', swatch: '#D46A62', accent: '#B44B43' },
 ]
 
 export function highlightSwatch(color: HighlightColor): string {
-  return HIGHLIGHT_OPTIONS.find((option) => option.value === color)?.swatch ?? '#EAC54F'
+  return HIGHLIGHT_OPTIONS.find((option) => option.value === color)?.swatch ?? '#E8BE4A'
+}
+
+export function highlightAccent(color: HighlightColor): string {
+  return HIGHLIGHT_OPTIONS.find((option) => option.value === color)?.accent ?? '#C49524'
 }

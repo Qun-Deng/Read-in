@@ -295,9 +295,11 @@ function retry(): void {
     <svg class="readin-hl-gradients pointer-events-none absolute size-0" aria-hidden="true" focusable="false">
       <defs>
         <linearGradient v-for="color in highlightGradientIds" :id="color" :key="color" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0.4" stop-opacity="0" />
-          <stop offset="0.4" />
-          <stop offset="1" />
+          <stop offset="0.06" stop-opacity="0" />
+          <stop offset="0.22" stop-opacity="0.24" />
+          <stop offset="0.82" stop-opacity="0.42" />
+          <stop offset="0.88" stop-opacity="0.82" />
+          <stop offset="1" stop-opacity="0.92" />
         </linearGradient>
       </defs>
     </svg>
@@ -404,8 +406,10 @@ function retry(): void {
       :page-anchor-excerpt="location.pageAnchorExcerpt"
       :selection-ask="pendingSelectionAsk"
       :parse-status="parseStatus"
+      :parse-retrying="parsePolling.retrying.value"
       @close="closeCompanion"
       @consume-selection-ask="pendingSelectionAsk = null"
+      @retry-parse="parsePolling.retry()"
       @jump="jumpToSpine"
       @jump-cfi="jumpToCfiFromCompanion"
     />

@@ -17,10 +17,10 @@ const DEFAULT_OPEN_TIMEOUT_MS = 20_000
 const FONT_ASSET_PATTERN = /\.(?:ttf|otf|woff2?|eot)(?:$|[?#])/i
 
 export const HIGHLIGHT_COLORS: Record<HighlightColor, string> = {
-  YELLOW: 'rgba(234, 197, 79, 0.35)',
-  BLUE: 'rgba(104, 155, 208, 0.30)',
-  GREEN: 'rgba(108, 178, 128, 0.30)',
-  RED: 'rgba(216, 108, 108, 0.30)',
+  YELLOW: 'rgba(232, 190, 74, 0.36)',
+  BLUE: 'rgba(94, 146, 198, 0.30)',
+  GREEN: 'rgba(95, 168, 118, 0.30)',
+  RED: 'rgba(212, 106, 98, 0.30)',
 }
 
 export interface RelocateEvent {
@@ -341,12 +341,12 @@ export class EpubEngine {
       ? selection.getRangeAt(0)
       : null
     const range = selectedRange ?? contents.range(cfiRange)
-    const quoteText = range.toString().trim()
+    const quoteText = range.toString().replace(/\u00A0/g, ' ').trim()
     if (!quoteText) return
     const resolvedCfiRange = selectedRange ? contents.cfiFromRange(range) : cfiRange
     const { beforeContext, afterContext } = extractSurroundingContext(contents.document, range)
 
-    const selectionRect = range.getBoundingClientRect()
+    const selectionRect = computeSelectionAnchorRect(range)
     const frameElement = contents.document.defaultView?.frameElement
     const frameRect = frameElement instanceof Element ? frameElement.getBoundingClientRect() : null
     const event: SelectionEvent = {
@@ -402,7 +402,9 @@ export class EpubEngine {
     }
   }
 
-  private readonly handleContentPointerDown = (): void => {
+  private readonly handleContentPointerDown = (event: PointerEvent): void => {
+    // Only primary-button taps/drags inside the book page dismiss the open selection toolbar.
+    if (event.button !== 0) return
     for (const callback of this.contentPointerCallbacks) callback()
   }
 
@@ -433,9 +435,9 @@ export class EpubEngine {
   }
 
   private registerThemes(rendition: Rendition): void {
-    rendition.themes.register('paper', themeStyles('#FCFBF9', '#2C2A28', '#1A1918'))
-    rendition.themes.register('antique', themeStyles('#F3F1EC', '#2C2A28', '#1A1918'))
-    rendition.themes.register('night', themeStyles('#18181B', '#E8E4DB', '#F3F1EC'))
+    rendition.themes.register('paper', themeStyles('#FCFBF9', '#2C2A28', '#1A1918', 'rgba(232, 190, 74, 0.34)', 'inherit'))
+    rendition.themes.register('antique', themeStyles('#F3F1EC', '#2C2A28', '#1A1918', 'rgba(218, 174, 62, 0.36)', 'inherit'))
+    rendition.themes.register('night', themeStyles('#18181B', '#E8E4DB', '#F3F1EC', 'rgba(184, 137, 74, 0.42)', '#FCFBF9'))
     rendition.themes.select(this.theme)
   }
 
@@ -445,7 +447,64 @@ export class EpubEngine {
   }
 }
 
-function themeStyles(background: string, foreground: string, heading: string) {
+export interface SelectionAnchorRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/**
+ * Computes a tight anchor box for the selection popover.
+ * Using `getClientRects()` avoids spanning across both pages in two-column spread mode and anchors
+ * horizontally to the first line of the selection while preserving the column's full vertical height.
+ */
+export function computeSelectionAnchorRect(range: Range): SelectionAnchorRect {
+  const rawRects = typeof range.getClientRects === 'function'
+    ? Array.from(range.getClientRects())
+    : []
+  const visible = rawRects.filter((rect) => rect.width > 0.5 && rect.height > 0.5)
+  if (visible.length === 0) {
+    const fallback = range.getBoundingClientRect()
+    return {
+      left: fallback.left,
+      top: fallback.top,
+      width: fallback.width,
+      height: fallback.height,
+    }
+  }
+  const first = visible[0]!
+  // Keep rects belonging to the same visual column as the selection start (prevents cross-spread jumps).
+  const columnGapThreshold = 80
+  let colMinLeft = first.left
+  let colMaxRight = first.right
+  let minTop = first.top
+  let maxBottom = first.bottom
+  for (let i = 1; i < visible.length; i++) {
+    const rect = visible[i]!
+    const horizontallyNear = rect.left <= colMaxRight + columnGapThreshold
+      && rect.right >= colMinLeft - columnGapThreshold
+    if (!horizontallyNear) continue
+    colMinLeft = Math.min(colMinLeft, rect.left)
+    colMaxRight = Math.max(colMaxRight, rect.right)
+    minTop = Math.min(minTop, rect.top)
+    maxBottom = Math.max(maxBottom, rect.bottom)
+  }
+  return {
+    left: first.left,
+    top: minTop,
+    width: first.width,
+    height: Math.max(first.height, maxBottom - minTop),
+  }
+}
+
+function themeStyles(
+  background: string,
+  foreground: string,
+  heading: string,
+  selectionBg: string,
+  selectionColor: string,
+) {
   return {
     body: {
       background,
@@ -453,10 +512,16 @@ function themeStyles(background: string, foreground: string, heading: string) {
       'line-height': '1.9',
       'font-family': '"Newsreader Variable", "Noto Serif SC", "Songti SC", serif',
       padding: '0 3%',
+      '-webkit-font-smoothing': 'antialiased',
+      'user-select': 'text',
     },
     p: { 'margin-bottom': '1.1em' },
     'h1, h2, h3': { color: heading },
     a: { color: foreground },
+    '::selection': {
+      background: selectionBg,
+      color: selectionColor,
+    },
   }
 }
 
