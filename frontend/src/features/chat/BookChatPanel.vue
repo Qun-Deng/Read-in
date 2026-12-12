@@ -18,8 +18,8 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import {
-  BOOK_QUICK_PROMPTS,
   BOOK_SCOPE_OPTIONS,
+  bookQuickPromptsForScope,
   confirmAgentProposal,
   getMcpStatus,
   SCOPE_LEVEL_LABELS,
@@ -168,6 +168,7 @@ const canSend = computed(() => (
 const activeScopeOption = computed(() => (
   BOOK_SCOPE_OPTIONS.find((item) => item.value === selectedScope.value) ?? BOOK_SCOPE_OPTIONS[0]!
 ))
+const quickPrompts = computed(() => bookQuickPromptsForScope(selectedScope.value))
 const effectiveSpoilerGuard = computed(() => (
   activeSelection.value
     ? selectedScope.value !== 'WHOLE_BOOK'
@@ -539,9 +540,8 @@ function submit(): void {
 
 function triggerQuickPrompt(chip: QuickPromptChip): void {
   if (!ready.value || streaming.value || hasUnresolvedRequest.value) return
-  const keepCurrentScope = selectedScope.value === 'WHOLE_BOOK' || selectedScope.value === 'CHAPTER'
-  const targetScope = keepCurrentScope ? selectedScope.value : (chip.recommendedScope ?? selectedScope.value)
-  selectedScope.value = targetScope
+  // The prompt text follows the selected scope; never silently change the reader's range.
+  const targetScope = selectedScope.value
   activeSelection.value = null
   lastRequest = buildRequest(chip.question, chip.intentHint, null, targetScope)
   void runStream(lastRequest)
@@ -690,7 +690,7 @@ onBeforeUnmount(() => active.value?.abort())
           <p class="mt-1.5 text-xs text-[#8C8881]">{{ scopeEmptyHint }}</p>
           <div v-if="ready" class="mt-5 grid grid-cols-2 gap-2" data-testid="book-quick-prompts">
             <button
-              v-for="chip in BOOK_QUICK_PROMPTS"
+              v-for="chip in quickPrompts"
               :key="chip.id"
               type="button"
               class="focus-ring rounded border border-[#E5E2DC] bg-[#FCFBF9] px-3 py-2 text-left text-xs text-[#3F3D39] transition-colors hover:border-[#B8894A] hover:bg-[#FBF6EC]"
@@ -963,7 +963,7 @@ onBeforeUnmount(() => active.value?.abort())
 
       <div v-if="ready && messages.length > 0 && !streaming" class="mb-2 flex flex-wrap gap-1.5">
         <button
-          v-for="chip in BOOK_QUICK_PROMPTS"
+          v-for="chip in quickPrompts"
           :key="chip.id"
           type="button"
           class="focus-ring rounded border border-[#EFECE6] bg-[#F7F5F0] px-2 py-0.5 text-[11px] text-[#5F5C56] hover:border-[#B8894A] hover:text-[#1A1918]"
