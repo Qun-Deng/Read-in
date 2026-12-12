@@ -299,9 +299,8 @@ public class ReadingAgentStreamService {
                 case "explore_knowledge_graph" -> "知识图谱";
                 case "get_reading_state" -> "阅读进度";
                 case "propose_note_or_reflection", "propose_graph_link", "propose_plan_adjustment" -> "生成建议";
-                case "lookup_wikipedia" -> "百科背景";
+                case "search_web" -> "联网搜索";
                 case "search_web_background" -> "联网背景";
-                case "lookup_open_library" -> "书目信息";
                 default -> "辅助检索";
             };
         }

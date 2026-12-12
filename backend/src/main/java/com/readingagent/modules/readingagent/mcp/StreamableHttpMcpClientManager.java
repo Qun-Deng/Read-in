@@ -21,7 +21,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Lazy, fault-isolated Streamable HTTP MCP client manager for Wikipedia, Tavily Remote, and Open Library.
+ * Lazy, fault-isolated Streamable HTTP MCP client manager for Open WebSearch and Tavily Remote.
  *
  * <p>Connections are established lazily on first tool call so unstarted sidecars or missing optional keys
  * never prevent Spring Boot from starting. Stale remote sessions trigger a single clean reconnect.

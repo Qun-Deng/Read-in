@@ -73,7 +73,7 @@ class ReadingAgentEngineTest {
         verify(model, times(2)).call(prompts.capture());
         Prompt background = prompts.getAllValues().getFirst();
         Prompt mixed = prompts.getAllValues().getLast();
-        assertThat(background.getUserMessage().getText()).contains("<turn_hint>", "lookup_wikipedia");
+        assertThat(background.getUserMessage().getText()).contains("<turn_hint>", "search_web");
         assertThat(mixed.getUserMessage().getText()).doesNotContain("<turn_hint>");
         assertThat(background.getSystemMessage().getText()).isEqualTo(mixed.getSystemMessage().getText())
                 .doesNotContain("<turn_hint>");
@@ -254,8 +254,8 @@ class ReadingAgentEngineTest {
                 "3", "function", "explore_knowledge_graph", "{}")))
                 .isEqualTo("浏览知识图谱");
         assertThat(ReadingAgentEngine.describeToolCall(new ToolCall(
-                "4", "function", "lookup_wikipedia", "{\"query\":\"阿尔及利亚殖民史\"}")))
-                .isEqualTo("查询百科「阿尔及利亚殖民史」");
+                "4", "function", "search_web", "{\"query\":\"阿尔及利亚殖民史\"}")))
+                .isEqualTo("联网搜索「阿尔及利亚殖民史」");
     }
 
     private ReadingAgentEngine buildEngine(ChatModel chatModel, RagRetrievalService rag, JdbcTemplate jdbc) {

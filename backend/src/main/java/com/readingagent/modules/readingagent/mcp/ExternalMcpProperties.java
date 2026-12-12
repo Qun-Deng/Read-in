@@ -11,9 +11,8 @@ import org.springframework.stereotype.Component;
 public class ExternalMcpProperties {
     private boolean enabled = false;
     private long requestTimeoutMs = 12_000L;
-    private ServerSpec wikipedia = new ServerSpec(true, "http://localhost:3010", "/mcp", "");
+    private ServerSpec webSearch = new ServerSpec(true, "http://localhost:3000", "/mcp", "");
     private ServerSpec tavily = new ServerSpec(true, "https://mcp.tavily.com", "/mcp/", "");
-    private ServerSpec openLibrary = new ServerSpec(true, "http://localhost:3011", "/mcp", "");
 
     public boolean isEnabled() {
         return enabled;
@@ -31,12 +30,12 @@ public class ExternalMcpProperties {
         this.requestTimeoutMs = requestTimeoutMs > 0 ? requestTimeoutMs : 12_000L;
     }
 
-    public ServerSpec getWikipedia() {
-        return wikipedia;
+    public ServerSpec getWebSearch() {
+        return webSearch;
     }
 
-    public void setWikipedia(ServerSpec wikipedia) {
-        this.wikipedia = wikipedia;
+    public void setWebSearch(ServerSpec webSearch) {
+        this.webSearch = webSearch;
     }
 
     public ServerSpec getTavily() {
@@ -47,19 +46,10 @@ public class ExternalMcpProperties {
         this.tavily = tavily;
     }
 
-    public ServerSpec getOpenLibrary() {
-        return openLibrary;
-    }
-
-    public void setOpenLibrary(ServerSpec openLibrary) {
-        this.openLibrary = openLibrary;
-    }
-
     public ServerSpec spec(McpServerKey key) {
         return switch (key) {
-            case WIKIPEDIA -> wikipedia;
+            case WEB_SEARCH -> webSearch;
             case TAVILY -> tavily;
-            case OPEN_LIBRARY -> openLibrary;
         };
     }
 

@@ -24,9 +24,8 @@ const TOOL_NAME_LABELS: Record<string, string> = {
   propose_note_or_reflection: '起草笔记建议',
   propose_graph_link: '生成图谱关联',
   propose_plan_adjustment: '调整阅读计划',
-  lookup_wikipedia: '查询百科背景',
   search_web_background: '联网查背景',
-  lookup_open_library: '查询书目信息',
+  search_web: '联网搜索',
 }
 
 function humanizeText(raw?: string): string {

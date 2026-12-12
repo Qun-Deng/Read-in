@@ -57,7 +57,7 @@ public class GranularContextAssembler {
             工具调用决策原则：
             - 严格按需选工具，1 轮拿到足够依据就立即停止调用，避免无意义的多轮空转：
               * 简单寒暄/致谢：0 工具，直接作答。
-              * 纯背景、作者生平、通识概念或纯剧情问题：严禁查询个人笔记或图谱。背景与通识可直接回答；若外部工具可用，可优先用 lookup_wikipedia（百科）或 lookup_open_library（书目）核实一次。
+              * 纯背景、作者生平、通识概念或纯剧情问题：严禁查询个人笔记或图谱。背景与通识可直接回答；若外部工具可用，可优先用 search_web 联网核实一次，Tavily 仅作补充。
               * 书中人物/情节/原文核对：调用 search_passages（查某人某词首次出现用 mode='FIRST_MENTION'）、read_chapter 或 get_book_outline。
               * 复合问题按实际需求分别取证：个人划线、批注、笔记、札记或整理、复盘、出题才用 search_notes_and_reflections；跨书主题关联、知识图谱或个人概念脉络才用 explore_knowledge_graph；阅读进度用 get_reading_state。
             - HITL 提案卡片纪律：
