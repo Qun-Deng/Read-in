@@ -1,6 +1,7 @@
 package com.readingagent.modules.readingagent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.modules.agent.graph.StepTrace;
 import com.readingagent.modules.assistant.tool.ConceptGraphTool;
 import com.readingagent.modules.assistant.tool.LibraryNoteSearchTool;
 import com.readingagent.modules.assistant.tool.ReadingOverviewTool;
@@ -21,6 +22,7 @@ import com.readingagent.modules.retrieval.digest.ChapterDigestService;
 import com.readingagent.modules.retrieval.service.LibraryPassageRetrievalService;
 import com.readingagent.modules.retrieval.service.ReadingPositionResolver;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -41,11 +44,13 @@ import reactor.core.publisher.Flux;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class ReadingAgentEngineTest {
@@ -78,6 +83,39 @@ class ReadingAgentEngineTest {
                 .containsExactlyElementsOf(mixedTools.stream().map(ToolCallback::getToolDefinition).toList());
         assertThat(backgroundTools).extracting(tool -> tool.getToolDefinition().name())
                 .contains("search_notes_and_reflections", "explore_knowledge_graph");
+    }
+
+    @Test
+    void emptyBookReturnsAToolResponseWithoutQueryingNotesOrEmittingAStep() {
+        ChatModel model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(
+                toolCallResponse(List.of(new ToolCall("notes-1", "function", "search_notes_and_reflections", "{}"))),
+                textResponse("本书还没有笔记。"));
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ReadingAgentEngine engine = buildEngine(model, mock(RagRetrievalService.class), jdbc);
+        ResolvedScope scope = new ResolvedScope(
+                1L, ScopeLevel.CHAPTER, 10L, "局外人", 2, true, 10, null, null,
+                ZoneId.of("Asia/Shanghai"), UUID.randomUUID(), false, 0L);
+        var request = new ReadingAgentRequest(null, scope.requestId(), "我的笔记有哪些？", null, null);
+        List<StepTrace> emitted = new ArrayList<>();
+
+        var result = engine.execute(scope, 100L, request, List.of(), emitted::add);
+
+        ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
+        verify(model, times(2)).call(prompts.capture());
+        assertThat(prompts.getAllValues().getFirst().getUserMessage().getText())
+                .contains("bookNotes=\"0\"", "本书暂无个人划线，无需查个人笔记");
+        var reply = (ToolResponseMessage) prompts.getValue().getLastUserOrToolResponseMessage();
+        assertThat(reply.getResponses()).singleElement().satisfies(response -> {
+            assertThat(response.id()).isEqualTo("notes-1");
+            assertThat(response.responseData()).contains("无需重试");
+        });
+        verify(jdbc).queryForList(contains("reader_memory_briefs"), eq(String.class), eq(1L));
+        verifyNoMoreInteractions(jdbc);
+        assertThat(result.toolCalls()).isZero();
+        assertThat(result.registry().evidenceCount()).isZero();
+        assertThat(emitted).extracting(StepTrace::nodeName).containsExactly("resolve_scope", "hydrate_context");
+        assertThat(result.tokenStream().blockFirst()).isEqualTo("本书还没有笔记。");
     }
 
     @Test

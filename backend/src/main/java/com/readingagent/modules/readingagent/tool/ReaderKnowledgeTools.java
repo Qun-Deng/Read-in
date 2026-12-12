@@ -26,6 +26,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class ReaderKnowledgeTools {
+    public static final String SEARCH_NOTES = "search_notes_and_reflections";
     private final LibraryNoteSearchTool libraryNoteSearchTool;
     private final ConceptGraphTool conceptGraphTool;
     private final ReadingOverviewTool readingOverviewTool;
@@ -42,7 +43,7 @@ public class ReaderKnowledgeTools {
         this.jdbc = jdbc;
     }
 
-    @Tool(name = "search_notes_and_reflections",
+    @Tool(name = SEARCH_NOTES,
             description = "严禁用于纯时代背景、作者生平、通识概念或剧情问题。仅当读者明确提及自己的划线、批注、笔记、札记，"
                     + "或要求整理札记、复盘、出题时调用。bookNotes=0 时不要调用。"
                     + "按关键词查个人记录；在单书范围或指定 bookId 时可留空 query 列出该书的划线与札记。")
@@ -54,6 +55,9 @@ public class ReaderKnowledgeTools {
             @ToolParam(required = false, description = "Max items between 1 and 12") Integer limit,
             ToolContext toolContext) {
         ResolvedScope scope = AgentToolContextKeys.requireScope(toolContext);
+        if (scope.hasNoBookNotes()) {
+            return "本书暂无个人划线、批注或札记，无需重试。";
+        }
         EvidenceRegistry registry = AgentToolContextKeys.requireRegistry(toolContext);
         Long effectiveBookId = AgentToolContextKeys.enforceBookId(scope, bookId);
         int boundedLimit = limit == null ? 8 : Math.max(1, Math.min(limit, 12));
