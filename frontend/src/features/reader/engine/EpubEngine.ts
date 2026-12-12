@@ -76,6 +76,7 @@ export class EpubEngine {
   private tocIndices: Record<string, number> = {}
   private reflowFrame: number | undefined
   private reflowing = false
+  private progressSuppressed = false
   private destroyed = false
   private theme: ReaderTheme = 'paper'
   private fontPx = 18
@@ -146,16 +147,19 @@ export class EpubEngine {
 
   async next(): Promise<void> {
     this.cancelReflow()
+    this.progressSuppressed = false
     await this.rendition?.next()
   }
 
   async prev(): Promise<void> {
     this.cancelReflow()
+    this.progressSuppressed = false
     await this.rendition?.prev()
   }
 
   async goTo(target: string): Promise<void> {
     this.cancelReflow()
+    this.progressSuppressed = false
     await this.rendition?.display(target)
   }
 
@@ -192,6 +196,9 @@ export class EpubEngine {
     if (this.fontPx === next) return
     this.fontPx = next
     this.rendition?.themes.fontSize(`${next}px`)
+    // epub.js emits relocated more than once while a font reflow settles. Keep
+    // marking those events as layout-only until the reader navigates again.
+    this.progressSuppressed = Boolean(this.rendition && this.lastLocation)
     if (this.lastLocation && this.baseIndex !== undefined) {
       this.publishLocation(this.lastLocation, true)
     }
@@ -282,6 +289,7 @@ export class EpubEngine {
   destroy(): void {
     this.destroyed = true
     this.cancelReflow()
+    this.progressSuppressed = false
     this.lastLocation = null
     this.baseIndex = undefined
     this.baseTotal = 0
@@ -415,11 +423,14 @@ export class EpubEngine {
       chapterTotalPages: displayed.total,
       chapterFraction: Math.round((displayed.page / displayed.total) * 1000) / 1000,
     } : {}
-    if (this.reflowing && this.lastLocation?.spineIndex === location.start.index + 1) {
+    const anchor = this.lastLocation
+    const sameSpine = anchor?.spineIndex === location.start.index + 1
+    if ((this.reflowing || this.progressSuppressed) && anchor && sameSpine) {
       if (this.reflowFrame === undefined) this.reflowing = false
-      this.publishLocation({ ...this.lastLocation, ...chapter }, true)
+      this.publishLocation({ ...anchor, ...chapter }, true)
       return
     }
+    if (!sameSpine) this.progressSuppressed = false
     this.cancelReflow()
     const pageAnchorExcerpt = this.extractPageAnchorExcerpt(cfi)
     this.publishLocation({

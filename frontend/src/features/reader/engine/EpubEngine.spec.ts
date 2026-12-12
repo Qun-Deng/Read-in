@@ -242,6 +242,35 @@ describe('EpubEngine.open', () => {
     }
   })
 
+  it('keeps every settle relocate after a font change layout-only until the reader turns a page', async () => {
+    const { book, listeners } = createMockBook()
+    epubFactory.mockReturnValue(book)
+    const engine = new EpubEngine()
+    const relocate = vi.fn()
+    engine.onRelocate(relocate)
+    await engine.open(new ArrayBuffer(8), document.createElement('div'))
+    const start = { index: 1, href: 'chapter-2.xhtml', displayed: { page: 2, total: 9 } }
+    listeners.get('relocated')?.({ start: { ...start, cfi: 'old', percentage: 0.42 } })
+    vi.useFakeTimers()
+    try {
+      engine.setFontSize(20)
+      vi.advanceTimersToNextFrame()
+      // epub.js reports the page-start CFI and then a settled one a moment later.
+      listeners.get('relocated')?.({ start: { ...start, cfi: 'page-start', displayed: { page: 3, total: 10 } } })
+      listeners.get('relocated')?.({ start: { ...start, cfi: 'settled', displayed: { page: 3, total: 10 } } })
+      const layoutEvents = relocate.mock.calls.slice(1).map(([event]) => event)
+      expect(layoutEvents).toHaveLength(2)
+      expect(layoutEvents.every(event => event.layoutOnly)).toBe(true)
+      expect(layoutEvents.at(-1)).toMatchObject({ cfi: 'old', percentage: 42, chapterPage: 3 })
+      await engine.next()
+      listeners.get('relocated')?.({ start: { ...start, cfi: 'new', displayed: { page: 4, total: 10 } } })
+      expect(relocate).toHaveBeenLastCalledWith(expect.objectContaining({ cfi: 'new', layoutOnly: false }))
+    } finally {
+      vi.useRealTimers()
+      engine.destroy()
+    }
+  })
+
   it('rejects cleanly and destroys the book when opening times out', async () => {
     const { book } = createMockBook({ ready: new Promise<void>(() => undefined) })
     epubFactory.mockReturnValue(book)
