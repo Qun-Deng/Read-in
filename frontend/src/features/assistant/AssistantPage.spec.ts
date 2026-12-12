@@ -224,6 +224,7 @@ describe('AssistantPage', () => {
       total: 1,
       page: 1,
       size: 100,
+      pages: 1,
     })
     mockedStreamAgent.mockResolvedValue({
       sessionId: 99,
