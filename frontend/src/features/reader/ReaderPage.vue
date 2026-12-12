@@ -314,7 +314,6 @@ function retry(): void {
       :location="location"
       :font-px="fontPx"
       :theme="theme"
-      :parse-status="parseStatus"
       :can-companion="!loading && !errorMessage && !!location"
       @ai-companion="openCompanion"
       @back="exitReader"

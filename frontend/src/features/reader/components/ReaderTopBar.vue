@@ -2,8 +2,6 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowLeft, ListTree, Minus, Plus, Settings2, Sparkles } from 'lucide-vue-next'
 
-import type { ParseJobStatus } from '@/features/book/types'
-
 import type { ReaderTheme, RelocateEvent } from '../engine/EpubEngine'
 import { READER_THEME_OPTIONS } from '../readerThemes'
 
@@ -13,7 +11,6 @@ const props = defineProps<{
   location?: RelocateEvent | null
   fontPx: number
   theme: ReaderTheme
-  parseStatus: ParseJobStatus | null
   canCompanion: boolean
 }>()
 
@@ -39,14 +36,6 @@ const progressLabel = computed(() => {
   const percent = `${Math.round(props.percentage * 10) / 10}%`
   return pages ? `${pages} · ${percent}` : percent
 })
-
-const parseLabel = {
-  PENDING: 'AI 解析中',
-  PARSING: 'AI 解析中',
-  INDEXING: 'AI 解析中',
-  READY: 'AI 已就绪',
-  FAILED: '解析失败',
-} as const
 
 function onDocumentPointerDown(event: PointerEvent): void {
   if (!settingsRoot.value?.contains(event.target as Node)) settingsOpen.value = false
@@ -92,15 +81,6 @@ function changeFont(delta: number): void {
     </div>
 
     <div class="flex shrink-0 items-center gap-1 pl-2 sm:gap-3">
-      <span v-if="parseStatus" class="hidden items-center gap-1.5 text-[10px] tracking-[0.08em] md:flex">
-        <span
-          class="size-1.5 rounded-full"
-          :class="parseStatus === 'FAILED' ? 'bg-[#8B4940]' : parseStatus === 'READY' ? 'bg-[#1A1918]' : 'animate-pulse bg-[#8C8881]'"
-          aria-hidden="true"
-        />
-        {{ parseLabel[parseStatus] }}
-      </span>
-
       <span
         class="whitespace-nowrap text-right text-[11px] tabular-nums opacity-65 sm:min-w-[144px]"
         :title="chapterPages"
