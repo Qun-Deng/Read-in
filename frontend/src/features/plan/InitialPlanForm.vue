@@ -36,6 +36,22 @@ const localError = ref('')
 const candidates = computed(() => props.books.filter(book => book.status !== 'FINISHED'))
 const readingBooks = computed(() => candidates.value.filter(book => book.status === 'READING'))
 const unreadBooks = computed(() => candidates.value.filter(book => book.status === 'UNREAD'))
+
+function parseLabel(status?: string | null): string {
+  switch (status) {
+    case 'READY': return '已解析'
+    case 'FAILED': return '解析失败'
+    case 'PENDING':
+    case 'PARSING':
+    case 'INDEXING': return '解析中'
+    default: return '未解析'
+  }
+}
+
+function isParsed(book: Book): boolean {
+  // Older API payloads omit parseStatus; do not block selection for unknown state.
+  return book.parseStatus == null || book.parseStatus === 'READY'
+}
 const endDate = computed(() => {
   if (!startDate.value) return ''
   const end = parsePlanDate(startDate.value)
@@ -144,6 +160,10 @@ function submit(): void {
             <div v-for="book in readingBooks" :key="book.id" class="flex min-w-0 items-center gap-2 text-sm">
               <BookOpen class="shrink-0 text-[#8C8881]" :size="14" aria-hidden="true" />
               <span class="min-w-0 flex-1 truncate" :title="book.title">{{ book.title }}</span>
+              <span
+                class="shrink-0 text-[10px]"
+                :class="isParsed(book) ? 'text-[#5F7F6A]' : 'text-[#8B4940]'"
+              >{{ parseLabel(book.parseStatus) }}</span>
               <span class="shrink-0 text-[10px] text-[#9A968F]">自动纳入</span>
             </div>
           </div>
@@ -153,8 +173,12 @@ function submit(): void {
           <legend class="text-[10px] tracking-[0.1em] text-[#8C8881]">从书架选择未读书目</legend>
           <div class="mt-3 grid max-h-[260px] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
             <label v-for="book in unreadBooks" :key="book.id" class="flex min-w-0 cursor-pointer items-center gap-2 text-sm">
-              <input v-model="selectedBookIds" type="checkbox" :value="book.id" class="size-4 accent-[#1A1918]" />
+              <input v-model="selectedBookIds" type="checkbox" :value="book.id" :disabled="!isParsed(book)" class="size-4 accent-[#1A1918]" />
               <span class="min-w-0 flex-1 truncate" :title="book.title">{{ book.title }}</span>
+              <span
+                class="shrink-0 text-[10px]"
+                :class="isParsed(book) ? 'text-[#5F7F6A]' : 'text-[#8B4940]'"
+              >{{ parseLabel(book.parseStatus) }}</span>
             </label>
           </div>
         </fieldset>
