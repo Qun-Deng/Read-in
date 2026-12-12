@@ -19,12 +19,16 @@ import com.readingagent.modules.book.service.EpubFileValidator;
 import com.readingagent.modules.book.service.EpubFileValidator.ValidatedEpub;
 import com.readingagent.modules.cache.ChapterChunkCache;
 import com.readingagent.modules.cache.GraphVersionCache;
+import com.readingagent.modules.pipeline.job.entity.ParseJob;
+import com.readingagent.modules.pipeline.job.mapper.ParseJobMapper;
 import com.readingagent.modules.pipeline.service.PipelineService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -50,6 +54,12 @@ public class BookServiceImpl implements BookService {
     private final PipelineService pipelineService;
     private final ChapterChunkCache chapterChunkCache;
     private final GraphVersionCache graphVersionCache;
+    private ParseJobMapper parseJobMapper;
+
+    @Autowired(required = false)
+    public void setParseJobMapper(ParseJobMapper parseJobMapper) {
+        this.parseJobMapper = parseJobMapper;
+    }
 
     public BookServiceImpl(BookMapper bookMapper,
                            FileStorageService fileStorageService,
@@ -116,7 +126,7 @@ public class BookServiceImpl implements BookService {
             throw new IllegalStateException("Book insert did not return an ID");
         }
         pipelineService.enqueueBook(userId, book.getId());
-        return BookVO.from(book);
+        return BookVO.from(book, parseStatusFor(userId, book.getId()));
     }
 
     @Override
@@ -138,13 +148,19 @@ public class BookServiceImpl implements BookService {
                 .orderByDesc(Book::getCreatedAt)
                 .orderByDesc(Book::getId);
         Page<Book> result = bookMapper.selectPage(Page.of(page, size), query);
-        List<BookVO> records = result.getRecords().stream().map(BookVO::from).toList();
+        Map<Long, String> parseStatuses = parseStatuses(
+                userId, result.getRecords().stream().map(Book::getId).toList());
+        List<BookVO> records = result.getRecords().stream()
+                .map(book -> BookVO.from(book, parseStatuses.get(book.getId())))
+                .toList();
         return new PageResult<>(records, page, size, result.getTotal(), result.getPages());
     }
 
     @Override
     public BookVO getBook(Long bookId) {
-        return BookVO.from(requireOwnedBook(bookId, currentUserId()));
+        Long userId = currentUserId();
+        Book book = requireOwnedBook(bookId, userId);
+        return BookVO.from(book, parseStatusFor(userId, book.getId()));
     }
 
     @Override
@@ -168,7 +184,7 @@ public class BookServiceImpl implements BookService {
         if (book == null) {
             throw bookNotFound();
         }
-        return BookVO.from(book);
+        return BookVO.from(book, parseStatusFor(userId, book.getId()));
     }
 
     @Override
@@ -199,7 +215,7 @@ public class BookServiceImpl implements BookService {
         if (book == null) {
             throw bookNotFound();
         }
-        return BookVO.from(book);
+        return BookVO.from(book, parseStatusFor(userId, book.getId()));
     }
 
     @Override
@@ -297,6 +313,27 @@ public class BookServiceImpl implements BookService {
             throw bookNotFound();
         }
         return book;
+    }
+
+    private String parseStatusFor(Long userId, Long bookId) {
+        return parseStatuses(userId, List.of(bookId)).get(bookId);
+    }
+
+    private Map<Long, String> parseStatuses(Long userId, List<Long> bookIds) {
+        if (parseJobMapper == null || bookIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ParseJob> jobs = parseJobMapper.selectList(Wrappers.<ParseJob>lambdaQuery()
+                .eq(ParseJob::getUserId, userId)
+                .in(ParseJob::getBookId, bookIds)
+                .orderByDesc(ParseJob::getId));
+        Map<Long, String> statuses = new HashMap<>();
+        for (ParseJob job : jobs) {
+            if (job.getBookId() != null) {
+                statuses.putIfAbsent(job.getBookId(), job.getStatus());
+            }
+        }
+        return statuses;
     }
 
     private void uploadObject(MultipartFile file, String objectKey, ValidatedEpub epub) {
