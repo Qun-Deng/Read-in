@@ -2,6 +2,7 @@ package com.readingagent.modules.graph.community;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.common.security.UserContext;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -61,12 +62,13 @@ public class SpringAiCommunitySummarizer implements CommunitySummarizer {
             return deterministicSummary(input);
         }
         String userPrompt = buildPrompt(input);
+        Long userId = UserContext.getUserId();
         try {
-            LlmResponse response = Mono.fromCallable(() -> chatClient.prompt()
+            LlmResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
                             .system(SYSTEM_PROMPT)
                             .user(userPrompt)
                             .call()
-                            .entity(LlmResponse.class))
+                            .entity(LlmResponse.class)))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .block();

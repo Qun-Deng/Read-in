@@ -31,6 +31,7 @@ public class QueryEmbeddingCache {
     }
 
     private final Cache<CacheKey, String> cache;
+    private final Cache<String, Boolean> unavailableModels;
 
     public QueryEmbeddingCache() {
         this(2000L, 30L);
@@ -44,6 +45,10 @@ public class QueryEmbeddingCache {
                 .maximumSize(Math.max(10L, maxSize))
                 .expireAfterWrite(Duration.ofMinutes(Math.max(1L, ttlMinutes)))
                 .recordStats()
+                .build();
+        this.unavailableModels = Caffeine.newBuilder()
+                .maximumSize(32L)
+                .expireAfterWrite(Duration.ofMinutes(10L))
                 .build();
     }
 
@@ -80,12 +85,36 @@ public class QueryEmbeddingCache {
         if (clientOpt == null || clientOpt.isEmpty() || rawQuery == null || rawQuery.isBlank()) {
             return Optional.empty();
         }
-        try {
-            return Optional.of(embedQueryVectorJson(clientOpt.get(), rawQuery));
-        } catch (RuntimeException exception) {
-            log.debug("Query embedding cache miss degraded cleanly: {}", exception.getMessage());
+        EmbeddingClient client = clientOpt.get();
+        String modelKey = client.modelName() == null ? "" : client.modelName();
+        if (Boolean.TRUE.equals(unavailableModels.getIfPresent(modelKey))) {
             return Optional.empty();
         }
+        try {
+            return Optional.of(embedQueryVectorJson(client, rawQuery));
+        } catch (RuntimeException exception) {
+            if (isPermanentEmbeddingUnavailable(exception)) {
+                unavailableModels.put(modelKey, Boolean.TRUE);
+                log.info("Embedding endpoint unavailable for model '{}'; silencing query embedding calls for 10m",
+                        modelKey);
+            } else {
+                log.debug("Query embedding cache miss degraded cleanly: {}", exception.getMessage());
+            }
+            return Optional.empty();
+        }
+    }
+
+    private static boolean isPermanentEmbeddingUnavailable(Throwable exception) {
+        String message = exception.getMessage();
+        if (message == null) {
+            return false;
+        }
+        String lower = message.toLowerCase(Locale.ROOT);
+        return lower.contains("404")
+                || lower.contains("not_found")
+                || lower.contains("not found")
+                || lower.contains("not configured")
+                || lower.contains("not supported");
     }
 
     public CacheStats stats() {
@@ -94,6 +123,7 @@ public class QueryEmbeddingCache {
 
     public void invalidateAll() {
         cache.invalidateAll();
+        unavailableModels.invalidateAll();
     }
 
     static String normalize(String text) {

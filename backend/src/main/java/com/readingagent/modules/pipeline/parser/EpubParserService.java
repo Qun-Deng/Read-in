@@ -42,15 +42,17 @@ public class EpubParserService {
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Pattern EXCESS_NEWLINES = Pattern.compile("\\n{2,}");
     private static final Pattern FRONT_MATTER_TITLE = Pattern.compile(
-            "(?i)(^(封面|版权页?|目录|内容简介|作者简介|出版说明|编者按|前言|引言|导读|导言|总序|自序|代序|译序|译者序|中文版序|序言|序[一二三四五六七八九十\\d]?|献词|题记|cover|copyright|contents|table of contents|preface|foreword|introduction|translator'?s? note).*|.*(导读|译者序|译本序|译序|导言|出版说明|版权信息).*)");
+            "(?i)(^(封面|版权页?|版权声明|版权信息|目录|内容简介|作者简介|出版说明|出版信息|制作说明|编者按|前言|引言|导读|导言|总序|自序|代序|译序|译者序|中文版序|序言|序[一二三四五六七八九十\\d]?|献词|题记|ご利用上の注意|注意書き|はじめに|目次|まえがき|cover|title\\s*page|copyright|contents|table of contents|preface|foreword|introduction|translator'?s? note|notice).*|.*(导读|译者序|译本序|译序|导言|出版说明|版权信息|ご利用上の注意).*)");
     private static final Pattern FRONT_MATTER_HREF = Pattern.compile(
-            "(?i)(^|/)(cover|titlepage|copyright|colophon|toc|nav|preface|foreword|intro|introduction|frontmatter|dedication)[^/]*$");
+            "(?i)(^|/)(cover|titlepage|copyright|colophon|toc|nav|preface|foreword|intro|introduction|frontmatter|dedication|notice|caution|chui)[^/]*$");
     private static final Pattern BACK_MATTER_TITLE = Pattern.compile(
-            "(?i)(^(后记|译后记|跋|附录|参考文献|注释|年表|大事记|作者年表|afterword|postscript|appendix|bibliography|notes|colophon).*|.*(译后记|后记|附录).*)");
+            "(?i)(^(后记|译后记|跋|附录|参考文献|注释|年表|大事记|作者年表|致谢|奥付|あとがき|解説|底本|書誌|afterword|postscript|appendix|bibliography|notes|colophon|acknowledg(e)?ments).*|.*(译后记|后记|附录|奥付|あとがき).*)");
     private static final Pattern BACK_MATTER_HREF = Pattern.compile(
-            "(?i)(^|/)(afterword|postscript|appendix|bibliography|backmatter|endnotes|colophon)[^/]*$");
+            "(?i)(^|/)(afterword|postscript|appendix|bibliography|backmatter|endnotes|colophon|okuduke|atogaki)[^/]*$");
+    private static final Pattern BOILERPLATE_TEXT = Pattern.compile(
+            "(?i)(ご利用上の注意|BOOK☆WALKER|電子書籍|無断転載|奥付|ISBN[-\\s]*[0-9X]{10,13}|All rights reserved|版权所有|侵权必究)");
     private static final Pattern BODY_CHAPTER_TITLE = Pattern.compile(
-            "(?i)^(第[一二三四五六七八九十百千万\\d]+[部卷篇章回节]|chapter\\s+\\d+|part\\s+[\\divx]+|进步报告|progress report).*");
+            "(?i)^(第[一二三四五六七八九十百千万\\d]+[部卷篇章回节話]|chapter\\s+\\d+|part\\s+[\\divx]+|prologue|epilogue|プロローグ|エピローグ|序章|终章|尾声|进步报告|progress report).*");
 
     public List<ParsedChunk> parse(InputStream inputStream) {
         Path tempFile = null;
@@ -122,14 +124,36 @@ public class EpubParserService {
         var document = parseSecureXml(opf);
 
         Map<String, ManifestItem> manifest = new HashMap<>();
+        String navEntryPath = null;
+        String ncxEntryPath = null;
+        String opfDirectory = directoryOf(opfPath);
         NodeList items = document.getElementsByTagNameNS("*", "item");
         for (int i = 0; i < items.getLength(); i++) {
             Element item = (Element) items.item(i);
-            manifest.put(item.getAttribute("id"), new ManifestItem(
-                    item.getAttribute("href"), item.getAttribute("media-type")));
+            String id = item.getAttribute("id");
+            String href = item.getAttribute("href");
+            String mediaType = item.getAttribute("media-type");
+            String properties = item.getAttribute("properties");
+            manifest.put(id, new ManifestItem(href, mediaType, properties));
+            if (navEntryPath == null && hasPropertyToken(properties, "nav") && !href.isBlank()) {
+                navEntryPath = resolveRelativePathSafe(opfDirectory, href);
+            }
+            if (ncxEntryPath == null && "application/x-dtbncx+xml".equalsIgnoreCase(mediaType) && !href.isBlank()) {
+                ncxEntryPath = resolveRelativePathSafe(opfDirectory, href);
+            }
+        }
+        if (ncxEntryPath == null) {
+            NodeList spines = document.getElementsByTagNameNS("*", "spine");
+            if (spines.getLength() > 0) {
+                String tocId = ((Element) spines.item(0)).getAttribute("toc");
+                ManifestItem tocItem = manifest.get(tocId);
+                if (tocItem != null && tocItem.href() != null && !tocItem.href().isBlank()) {
+                    ncxEntryPath = resolveRelativePathSafe(opfDirectory, tocItem.href());
+                }
+            }
         }
 
-        String opfDirectory = directoryOf(opfPath);
+        Map<String, String> tocTitles = loadTocTitles(zip, navEntryPath, ncxEntryPath);
         List<SpineSection> sections = new ArrayList<>();
         int totalTextChars = 0;
         int spineIndex = 0;
@@ -150,7 +174,7 @@ public class EpubParserService {
             var htmlDocument = Jsoup.parse(html, "", org.jsoup.parser.Parser.htmlParser());
             String epubTypes = collectEpubTypes(htmlDocument);
             htmlDocument.select("script, style, noscript, svg, iframe, object, embed").remove();
-            String chapterTitle = chapterTitle(htmlDocument, spineIndex);
+            String chapterTitle = chapterTitle(htmlDocument, tocTitles.get(entryPath), spineIndex);
             String text = extractText(htmlDocument);
             if (text.isBlank()) {
                 continue;
@@ -220,13 +244,121 @@ public class EpubParserService {
                 || "text/html".equalsIgnoreCase(mediaType);
     }
 
-    private String chapterTitle(org.jsoup.nodes.Document document, int spineIndex) {
-        String title = document.selectFirst("h1, h2, h3, title") == null
-                ? "" : document.selectFirst("h1, h2, h3, title").text().trim();
+    private String chapterTitle(org.jsoup.nodes.Document document, String tocTitle, int spineIndex) {
+        String title = tocTitle == null ? "" : normalizeInlineWhitespace(tocTitle);
+        if (title.isBlank()) {
+            var heading = document.selectFirst("h1, h2, h3, title");
+            title = heading == null ? "" : normalizeInlineWhitespace(heading.text());
+        }
         if (title.isBlank()) {
             title = "Chapter " + spineIndex;
         }
         return title.length() > 255 ? title.substring(0, 255) : title;
+    }
+
+    private Map<String, String> loadTocTitles(ZipFile zip, String navEntryPath, String ncxEntryPath) {
+        Map<String, String> titles = new HashMap<>();
+        if (navEntryPath != null) {
+            parseEpub3NavTitles(zip, navEntryPath, titles);
+        }
+        if (ncxEntryPath != null) {
+            parseEpub2NcxTitles(zip, ncxEntryPath, titles);
+        }
+        return titles;
+    }
+
+    private void parseEpub3NavTitles(ZipFile zip, String navEntryPath, Map<String, String> titles) {
+        try {
+            byte[] bytes = readEntry(zip, navEntryPath, MAX_OPF_BYTES);
+            var navDoc = Jsoup.parse(new String(bytes, StandardCharsets.UTF_8), "", org.jsoup.parser.Parser.htmlParser());
+            var tocNav = navDoc.selectFirst("nav[epub|type~=toc], nav[epub\\:type~=toc], nav[role=doc-toc], nav");
+            if (tocNav == null) {
+                return;
+            }
+            String navDir = directoryOf(navEntryPath);
+            for (var link : tocNav.select("a[href]")) {
+                String href = link.attr("href");
+                String label = normalizeInlineWhitespace(link.text());
+                if (href.isBlank() || label.isBlank()) {
+                    continue;
+                }
+                String resolved = resolveRelativePathSafe(navDir, href);
+                if (resolved != null) {
+                    titles.putIfAbsent(resolved, label);
+                }
+            }
+        } catch (Exception ignored) {
+            // Optional TOC enrichment must never fail EPUB parsing.
+        }
+    }
+
+    private void parseEpub2NcxTitles(ZipFile zip, String ncxEntryPath, Map<String, String> titles) {
+        try {
+            byte[] bytes = readEntry(zip, ncxEntryPath, MAX_OPF_BYTES);
+            var ncxDoc = parseSecureXml(bytes);
+            String ncxDir = directoryOf(ncxEntryPath);
+            NodeList navPoints = ncxDoc.getElementsByTagNameNS("*", "navPoint");
+            for (int i = 0; i < navPoints.getLength(); i++) {
+                Element navPoint = (Element) navPoints.item(i);
+                String label = firstDirectChildText(navPoint, "navLabel", "text");
+                String src = firstDirectChildAttr(navPoint, "content", "src");
+                if (label.isBlank() || src.isBlank()) {
+                    continue;
+                }
+                String resolved = resolveRelativePathSafe(ncxDir, src);
+                if (resolved != null) {
+                    titles.putIfAbsent(resolved, normalizeInlineWhitespace(label));
+                }
+            }
+        } catch (Exception ignored) {
+            // Optional NCX enrichment must never fail EPUB parsing.
+        }
+    }
+
+    private static String firstDirectChildText(Element parent, String containerLocalName, String leafLocalName) {
+        var children = parent.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            if (children.item(i) instanceof Element child && containerLocalName.equals(child.getLocalName())) {
+                NodeList leaves = child.getElementsByTagNameNS("*", leafLocalName);
+                if (leaves.getLength() > 0 && leaves.item(0).getTextContent() != null) {
+                    return leaves.item(0).getTextContent().trim();
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String firstDirectChildAttr(Element parent, String childLocalName, String attrName) {
+        var children = parent.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            if (children.item(i) instanceof Element child && childLocalName.equals(child.getLocalName())) {
+                String value = child.getAttribute(attrName);
+                if (value != null && !value.isBlank()) {
+                    return value;
+                }
+            }
+        }
+        return "";
+    }
+
+    private static boolean hasPropertyToken(String properties, String token) {
+        if (properties == null || properties.isBlank()) {
+            return false;
+        }
+        for (String part : properties.trim().split("\\s+")) {
+            if (token.equalsIgnoreCase(part)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String resolveRelativePathSafe(String baseDirectory, String href) {
+        try {
+            return resolveRelativePath(baseDirectory, href);
+        } catch (EpubParseException ignored) {
+            return null;
+        }
     }
 
     private String extractText(org.jsoup.nodes.Document document) {
@@ -313,11 +445,17 @@ public class EpubParserService {
         boolean nearStart = !bodyStarted && sectionIndex < Math.max(2, totalSections / 3);
         boolean nearEnd = totalSections >= 3 && sectionIndex >= totalSections - Math.max(2, totalSections / 4);
 
+        boolean hasBoilerplateText = section.text().length() < 600
+                && BOILERPLATE_TEXT.matcher(section.text()).find();
+
         if (types.contains("backmatter") || types.contains("afterword")
-                || types.contains("appendix") || types.contains("bibliography")) {
+                || types.contains("appendix") || types.contains("bibliography")
+                || types.contains("colophon")) {
             return SectionRole.BACK_MATTER;
         }
-        if (nearEnd && (BACK_MATTER_TITLE.matcher(title).matches() || BACK_MATTER_HREF.matcher(path).find())) {
+        if (nearEnd && (BACK_MATTER_TITLE.matcher(title).matches()
+                || BACK_MATTER_HREF.matcher(path).find()
+                || hasBoilerplateText)) {
             return SectionRole.BACK_MATTER;
         }
         if (!bodyStarted && BODY_CHAPTER_TITLE.matcher(title).matches()) {
@@ -327,7 +465,8 @@ public class EpubParserService {
                 || types.contains("foreword") || types.contains("introduction")
                 || types.contains("cover") || types.contains("toc") || types.contains("titlepage")
                 || FRONT_MATTER_TITLE.matcher(title).matches()
-                || FRONT_MATTER_HREF.matcher(path).find())) {
+                || FRONT_MATTER_HREF.matcher(path).find()
+                || hasBoilerplateText)) {
             return SectionRole.FRONT_MATTER;
         }
         return SectionRole.BODY;
@@ -387,7 +526,7 @@ public class EpubParserService {
         return slash < 0 ? "" : path.substring(0, slash + 1);
     }
 
-    private record ManifestItem(String href, String mediaType) {
+    private record ManifestItem(String href, String mediaType, String properties) {
     }
 
     private record SpineSection(int spineIndex, String entryPath, String chapterTitle, String epubTypes, String text) {

@@ -215,7 +215,8 @@ describe('AssistantPage', () => {
     })
 
     const { wrapper } = await mountPage('/assistant?mode=IDEA_SYNTHESIS&concept=%E8%8D%92%E8%AF%9E')
-    await wrapper.get('[data-testid="assistant-external-knowledge-toggle"]').trigger('click')
+    const mcpToggle = wrapper.get('[data-testid="assistant-external-knowledge-toggle"]')
+    expect(mcpToggle.attributes('aria-checked')).toBe('true')
     const textarea = wrapper.get('textarea[aria-label="向伴读助手提问"]')
     await textarea.setValue('局外人里的荒诞感是什么？')
     await textarea.element.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }))

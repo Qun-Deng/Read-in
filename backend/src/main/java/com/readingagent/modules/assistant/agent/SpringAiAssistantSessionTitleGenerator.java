@@ -1,5 +1,6 @@
 package com.readingagent.modules.assistant.agent;
 
+import com.readingagent.common.security.UserContext;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -51,12 +52,13 @@ public class SpringAiAssistantSessionTitleGenerator implements AssistantSessionT
                 """.formatted(
                 escape(truncate(question.strip(), MAX_QUESTION_INPUT)),
                 escape(truncate(answer == null ? "" : answer.strip(), MAX_ANSWER_INPUT)));
+        Long userId = UserContext.getUserId();
         try {
-            String raw = Mono.fromCallable(() -> chatClient.prompt()
+            String raw = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
                             .system(SYSTEM_PROMPT)
                             .user(user)
                             .call()
-                            .content())
+                            .content()))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .block();

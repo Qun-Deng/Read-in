@@ -151,6 +151,70 @@ class EpubParserServiceTest {
         }
     }
 
+    @Test
+    void prefersEpub3NavTocTitlesAndClassifiesStoreBoilerplate() throws Exception {
+        String container = """
+                <?xml version="1.0"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>
+                """;
+        String opf = """
+                <?xml version="1.0"?>
+                <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                  <manifest>
+                    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+                    <item id="p0" href="p0.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="p1" href="p1.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="p2" href="p2.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="p3" href="p3.xhtml" media-type="application/xhtml+xml"/>
+                  </manifest>
+                  <spine>
+                    <itemref idref="p0"/>
+                    <itemref idref="p1"/>
+                    <itemref idref="p2"/>
+                    <itemref idref="p3"/>
+                  </spine>
+                </package>
+                """;
+        String nav = """
+                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                  <body>
+                    <nav epub:type="toc">
+                      <ol>
+                        <li><a href="p1.xhtml#top">プロローグ 月の都</a></li>
+                        <li><a href="p2.xhtml">第一章 仮想空間ツクヨミ</a></li>
+                      </ol>
+                    </nav>
+                  </body>
+                </html>
+                """;
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+             ZipOutputStream zip = new ZipOutputStream(output)) {
+            writeStored(zip, "mimetype", "application/epub+zip".getBytes(StandardCharsets.US_ASCII));
+            writeEntry(zip, "META-INF/container.xml", container.getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/content.opf", opf.getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/nav.xhtml", nav.getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/p0.xhtml",
+                    "<html><head><title>超かぐや姫！</title></head><body><p>電子書籍 ご利用上の注意 BOOK☆WALKER</p></body></html>".getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/p1.xhtml",
+                    "<html><head><title>超かぐや姫！</title></head><body><p>静かな夜に光が差し込んだ。</p></body></html>".getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/p2.xhtml",
+                    "<html><head><title>超かぐや姫！</title></head><body><p>彩葉はヘッドセットをつけた。</p></body></html>".getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "OEBPS/p3.xhtml",
+                    "<html><head><title>超かぐや姫！</title></head><body><p>奥付 2026年発行 All rights reserved.</p></body></html>".getBytes(StandardCharsets.UTF_8));
+            zip.finish();
+
+            List<ParsedChunk> chunks = parser.parse(new ByteArrayInputStream(output.toByteArray()));
+            assertThat(chunks).extracting(ParsedChunk::chapterTitle)
+                    .containsExactly("超かぐや姫！", "プロローグ 月の都", "第一章 仮想空間ツクヨミ", "超かぐや姫！");
+            assertThat(chunks).extracting(ParsedChunk::sectionRole)
+                    .containsExactly(SectionRole.FRONT_MATTER, SectionRole.BODY, SectionRole.BODY, SectionRole.BACK_MATTER);
+        }
+    }
+
     private byte[] customEpub(String manifestHref, String zipEntryPath, String xhtml) throws Exception {
         String container = """
                 <?xml version="1.0"?>

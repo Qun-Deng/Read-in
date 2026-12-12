@@ -3,6 +3,7 @@ package com.readingagent.modules.profile.inference;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.profile.evidence.model.ProfileEvidenceBundle;
 import com.readingagent.modules.profile.model.entity.ProfileFacet;
 import java.time.Duration;
@@ -53,12 +54,13 @@ public class SpringAiProfileFacetInference implements ProfileFacetInference {
             throw new BusinessException(503, "Language model is not configured");
         }
         String prompt = prompt(explicitPreferences, evidence);
+        Long userId = UserContext.getUserId();
         try {
-            ProfileInferenceResponse response = Mono.fromCallable(() -> chatClient.prompt()
+            ProfileInferenceResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
                             .system(SYSTEM_PROMPT)
                             .user(prompt)
                             .call()
-                            .entity(ProfileInferenceResponse.class))
+                            .entity(ProfileInferenceResponse.class)))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .onErrorMap(TimeoutException.class,

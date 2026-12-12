@@ -21,7 +21,8 @@ import java.util.Set;
  * </ol>
  */
 public class EvidenceRegistry {
-    static final int INDEX_CARD_EXCERPT_CHARS = 36;
+    public static final int MAX_INDEX_CARD_CHARS = 220;
+    static final int INDEX_CARD_EXCERPT_CHARS = 180;
 
     public record RegisteredEvidence(
             EvidenceItem item,
@@ -146,20 +147,21 @@ public class EvidenceRegistry {
     }
 
     /**
-     * Compact (&le; 60 char) index card returned to the LLM inside ToolResponseMessage during
-     * reasoning turns so full passages are hydrated only once for the final answer.
+     * Compact (&le; 220 char) index card returned to the LLM inside ToolResponseMessage during
+     * reasoning turns so the model can judge sufficiency in one round while full passages are
+     * hydrated once for the final answer.
      */
     public static String toCompactIndexCard(RegisteredEvidence entry) {
         if (entry == null) {
             return "";
         }
         EvidenceItem item = entry.item();
-        String book = item.bookTitle() == null || item.bookTitle().isBlank() ? "" : "《" + truncate(item.bookTitle(), 10) + "》";
-        String chapter = item.chapterTitle() == null || item.chapterTitle().isBlank() ? "" : "·" + truncate(item.chapterTitle(), 10);
+        String book = item.bookTitle() == null || item.bookTitle().isBlank() ? "" : "《" + truncate(item.bookTitle(), 14) + "》";
+        String chapter = item.chapterTitle() == null || item.chapterTitle().isBlank() ? "" : "·" + truncate(item.chapterTitle(), 16);
         String flat = item.text() == null ? "" : item.text().replaceAll("\\s+", " ").strip();
         String snippet = truncate(flat, INDEX_CARD_EXCERPT_CHARS);
         String card = "[" + item.label() + "] " + book + chapter + " \"" + snippet + "\"";
-        return card.length() <= 60 ? card : card.substring(0, 59) + "…";
+        return card.length() <= MAX_INDEX_CARD_CHARS ? card : card.substring(0, MAX_INDEX_CARD_CHARS - 1) + "…";
     }
 
     private static String truncate(String text, int maxChars) {

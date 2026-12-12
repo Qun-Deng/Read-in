@@ -7,6 +7,7 @@ import com.readingagent.modules.plan.model.PlanRankingResponse;
 import com.readingagent.modules.plan.tool.PlanBookOutlineTool;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
@@ -144,17 +145,23 @@ public class DeterministicPlanAllocator {
                 PlanBookOutlineTool.BookOutline source) {
             Integer currentSpine = source.currentSpineIndex();
             if (currentSpine == null) {
-                return source.chapters();
+                return source.chapters().stream()
+                        .sorted(Comparator.comparingInt(PlanBookOutlineTool.Chapter::spineIndex))
+                        .toList();
             }
-            int current = -1;
-            for (int index = 0; index < source.chapters().size(); index++) {
-                if (source.chapters().get(index).spineIndex() >= currentSpine) {
-                    current = index;
-                    break;
-                }
+            // PlanToolMapper places chapters >= currentSpine first and appends earlier chapters
+            // in descending order; filter strictly to currentSpine and onward in ascending order
+            // so the allocator never wraps backwards into already-read chapters.
+            List<PlanBookOutlineTool.Chapter> remaining = source.chapters().stream()
+                    .filter(chapter -> chapter.spineIndex() >= currentSpine)
+                    .sorted(Comparator.comparingInt(PlanBookOutlineTool.Chapter::spineIndex))
+                    .toList();
+            if (!remaining.isEmpty()) {
+                return remaining;
             }
-            return current < 0 ? source.chapters() : source.chapters().subList(current,
-                    source.chapters().size());
+            return source.chapters().stream()
+                    .sorted(Comparator.comparingInt(PlanBookOutlineTool.Chapter::spineIndex))
+                    .toList();
         }
 
         private boolean hasContent() {
