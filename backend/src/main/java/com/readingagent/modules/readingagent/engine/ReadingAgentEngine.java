@@ -72,11 +72,18 @@ public class ReadingAgentEngine {
     private static final Logger log = LoggerFactory.getLogger(ReadingAgentEngine.class);
     private static final ObjectMapper TOOL_ARG_MAPPER = new ObjectMapper();
     private static final List<String> BACKGROUND_TOPICS = List.of(
-            "时代背景", "历史背景", "创作背景", "写作背景", "社会背景", "历史语境", "时代语境",
-            "作者生平", "作者简介", "作者是谁", "作者介绍", "思想流派");
+            "背景", "作者生平", "作者简介", "作者是谁", "作者介绍", "思想流派", "历史语境", "时代语境");
+    private static final List<String> PLOT_TOPICS = List.of(
+            "情节", "剧情", "故事梗概", "故事讲了", "讲了什么", "讲什么", "讲了啥", "结局是什么", "结局如何");
     private static final List<String> PERSONAL_OR_MIXED_TOPICS = List.of(
-            "我", "划线", "画线", "批注", "笔记", "札记", "图谱", "概念脉络", "跨书", "其他书", "其它书",
-            "别的书", "另一本", "共同点", "对比", "关联", "复盘", "出题", "剧情", "情节", "原文");
+            "划线", "画线", "批注", "笔记", "札记", "图谱", "概念脉络", "跨书", "其他书", "其它书",
+            "别的书", "另一本", "共同点", "对比", "关联", "复盘", "出题", "感想", "读后感", "摘录");
+    private static final List<String> PERSONAL_EVIDENCE_TOOLS = List.of(
+            ReaderKnowledgeTools.SEARCH_NOTES, "explore_knowledge_graph", "propose_graph_link");
+    private static final String SKIPPED_PERSONAL_TOOL_RESPONSE =
+            "Skipped for this turn: the question asks about background or plot, not the reader's personal "
+                    + "notes or knowledge graph. Use passages, reading state, or external reference tools "
+                    + "instead. Do not retry this tool.";
 
     public record ExecutionResult(
             ResolvedScope scope,
@@ -213,6 +220,7 @@ public class ReadingAgentEngine {
         Map<String, ToolCallback> allowedByName = toolBinder.bindMap(scope.level(), scope.allowExternalKnowledge());
         Map<String, Object> toolContextMap = AgentToolContextKeys.asMap(scope, registry);
         ToolContext toolContext = new ToolContext(toolContextMap);
+        boolean skipPersonalTools = isNonPersonalBackgroundOrPlot(scope, request);
 
         String decisionSystem = contextAssembler.buildDecisionSystemPrompt(
                 scope.level(), memoryBriefMd, profileGuidance);
@@ -252,12 +260,29 @@ public class ReadingAgentEngine {
                     ? requestedCalls
                     : requestedCalls.subList(0, remainingBudget);
 
-            List<ToolResponse> toolResponses = executeToolRoundParallel(
-                    scope.userId(), executableCalls, allowedByName, toolContext);
+            List<ToolCall> executedCalls = executableCalls;
+            List<ToolResponse> toolResponses = new ArrayList<>();
+            if (skipPersonalTools) {
+                executedCalls = new ArrayList<>(executableCalls.size());
+                for (ToolCall call : executableCalls) {
+                    if (PERSONAL_EVIDENCE_TOOLS.contains(call.name())) {
+                        toolResponses.add(new ToolResponse(call.id(), call.name(), SKIPPED_PERSONAL_TOOL_RESPONSE));
+                    } else {
+                        executedCalls.add(call);
+                    }
+                }
+            }
+            if (!executedCalls.isEmpty()) {
+                toolResponses.addAll(executeToolRoundParallel(
+                        scope.userId(), executedCalls, allowedByName, toolContext));
+            }
             remainingBudget -= executableCalls.size();
 
             long roundElapsed = elapsedMs(roundStart);
             for (ToolCall call : executableCalls) {
+                if (skipPersonalTools && PERSONAL_EVIDENCE_TOOLS.contains(call.name())) {
+                    continue;
+                }
                 // Keep the matching tool response in the model history, but don't report a lookup that never ran.
                 if (scope.hasNoBookNotes() && ReaderKnowledgeTools.SEARCH_NOTES.equals(call.name())) {
                     continue;
@@ -398,8 +423,11 @@ public class ReadingAgentEngine {
         if (scope.hasNoBookNotes()) {
             sb.append("<note_policy>本书暂无个人划线，无需查个人笔记。整理札记或出题时请依据原文。</note_policy>\n");
         }
-        if (isBackgroundOnly(scope, request)) {
-            sb.append("<turn_hint>这是背景问题，优先直接作答或在可用时查外部百科、书目，不查个人笔记或图谱。</turn_hint>\n");
+        if (isNonPersonalBackgroundOrPlot(scope, request)) {
+            sb.append("<turn_hint>本轮是背景或剧情问题：不要调用 search_notes_and_reflections、")
+                    .append("explore_knowledge_graph 或 propose_graph_link；书架与进度用 get_reading_state，")
+                    .append("正文用 search_passages，书外背景可查 lookup_wikipedia 或 lookup_open_library（若可用）。")
+                    .append("</turn_hint>\n");
         }
         if (scope.level() == ScopeLevel.WHOLE_BOOK && !scope.spoilerGuard()) {
             sb.append("<spoiler_policy guard=\"false\">防剧透已关闭：读者已切换为「整本书」范围，请直接结合全书（含后续章节与结局）完整检索并回答，不受历史对话中先前防剧透态度的限制。</spoiler_policy>\n");
@@ -433,14 +461,20 @@ public class ReadingAgentEngine {
         return sb.toString();
     }
 
-    // Advisory only: the question must never change the tool schema or the scope whitelist.
-    private static boolean isBackgroundOnly(ResolvedScope scope, ReadingAgentRequest request) {
+    // Advisory plus execution guard: a question never changes the tool schema or the scope whitelist,
+    // but a clearly non-personal background/plot turn must not run personal-evidence tools.
+    private static boolean isNonPersonalBackgroundOrPlot(ResolvedScope scope, ReadingAgentRequest request) {
+        String intent = request.intentHint() == null ? "" : request.intentHint().trim();
+        if (scope.graphAnchor() != null
+                || "DRAFT_REFLECTION".equalsIgnoreCase(intent)
+                || "SOCRATIC_QUIZ".equalsIgnoreCase(intent)) {
+            return false;
+        }
         String question = request.question();
-        return scope.graphAnchor() == null
-                && !"DRAFT_REFLECTION".equalsIgnoreCase(request.intentHint())
-                && !"SOCRATIC_QUIZ".equalsIgnoreCase(request.intentHint())
-                && BACKGROUND_TOPICS.stream().anyMatch(question::contains)
-                && PERSONAL_OR_MIXED_TOPICS.stream().noneMatch(question::contains);
+        boolean asksBackground = BACKGROUND_TOPICS.stream().anyMatch(question::contains);
+        boolean asksPlot = PLOT_TOPICS.stream().anyMatch(question::contains);
+        boolean asksPersonal = PERSONAL_OR_MIXED_TOPICS.stream().anyMatch(question::contains);
+        return (asksBackground || asksPlot) && !asksPersonal;
     }
 
     private String loadMemoryBriefSafe(long userId) {

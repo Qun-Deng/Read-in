@@ -73,7 +73,7 @@ class ReadingAgentEngineTest {
         verify(model, times(2)).call(prompts.capture());
         Prompt background = prompts.getAllValues().getFirst();
         Prompt mixed = prompts.getAllValues().getLast();
-        assertThat(background.getUserMessage().getText()).contains("<turn_hint>", "外部百科");
+        assertThat(background.getUserMessage().getText()).contains("<turn_hint>", "lookup_wikipedia");
         assertThat(mixed.getUserMessage().getText()).doesNotContain("<turn_hint>");
         assertThat(background.getSystemMessage().getText()).isEqualTo(mixed.getSystemMessage().getText())
                 .doesNotContain("<turn_hint>");
@@ -83,6 +83,38 @@ class ReadingAgentEngineTest {
                 .containsExactlyElementsOf(mixedTools.stream().map(ToolCallback::getToolDefinition).toList());
         assertThat(backgroundTools).extracting(tool -> tool.getToolDefinition().name())
                 .contains("search_notes_and_reflections", "explore_knowledge_graph");
+    }
+
+    @Test
+    void libraryBackgroundAndPlotQuestionSkipsThePersonalGraph() {
+        ChatModel model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(
+                toolCallResponse(List.of(new ToolCall("graph-1", "function", "explore_knowledge_graph", "{}"))),
+                textResponse("这两本书的时代背景和情节可以这样概括。"));
+        ConceptGraphTool graph = mock(ConceptGraphTool.class);
+        ReadingAgentEngine engine = buildEngine(model, mock(RagRetrievalService.class), mock(JdbcTemplate.class), graph);
+        ResolvedScope scope = new ResolvedScope(
+                1L, ScopeLevel.LIBRARY, null, null, null, false, null, null, null,
+                ZoneId.of("Asia/Shanghai"), UUID.randomUUID(), true);
+        ReadingAgentRequest request = new ReadingAgentRequest(
+                null, scope.requestId(), "我书架的书有什么背景吗？情节是什么？", null, ReadingScope.library());
+        List<StepTrace> emitted = new ArrayList<>();
+
+        var result = engine.execute(scope, 100L, request, List.of(), emitted::add);
+
+        ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
+        verify(model, times(2)).call(prompts.capture());
+        assertThat(prompts.getAllValues().getFirst().getUserMessage().getText())
+                .contains("<turn_hint>", "explore_knowledge_graph");
+        var skipped = (ToolResponseMessage) prompts.getAllValues().getLast().getLastUserOrToolResponseMessage();
+        assertThat(skipped.getResponses()).singleElement().satisfies(response -> {
+            assertThat(response.id()).isEqualTo("graph-1");
+            assertThat(response.responseData()).contains("Skipped");
+        });
+        verify(graph, never()).execute(any());
+        assertThat(result.toolCalls()).isZero();
+        assertThat(emitted).extracting(StepTrace::nodeName).doesNotContain("tool:explore_knowledge_graph");
+        assertThat(String.join("", result.tokenStream().collectList().block())).contains("背景");
     }
 
     @Test
@@ -227,10 +259,15 @@ class ReadingAgentEngineTest {
     }
 
     private ReadingAgentEngine buildEngine(ChatModel chatModel, RagRetrievalService rag, JdbcTemplate jdbc) {
+        return buildEngine(chatModel, rag, jdbc, mock(ConceptGraphTool.class));
+    }
+
+    private ReadingAgentEngine buildEngine(
+            ChatModel chatModel, RagRetrievalService rag, JdbcTemplate jdbc, ConceptGraphTool conceptGraphTool) {
         ScopeAwareToolBinder binder = new ScopeAwareToolBinder(
                 new ReadingRetrievalTools(rag, mock(LibraryPassageRetrievalService.class),
                         mock(ChapterDigestService.class), jdbc),
-                new ReaderKnowledgeTools(mock(LibraryNoteSearchTool.class), mock(ConceptGraphTool.class),
+                new ReaderKnowledgeTools(mock(LibraryNoteSearchTool.class), conceptGraphTool,
                         mock(ReadingOverviewTool.class), jdbc),
                 new ReaderActionProposalTools(jdbc, Optional.empty()));
         return new ReadingAgentEngine(
