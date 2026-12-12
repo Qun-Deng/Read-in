@@ -108,6 +108,48 @@ describe('BookChatPanel', () => {
     expect(wrapper.emitted('jump')).toEqual([[2]])
   })
 
+  it('deletes the selected book conversation after confirmation', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.url === '/books/7/chat/sessions') {
+        return [{
+          id: 11,
+          preview: '作者如何看待时间？',
+          questionCount: 1,
+          createdAt: '2026-12-07T08:00:00Z',
+          updatedAt: '2026-12-07T08:01:00Z',
+        }]
+      }
+      if (config.url === '/books/7/chat/sessions/11' && config.method === 'GET') {
+        return {
+          id: 11,
+          bookId: 7,
+          createdAt: '2026-12-07T08:00:00Z',
+          updatedAt: '2026-12-07T08:01:00Z',
+          messages: [],
+        }
+      }
+      if (config.url === '/books/7/chat/sessions/11' && config.method === 'DELETE') return null
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await flushPromises()
+    await wrapper.get('[aria-label="删除当前对话"]').trigger('click')
+    await flushPromises()
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const confirm = [...dialog.querySelectorAll('button')].find(button => button.textContent?.trim() === '删除')!
+    confirm.click()
+    await flushPromises()
+
+    expect(apiRequest).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'DELETE',
+      url: '/books/7/chat/sessions/11',
+    }))
+    expect(wrapper.text()).toContain('和这本书聊点什么')
+  })
+
   it('streams a new conversation via /agent/stream with default READ_SO_FAR spoiler-safe scope', async () => {
     vi.mocked(apiRequest).mockImplementation(async (config) => {
       if (config.url === '/books/7/chat/sessions') return []
