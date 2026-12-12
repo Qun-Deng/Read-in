@@ -241,7 +241,7 @@ describe('AssistantPage', () => {
     expect(sidebar.text()).toContain('局外人里的荒诞感是什么？')
     expect(wrapper.get('[data-testid="assistant-active-title"]').text()).toBe('局外人里的荒诞感是什么？')
 
-    resolveAnswer({
+    const answer: agentApi.ReadingAgentDone = {
       sessionId: 99,
       requestId: 'req',
       scopeLevel: 'LIBRARY',
@@ -249,8 +249,18 @@ describe('AssistantPage', () => {
       content: '荒诞感来自追问与沉默之间的张力。',
       citations: [],
       actions: [],
-    })
+    }
+    resolveAnswer(answer)
     await flushPromises()
+
+    mockedStreamAgent.mockResolvedValueOnce(answer)
+    await textarea.setValue('帮我回顾一下这周读了什么')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const followUp = mockedStreamAgent.mock.calls[1]![0]
+    expect(followUp.sessionId).toBe(99)
+    expect(followUp).not.toHaveProperty('intentHint')
+    expect(followUp.scope).not.toHaveProperty('graphAnchor')
     wrapper.unmount()
   })
 })

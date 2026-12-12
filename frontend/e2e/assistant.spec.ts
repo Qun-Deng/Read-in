@@ -52,19 +52,19 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
   await expect(nav.getByRole('link')).toHaveText([/仪表盘/, /伴读助手/, /我的书架/, /阅读进程/])
   await expect(page.getByTestId('assistant-welcome')).toBeVisible()
 
-  await page.getByRole('radio', { name: '跨书综合' }).click()
+  await expect(page.getByRole('radiogroup', { name: '对话模式' })).toHaveCount(0)
   await page.getByRole('button', { name: '最近有点忙，帮我把阅读计划放慢一点' }).click()
   const reply = page.getByTestId('assistant-answer-completed')
   await expect(reply).toContainText('划线都围绕着孤独')
   await expect(reply.locator('strong')).toHaveText('孤独')
   await expect(reply).not.toContainText('**')
-  await expect(reply.getByTestId('assistant-mode-badge')).toHaveText('跨书综合')
+  await expect(reply.getByTestId('assistant-mode-badge')).toHaveCount(0)
   await expect(reply.getByTestId('assistant-steps')).toContainText('并行检索书架')
   expect(asked).toMatchObject({
     question: '最近有点忙，帮我把阅读计划放慢一点',
-    intentHint: 'IDEA_SYNTHESIS',
     scope: { level: 'LIBRARY', spoilerGuard: false },
   })
+  expect(asked).not.toHaveProperty('intentHint')
   expect(asked!.sessionId).toBeUndefined()
   expect(streamQuery).toMatch(/^\?tz=/)
   await expect(page).toHaveURL(/\/assistant\?session=9$/)

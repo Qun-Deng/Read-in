@@ -8,19 +8,6 @@ export type CitationType = 'NOTE' | 'REFLECTION' | 'PASSAGE'
 
 export type AssistantMode = 'AUTO' | 'FACT_QA' | 'IDEA_SYNTHESIS' | 'SOCRATIC_DIALOGUE' | 'PLAN_COACH'
 
-export interface AssistantModeOption {
-  value: AssistantMode
-  label: string
-  hint: string
-}
-
-export const ASSISTANT_MODE_OPTIONS: AssistantModeOption[] = [
-  { value: 'AUTO', label: '智能路由', hint: '自动识别问题意图' },
-  { value: 'IDEA_SYNTHESIS', label: '跨书综合', hint: '串联多本书的思想呼应与张力' },
-  { value: 'SOCRATIC_DIALOGUE', label: '思辨追问', hint: '结合笔记提出启发式追问' },
-  { value: 'FACT_QA', label: '事实精查', hint: '严谨核对原文与划线依据' },
-]
-
 export interface AssistantStep {
   node: string
   label: string

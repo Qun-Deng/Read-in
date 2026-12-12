@@ -35,7 +35,6 @@ import {
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
 
 import {
-  ASSISTANT_MODE_OPTIONS,
   CITATION_TYPE_LABELS,
   citationLocation,
   deleteAssistantSession,
@@ -44,7 +43,6 @@ import {
   renameAssistantSession,
   sessionDisplayTitle,
   type AssistantCitation,
-  type AssistantMode,
   type AssistantSession,
   type AssistantStep,
 } from './assistantApi'
@@ -58,7 +56,6 @@ interface Turn {
   actions: AgentActionProposal[]
   note?: string
   steps?: AssistantStep[]
-  modeLabel?: string
 }
 
 interface SessionGroup {
@@ -142,7 +139,7 @@ const groupedSessions = computed<SessionGroup[]>(() => {
 const sidebarCollapsed = ref(readSidebarPreference())
 const turns = ref<Turn[]>([])
 const question = ref('')
-const selectedMode = ref<AssistantMode>('AUTO')
+const pendingIntentHint = ref<string>()
 const allowExternalKnowledge = ref(false)
 const activeGraphAnchor = ref<GraphAnchor | null>(null)
 const streaming = ref(false)
@@ -286,19 +283,17 @@ watch(
     if (typeof promptParam === 'string' && promptParam.trim() && !question.value.trim()) {
       question.value = promptParam.trim()
     }
-    if (
-      typeof modeParam === 'string'
-      && ASSISTANT_MODE_OPTIONS.some((option) => option.value === modeParam)
-    ) {
-      selectedMode.value = modeParam as AssistantMode
-    }
+    // Deep links can suggest an intent for the first question, not the whole session.
+    pendingIntentHint.value = modeParam === 'IDEA_SYNTHESIS' || modeParam === 'SOCRATIC_DIALOGUE' || modeParam === 'FACT_QA'
+      ? modeParam
+      : undefined
     const concept = typeof conceptParam === 'string' && conceptParam.trim() ? conceptParam.trim() : null
     const noteId = parsePositiveInt(noteIdParam)
     const linkId = parsePositiveInt(linkIdParam)
     const communityId = parsePositiveInt(communityIdParam)
-    if (concept || noteId || linkId || communityId) {
-      activeGraphAnchor.value = { concept, noteId, linkId, communityId }
-    }
+    activeGraphAnchor.value = concept || noteId || linkId || communityId
+      ? { concept, noteId, linkId, communityId }
+      : null
   },
   { immediate: true },
 )
@@ -465,8 +460,8 @@ async function send(text = question.value): Promise<void> {
   errorMessage.value = ''
   streaming.value = true
   stickToBottom.value = true
-  const selectedModeOption = ASSISTANT_MODE_OPTIONS.find((option) => option.value === selectedMode.value)
-  const modeDisplayLabel = selectedMode.value === 'AUTO' ? '全书架' : (selectedModeOption?.label ?? '全书架')
+  const intentHint = pendingIntentHint.value
+  pendingIntentHint.value = undefined
   const graphAnchorSnapshot = activeGraphAnchor.value
   activeGraphAnchor.value = null
 
@@ -481,7 +476,6 @@ async function send(text = question.value): Promise<void> {
     actions: [],
     note: '正在翻阅你的书架…',
     steps: [],
-    modeLabel: modeDisplayLabel,
   })
   // The reactive copy in the list, so streamed updates render.
   const turn = turns.value[turns.value.length - 1]!
@@ -493,7 +487,7 @@ async function send(text = question.value): Promise<void> {
         sessionId: sessionId.value ?? undefined,
         requestId,
         question: trimmed,
-        intentHint: selectedMode.value === 'AUTO' ? undefined : selectedMode.value,
+        ...(intentHint ? { intentHint } : {}),
         scope: {
           level: 'LIBRARY',
           spoilerGuard: false,
@@ -950,10 +944,9 @@ onBeforeUnmount(() => {
           <article v-for="turn in turns" :key="turn.key" :class="turn.role === 'USER' ? 'flex justify-end' : ''">
             <p v-if="turn.role === 'USER'" class="max-w-[80%] whitespace-pre-line rounded bg-[#F3F1EC] px-3.5 py-2.5 text-sm leading-6">{{ turn.content }}</p>
             <div v-else class="group/answer w-full" :data-testid="`assistant-answer-${turn.status.toLowerCase()}`">
-              <p v-if="turn.note || turn.modeLabel" class="mb-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[#8C8881]">
+              <p v-if="turn.note" class="mb-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[#8C8881]">
                 <LoaderCircle v-if="turn.status === 'PENDING'" :size="12" class="animate-spin" aria-hidden="true" />
-                <span v-if="turn.modeLabel" class="rounded bg-[#F3EBDD] px-1.5 py-0.5 text-[10px] text-[#7A5A2E]" data-testid="assistant-mode-badge">{{ turn.modeLabel }}</span>
-                <span v-if="turn.note">{{ turn.note }}</span>
+                <span>{{ turn.note }}</span>
               </p>
               <ol v-if="turn.steps && turn.steps.length" class="mb-3 flex flex-wrap gap-1.5" aria-label="检索步骤" data-testid="assistant-steps">
                 <li
@@ -1075,26 +1068,8 @@ onBeforeUnmount(() => {
 
         <form class="border-t border-[#EFECE6] bg-[#FCFBF9] p-3 sm:p-4" @submit.prevent="send()">
           <p v-if="errorMessage" role="alert" class="mb-2 text-xs text-[#8B4940]">{{ errorMessage }}</p>
-          <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="对话模式" data-testid="assistant-mode-switcher">
-              <button
-                v-for="option in ASSISTANT_MODE_OPTIONS"
-                :key="option.value"
-                type="button"
-                role="radio"
-                :aria-checked="selectedMode === option.value"
-                :title="option.hint"
-                class="focus-ring rounded-full border px-2.5 py-1 text-[11px] transition-colors"
-                :class="selectedMode === option.value
-                  ? 'border-[#B8894A] bg-[#F3EBDD] text-[#7A5A2E]'
-                  : 'border-[#E5E2DC] bg-transparent text-[#6F6C65] hover:border-[#C9C4BA]'"
-                @click="selectedMode = option.value"
-              >
-                {{ option.label }}
-              </button>
-            </div>
+          <div v-if="enabledMcpServers.length > 0" class="mb-2 flex justify-end">
             <button
-              v-if="enabledMcpServers.length > 0"
               type="button"
               role="switch"
               :aria-checked="allowExternalKnowledge"
