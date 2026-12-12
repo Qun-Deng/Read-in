@@ -52,9 +52,34 @@ public class AgentTraceQueryService {
                 .toList();
     }
 
+    /**
+     * Latest run steps per client request id for one conversation, used to replay traces in history.
+     */
     @Transactional(readOnly = true)
-    public AgentRunVO getRun(long runId) {
-        long userId = currentUser();
+    public Map<UUID, List<AgentRunStepVO>> stepsByRequest(long userId, long sessionId) {
+        List<RunRef> runs = jdbc.query("""
+                SELECT id, request_id
+                FROM agent_runs
+                WHERE user_id = :userId AND session_id = :sessionId AND request_id IS NOT NULL
+                ORDER BY id ASC
+                """, new MapSqlParameterSource("userId", userId).addValue("sessionId", sessionId),
+                (rs, i) -> new RunRef(rs.getLong("id"), rs.getObject("request_id", UUID.class)));
+        if (runs.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, Long> latestRunByRequest = new HashMap<>();
+        for (RunRef run : runs) {
+            latestRunByRequest.put(run.requestId(), run.id());
+        }
+        Map<Long, List<AgentRunStepVO>> stepsByRun = loadSteps(userId, List.copyOf(latestRunByRequest.values()));
+        Map<UUID, List<AgentRunStepVO>> result = new HashMap<>();
+        latestRunByRequest.forEach((requestId, runId) ->
+                result.put(requestId, stepsByRun.getOrDefault(runId, List.of())));
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public AgentRunVO getRun(long runId) {        long userId = currentUser();
         List<RunRow> runs = jdbc.query("""
                 SELECT id, session_id, request_id, agent_name, mode, status,
                        tool_calls, reflection_rounds, evidence_count, duration_ms,
@@ -211,5 +236,8 @@ public class AgentTraceQueryService {
             String errorMessage,
             OffsetDateTime createdAt,
             OffsetDateTime finishedAt) {
+    }
+
+    private record RunRef(Long id, UUID requestId) {
     }
 }

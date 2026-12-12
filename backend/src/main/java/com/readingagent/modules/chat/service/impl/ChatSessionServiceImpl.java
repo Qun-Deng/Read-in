@@ -7,6 +7,8 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.book.mapper.BookMapper;
 import com.readingagent.modules.book.model.entity.Book;
+import com.readingagent.modules.agent.graph.AgentRunVO.AgentRunStepVO;
+import com.readingagent.modules.agent.graph.AgentTraceQueryService;
 import com.readingagent.modules.chat.mapper.ChatMessageCitationMapper;
 import com.readingagent.modules.chat.mapper.ChatMessageMapper;
 import com.readingagent.modules.chat.mapper.ChatSessionMapper;
@@ -37,6 +39,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,6 +55,12 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     private final ChatMessageMapper messageMapper;
     private final ChatMessageCitationMapper citationMapper;
     private final ObjectMapper objectMapper;
+    private AgentTraceQueryService traceQueryService;
+
+    @Autowired(required = false)
+    public void setTraceQueryService(AgentTraceQueryService traceQueryService) {
+        this.traceQueryService = traceQueryService;
+    }
 
     public ChatSessionServiceImpl(
             BookMapper bookMapper,
@@ -283,6 +292,8 @@ public class ChatSessionServiceImpl implements ChatSessionService {
                         .filter(message -> ChatRole.ASSISTANT.name().equals(message.getRole()))
                         .map(ChatMessage::getId)
                         .toList());
+        Map<UUID, List<AgentRunStepVO>> steps = traceQueryService == null
+                ? Map.of() : traceQueryService.stepsByRequest(userId, sessionId);
         return new ChatConversationVO(
                 session.getId(),
                 session.getBookId(),
@@ -298,7 +309,10 @@ public class ChatSessionServiceImpl implements ChatSessionService {
                                 message.getReviewSpineIndex(),
                                 message.getMaxChunkIndex(),
                                 message.getCreatedAt(),
-                                citations.getOrDefault(message.getId(), List.of())))
+                                citations.getOrDefault(message.getId(), List.of()),
+                                ChatRole.ASSISTANT.name().equals(message.getRole())
+                                        ? steps.getOrDefault(message.getRequestId(), List.of())
+                                        : List.of()))
                         .toList());
     }
 
