@@ -306,6 +306,6 @@ test('manages preferences in settings and creates an active reading plan', async
   await page.screenshot({ path: info.outputPath('active-plan.png'), scale: 'css' })
   await page.goto('/settings')
   await expect(page.getByRole('heading', { name: 'AI 用量与预算' })).toBeVisible()
-  await expect(page.getByText('2,020')).toBeVisible()
+  await expect(page.getByText('2,020', { exact: true })).toBeVisible()
   await expect(page.getByText('城市生活')).toBeVisible()
 })
