@@ -106,19 +106,40 @@ const sessionId = computed<number | null>(() => {
 
 const sessionsQuery = useQuery({ queryKey: ['assistant-sessions'], queryFn: listAssistantSessions, staleTime: 10_000 })
 const sessions = computed(() => sessionsQuery.data.value ?? [])
+const bookSearch = ref('')
+const debouncedBookSearch = ref('')
+let bookSearchTimer: ReturnType<typeof setTimeout> | undefined
+watch(bookSearch, (value) => {
+  clearTimeout(bookSearchTimer)
+  bookSearchTimer = setTimeout(() => {
+    debouncedBookSearch.value = value.trim()
+  }, 250)
+})
+onBeforeUnmount(() => clearTimeout(bookSearchTimer))
 const booksQuery = useQuery({
-  queryKey: ['assistant-books'],
-  queryFn: () => listBooks({ page: 1, size: 100 }),
+  queryKey: computed(() => ['assistant-books', debouncedBookSearch.value]),
+  queryFn: () => listBooks({
+    page: 1,
+    size: 100,
+    ...(debouncedBookSearch.value ? { keyword: debouncedBookSearch.value } : {}),
+  }),
   staleTime: 60_000,
 })
 const books = computed<Book[]>(() => booksQuery.data.value?.records ?? [])
 const selectedBookId = ref<string | null>(null)
 const selectedBookMode = ref<'WHOLE_BOOK' | 'READ_SO_FAR'>('WHOLE_BOOK')
-const selectedBook = computed(() => books.value.find(book => String(book.id) === selectedBookId.value) ?? null)
+const selectedBookCache = ref<Book | null>(null)
+const selectedBook = computed(() => books.value.find(book => String(book.id) === selectedBookId.value)
+  ?? (selectedBookCache.value && String(selectedBookCache.value.id) === selectedBookId.value
+    ? selectedBookCache.value
+    : null))
 
 function onBookSelect(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
   selectedBookId.value = value || null
+  selectedBookCache.value = value
+    ? books.value.find(book => String(book.id) === value) ?? null
+    : null
 }
 const activeSession = computed(() =>
   sessionId.value === null ? null : sessions.value.find((item) => item.id === sessionId.value) ?? null,
@@ -687,6 +708,13 @@ onBeforeUnmount(() => {
       >
         全库
       </button>
+      <input
+        v-model="bookSearch"
+        type="search"
+        aria-label="搜索书名"
+        placeholder="搜索书名"
+        class="focus-ring h-7 w-[96px] rounded border border-[#E5E2DC] bg-[#FCFBF9] px-2 text-[11px] text-[#5F5C56] placeholder:text-[#A8A39A]"
+      />
       <select
         :value="selectedBookId ?? ''"
         aria-label="收窄到单本书"
@@ -694,6 +722,10 @@ onBeforeUnmount(() => {
         @change="onBookSelect"
       >
         <option value="">选择一本书…</option>
+        <option
+          v-if="selectedBook && !books.some(book => String(book.id) === selectedBookId)"
+          :value="selectedBookId ?? ''"
+        >{{ selectedBook?.title }}</option>
         <option v-for="book in books" :key="book.id" :value="String(book.id)">{{ book.title }}</option>
       </select>
       <span v-if="selectedBook" class="text-[#8A6A2F]">仅《{{ selectedBook.title }}》</span>
