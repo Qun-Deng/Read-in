@@ -25,7 +25,7 @@ final class RunBudget {
         remainingChat = switch (task) {
             case DIRECT_STATS, HISTORY_UNAVAILABLE -> 0;
             case EXPLAIN_SELECTION -> 1;
-            case ENTITY_RECALL -> 2;
+            case ENTITY_RECALL -> Math.min(2, decisions);
             case CROSS_BOOK_COMPARE -> Math.min(2, decisions) + 1;
             case LEGACY -> decisions + 1;
         };
@@ -42,6 +42,12 @@ final class RunBudget {
 
     boolean canDecide() {
         return remainingChat > 1 && remainingTools > 0;
+    }
+
+    // An identity check renders a verified quote directly, without a separate generation.
+    boolean canAssessMore() {
+        checkActive();
+        return remainingChat > 0 && remainingTools > 0;
     }
 
     long remainingNanos() {

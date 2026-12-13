@@ -98,6 +98,7 @@ public class ReadingAgentEngine {
             int toolCalls,
             Task task,
             String comparisonOutcome,
+            String entityOutcome,
             ComparisonClarification pending,
             List<StepTrace> steps) {
     }
@@ -298,7 +299,7 @@ public class ReadingAgentEngine {
             output = output.concatWith(streamAnswer(run, model, envelope, instruction));
         }
         return new ExecutionResult(run.scope, run.registry, envelope, output, run.decisions, run.toolCalls,
-                run.task, answer.outcome(), plan.pending(), List.copyOf(run.steps));
+                run.task, answer.outcome(), null, plan.pending(), List.copyOf(run.steps));
     }
 
     private ExecutionResult executeReadingTask(RunState run, ReadingAgentRequest request, String subject, ChatModel model) {
@@ -313,21 +314,18 @@ public class ReadingAgentEngine {
         long start = System.nanoTime();
         PromptEnvelope envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
                 List.of(), run.registry, null, null, List.of());
-        if (outcome != null && outcome.reply == null && envelope.hydratedEvidence().isEmpty()) {
+        if (run.registry.evidenceCount() > 0 && envelope.hydratedEvidence().isEmpty()) {
             outcome = EntityRecall.Outcome.EMPTY;
         }
         run.step(NODE_HYDRATE_CONTEXT, outcome == null ? "选区直接解释" : "人物回查：" + outcome, elapsedMs(start));
         run.budget.checkActive();
-        if (outcome != null && outcome.reply != null) {
-            return result(run, envelope, Flux.just(outcome.reply));
+        if (outcome != null) {
+            var text = outcome.answer(subject, envelope.hydratedEvidence());
+            return new ExecutionResult(run.scope, run.registry, envelope, Flux.just(text), run.decisions, run.toolCalls,
+                    run.task, null, outcome.name(), null, List.copyOf(run.steps));
         }
-        String instruction = outcome == null
-                ? "仅解释眼前选句，用两三句话说清字面意思与可能的含义。不要猜测全章作用或后续内容。"
-                : "只根据所给正文说明身份并引用标签。仅出现名字不等于已确认身份；同名或身份不明时展示原文并请读者澄清。";
-        if (outcome == EntityRecall.Outcome.CANDIDATE) {
-            instruction += "原名未命中，补查结果只是候选，必须明确提示可能不是同一个人，不能直接认定。";
-        }
-        return result(run, envelope, streamAnswer(run, model, envelope, instruction));
+        return result(run, envelope, streamAnswer(run, model, envelope,
+                "仅解释眼前选句，用两三句话说清字面意思与可能的含义。不要猜测全章作用或后续内容。"));
     }
 
     private ExecutionResult executeLegacy(RunState run, long sessionId, ReadingAgentRequest request,
@@ -465,7 +463,7 @@ public class ReadingAgentEngine {
 
     private static ExecutionResult result(RunState run, PromptEnvelope envelope, Flux<String> stream) {
         return new ExecutionResult(run.scope, run.registry, envelope, stream, run.decisions, run.toolCalls,
-                run.task, null, null, List.copyOf(run.steps));
+                run.task, null, null, null, List.copyOf(run.steps));
     }
 
     private List<ToolResponse> executeToolRoundParallel(

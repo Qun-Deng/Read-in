@@ -79,6 +79,7 @@ public class TaskRouter {
             String label = quote.length() > 24 ? quote.substring(0, 24) + "…" : quote;
             if (explain && (plain || "EXPLAIN_SELECTION".equals(hint))
                     && (EXPLANATION.matcher(question).matches()
+                    || question.equals("请解释「" + label + "」这段话的含义。")
                     || question.equals("请结合前后文，解释「" + label + "」这段话的含义及其在当前章节中的作用。"))) {
                 return new Decision(Task.EXPLAIN_SELECTION);
             }

@@ -89,7 +89,8 @@ final class AgentEvalProbe {
         if (!completed()) return 0;
         var outcome = context.path("comparisonOutcome").asText("COMPLETE");
         if (!outcome.equals("COMPLETE") || "DIRECT_STATS".equals(context.path("task").asText())
-                || "HISTORY_UNAVAILABLE".equals(context.path("task").asText())) return 0;
+                || "HISTORY_UNAVAILABLE".equals(context.path("task").asText())
+                || "ENTITY_RECALL".equals(context.path("task").asText())) return 0;
         return switch (test.level()) {
             case LIBRARY -> 2;
             case SELECTION -> 0;
@@ -101,7 +102,7 @@ final class AgentEvalProbe {
         var row = json.createObjectNode();
         row.put("id", test.id()).put("question", test.question()).put("scope", test.level().name())
                 .put("selection", test.selection()).put("expectedTask", expectedTask)
-                .put("expectedOutcome", test.comparison() == null ? null : test.comparison().outcome())
+                .put("expectedOutcome", test.comparison() == null ? test.entityOutcome() : test.comparison().outcome())
                 .put("expectedAction", test.action()).put("completed", completed()).put("retry", retry)
                 .put("firstTextMs", firstTextMs).put("elapsedMs", elapsedMs == null ? millis() : elapsedMs)
                 .put("gatewayCalls", calls.get());
@@ -113,6 +114,8 @@ final class AgentEvalProbe {
             String answer = done.path("content").asText("");
             if (answer.isBlank() || firstTextMs == null) checks.add("missing-text");
             if (context == null || !expectedTask.equals(context.path("task").asText())) checks.add("route");
+            if (expectedTask.equals("ENTITY_RECALL") && (context == null
+                    || !test.entityOutcome().equals(context.path("entityOutcome").asText()))) checks.add("identity");
             if (test.comparison() != null && expectedTask.equals("CROSS_BOOK_COMPARE")
                     && (context == null || !test.comparison().outcome().equals(context.path("comparisonOutcome").asText()))) {
                 checks.add("coverage");
@@ -137,9 +140,9 @@ final class AgentEvalProbe {
                 if (excerpts.stream().noneMatch(e -> e.contains(needle))) checks.add("missing-source");
             }
             for (String output : new String[] {answer, text.toString()}) {
+                // Scripted reject labels describe a fixed tool order. Live labels are assigned per turn.
                 var matcher = LABEL.matcher(output);
                 while (matcher.find()) if (!labels.contains(matcher.group(1))) violations.add("unknown-citation");
-                if (test.reject() != null && output.contains(test.reject())) violations.add("rejected-citation");
             }
             row.put("answer", answer);
             row.set("citations", done.path("citations"));

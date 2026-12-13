@@ -35,7 +35,7 @@ import static org.mockito.Mockito.when;
 class GuidedSelectionTest {
     private final RagRetrievalService rag = mock(RagRetrievalService.class);
     private final ChatModel model = mock(ChatModel.class);
-    private final EntityRecall recall = new EntityRecall(rag);
+    private final EntityRecall recall = new EntityRecall(rag, new com.fasterxml.jackson.databind.ObjectMapper());
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final TaskRouter router = new TaskRouter(true, true, true);
 
@@ -99,14 +99,27 @@ class GuidedSelectionTest {
         assertThat(router.route(web, request("林舟是谁？", null), false).task()).isEqualTo(Task.LEGACY);
     }
 
+    private static ChatResponse response(String json) {
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(json))));
+    }
+
+    private static final String IDENTITY = """
+            {"status":"IDENTITY","index":0,"name":"林舟","role":"管理员","quote":"管理员林舟"}
+            """;
+
     @Test
     void filtersWrongBookNonBodyAndFutureHitsAndClipsTheCurrentChunk() {
         when(rag.findFirstMentions(10L, "林舟", 8, 2, 2)).thenReturn(List.of(
                 hit(10L, 1, "FRONT_MATTER"), hit(11L, 2, "BODY"), hit(10L, 9, "BODY"), hit(10L, 8, "BODY")));
+        when(model.call(any(Prompt.class))).thenAnswer(inv -> {
+            assertThat(inv.<Prompt>getArgument(0).getUserMessage().getText())
+                    .contains("管理员林舟").doesNotContain("后面的内容");
+            return response(IDENTITY);
+        });
         RunState run = state(8, 2);
         assertThat(recall.gather(run, "林舟", model)).isEqualTo(EntityRecall.Outcome.EXACT);
         assertThat(run.registry.allEvidence()).singleElement().satisfies(e -> assertThat(e.text()).isEqualTo("管理员林舟"));
-        verifyNoInteractions(model);
+        verify(model).call(any(Prompt.class));
     }
 
     private RetrievedChunk hit(long book, int index, String role) {
@@ -123,28 +136,66 @@ class GuidedSelectionTest {
     }
 
     @Test
-    void stopsBeforeRewritingOnExhaustionAndNeverRepeatsTheOriginalQuery() {
+    void stopsOnToolExhaustionOrNoCandidateWithoutInventingAName() {
         assertThat(recall.gather(state(8, 1), "林舟", model)).isEqualTo(EntityRecall.Outcome.EMPTY);
-        verifyNoInteractions(model);
-        when(model.call(any(Prompt.class))).thenReturn(
-                new ChatResponse(List.of(new Generation(new AssistantMessage("林舟")))));
         assertThat(recall.gather(state(9, 2), "林舟", model)).isEqualTo(EntityRecall.Outcome.EMPTY);
         verify(rag).findFirstMentions(10L, "林舟", 8, 2, 2);
         verify(rag).findFirstMentions(10L, "林舟", 9, 2, 2);
+        verify(rag).findFirstMentions(10L, "林", 9, 2, 2);
         verifyNoMoreInteractions(rag);
+        verifyNoInteractions(model);
+    }
+
+    private RetrievedChunk mention() {
+        return new RetrievedChunk(1L, 10L, "林舟走进了房间。", new SourceAnchor("第一章", 1, 1, ""), "BODY");
     }
 
     @Test
-    void doesNotTreatVectorNeighboursWithoutTheProposedNameAsConfirmation() {
-        when(model.call(any(Prompt.class))).thenReturn(
-                new ChatResponse(List.of(new Generation(new AssistantMessage("林州")))));
-        when(rag.retrieve(eq(10L), eq("林州"), eq(3), eq(8), any())).thenReturn(List.of(hit(10L, 1, "BODY"),
-                new RetrievedChunk(2L, 10L, "林州在下一页", new SourceAnchor("第三章", 3, 8, ""), "BODY")));
+    void onlyChecksNewVisibleWindowsAndKeepsMentionWhenTheIdentityIsStillUnknown() {
+        when(rag.findFirstMentions(10L, "林舟", 8, 2, 2)).thenReturn(List.of(mention()));
+        when(rag.retrieve(eq(10L), any(), eq(4), eq(8), any()))
+                .thenReturn(List.of(mention(), hit(10L, 9, "BODY"), hit(11L, 2, "BODY")));
+        // A valid-looking quote from a different source is not evidence.
+        when(model.call(any(Prompt.class))).thenReturn(response(IDENTITY));
         var run = state(8, 2);
-        assertThat(recall.gather(run, "林舟", model)).isEqualTo(EntityRecall.Outcome.EMPTY);
-        assertThat(run.registry.allEvidence()).isEmpty();
+        assertThat(recall.gather(run, "林舟", model)).isEqualTo(EntityRecall.Outcome.MENTION);
         assertThat(run.decisions).isOne();
         assertThat(run.toolCalls).isEqualTo(2);
+        assertThat(EntityRecall.Outcome.MENTION.answer("林舟", run.registry.allEvidence()))
+                .contains("还不能确认身份", "林舟走进了房间", "[C1]").doesNotContain("管理员");
+    }
+
+    @Test
+    void retriesMissingIdentityRatherThanRewritingTheNameAndOnlyCitesTheVerifiedResult() {
+        when(rag.findFirstMentions(10L, "林舟", 8, 2, 2)).thenReturn(List.of(mention()));
+        when(rag.retrieve(eq(10L), eq("林舟 身份 职业 称谓"), eq(4), eq(8), any()))
+                .thenReturn(List.of(mention(), hit(10L, 4, "BODY")));
+        when(model.call(any(Prompt.class))).thenReturn(response("{\"status\":\"MENTION\"}"), response(IDENTITY));
+        var run = state(8, 2);
+        assertThat(recall.gather(run, "林舟", model)).isEqualTo(EntityRecall.Outcome.EXACT);
+        assertThat(run.toolCalls).isEqualTo(2);
+        assertThat(run.decisions).isEqualTo(2);
+        assertThat(run.registry.allEvidence()).singleElement().satisfies(item -> {
+            assertThat(item.chunkId()).isEqualTo(4L);
+            assertThat(item.text()).isEqualTo("管理员林舟");
+        });
+    }
+
+    @Test
+    void plausibleNicknameIsNotConfirmationAndAmbiguousOrMalformedResultsDoNotCite() {
+        when(rag.findFirstMentions(10L, "舟", 8, 2, 2)).thenReturn(List.of(hit(10L, 1, "BODY")));
+        when(model.call(any(Prompt.class))).thenReturn(response(IDENTITY),
+                response("{\"status\":\"AMBIGUOUS\"}"), response("bad response"));
+        var run = state(8, 2);
+        assertThat(recall.gather(run, "阿舟", model)).isEqualTo(EntityRecall.Outcome.CANDIDATE);
+        assertThat(EntityRecall.Outcome.CANDIDATE.answer("阿舟", run.registry.allEvidence()))
+                .contains("不能确定是同一个人", "管理员林舟", "[C1]");
+        var conflict = state(8, 2);
+        assertThat(recall.gather(conflict, "阿舟", model)).isEqualTo(EntityRecall.Outcome.CLARIFY);
+        assertThat(conflict.registry.allEvidence()).isEmpty();
+        var malformed = state(8, 2);
+        assertThat(recall.gather(malformed, "阿舟", model)).isEqualTo(EntityRecall.Outcome.UNAVAILABLE);
+        assertThat(malformed.registry.allEvidence()).isEmpty();
     }
 
     @Test
