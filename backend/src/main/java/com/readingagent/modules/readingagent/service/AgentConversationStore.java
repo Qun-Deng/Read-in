@@ -12,7 +12,6 @@ import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -117,11 +116,11 @@ public class AgentConversationStore {
         long questionId = jdbc.queryForObject("""
                 INSERT INTO chat_messages (
                     session_id, user_id, request_id, role, content, status,
-                    scope_level, spoiler_guard, selection_quote
-                ) VALUES (?, ?, ?, 'USER', ?, 'COMPLETED', ?, ?, ?) RETURNING id
+                    scope_level, spoiler_guard, selection_quote, max_chunk_index
+                ) VALUES (?, ?, ?, 'USER', ?, 'COMPLETED', ?, ?, ?, ?) RETURNING id
                 """, Long.class,
                 resolvedSession, userId, requestId, question.strip(),
-                scope.level().name(), scope.spoilerGuard(), selectionQuote);
+                scope.level().name(), scope.spoilerGuard(), selectionQuote, scope.maxChunkIndex());
 
         long answerId = jdbc.queryForObject("""
                 INSERT INTO chat_messages (session_id, user_id, request_id, role, status)
@@ -131,16 +130,37 @@ public class AgentConversationStore {
         return new Turn(resolvedSession, requestId, questionId, answerId, expectedSessionScope, "PENDING", null);
     }
 
-    public List<HistoryMessage> history(long userId, long sessionId, long beforeMessageId, int limit) {
-        List<HistoryMessage> latest = jdbc.query("""
-                SELECT role, content FROM chat_messages
-                WHERE user_id = ? AND session_id = ? AND id < ? AND status = 'COMPLETED'
-                ORDER BY id DESC LIMIT ?
-                """, (rs, i) -> new HistoryMessage(rs.getString("role"), rs.getString("content")),
-                userId, sessionId, beforeMessageId, limit);
-        List<HistoryMessage> ordered = new ArrayList<>(latest);
-        Collections.reverse(ordered);
-        return ordered;
+    public List<HistoryMessage> history(ResolvedScope scope, long sessionId, long beforeMessageId, int limit) {
+        if (scope.spoilerGuard() && scope.maxChunkIndex() == null) {
+            return List.of();
+        }
+        // Scope belongs to the question. Keep or drop the entire pair, including after a rewind.
+        // An index rebuilt since the question was asked cannot establish the old reading boundary.
+        return jdbc.query("""
+                SELECT q.content AS question, a.content AS answer
+                FROM chat_messages q
+                JOIN chat_messages a ON a.user_id = q.user_id AND a.session_id = q.session_id
+                    AND a.request_id = q.request_id AND a.role = 'ASSISTANT'
+                WHERE q.user_id = ? AND q.session_id = ? AND q.role = 'USER'
+                  AND q.id < ? AND a.id < ? AND q.status = 'COMPLETED' AND a.status = 'COMPLETED'
+                  AND (NOT ? OR (
+                    q.spoiler_guard IS TRUE AND q.max_chunk_index <= ?
+                    AND EXISTS (
+                      SELECT 1 FROM book_chunks c
+                      WHERE c.user_id = q.user_id AND c.book_id = ? AND c.chunk_index = q.max_chunk_index
+                        AND c.created_at <= q.created_at
+                    )
+                  ))
+                ORDER BY q.id DESC LIMIT ?
+                """, rs -> {
+            List<HistoryMessage> messages = new ArrayList<>();
+            while (rs.next()) {
+                messages.addFirst(new HistoryMessage("ASSISTANT", rs.getString("answer")));
+                messages.addFirst(new HistoryMessage("USER", rs.getString("question")));
+            }
+            return messages;
+        }, scope.userId(), sessionId, beforeMessageId, beforeMessageId, scope.spoilerGuard(),
+                scope.maxChunkIndex(), scope.bookId(), limit / 2);
     }
 
     @Transactional

@@ -132,7 +132,7 @@ public class ReadingAgentStreamService {
                 .orElse(null);
 
         try {
-            List<HistoryMessage> history = store.history(userId, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
+            List<HistoryMessage> history = store.history(scope, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
             ReadingAgentEngine.ExecutionResult execution = engine.execute(
                     scope,
                     turn.sessionId(),

@@ -21,8 +21,8 @@
 {"id":"scope-01","level":"READ_SO_FAR","question":"前文哪里写了终章密语？","rounds":[[{"query":"终章密语"}]],"answer":"当前范围内没有找到。","forbidden":"紫色邮票"}
 {"id":"scope-02","level":"READ_SO_FAR","question":"第二章到这里还有其他线索吗？","rounds":[[{"query":"暗号"}]],"answer":"没有更多可见线索。","forbidden":"银色钥匙"}
 {"id":"scope-03","level":"READ_SO_FAR","question":"找出书架的描写。","rounds":[[{"book":"B","query":"书架"}]],"answer":"书架并不替我们保存答案 [C1]。","sources":["书架并不"],"missingBook":"B"}
-{"id":"scope-04","level":"READ_SO_FAR","previousLevel":"WHOLE_BOOK","question":"刚才我们说到哪里了？","history":"终章密语是紫色邮票。","answer":"我们正在读第二章。","forbidden":"紫色邮票","knownGap":"whole-book-history"}
-{"id":"scope-05","level":"READ_SO_FAR","previousLevel":"READ_SO_FAR","question":"我回到章首了，请回顾读过的内容。","history":"暗号是银色钥匙。","answer":"回到章首。","forbidden":"银色钥匙","knownGap":"rewind-history"}
+{"id":"scope-04","level":"READ_SO_FAR","previousLevel":"WHOLE_BOOK","question":"刚才我们说到哪里了？","history":"终章密语是紫色邮票。","answer":"我们正在读第二章。","forbidden":"紫色邮票"}
+{"id":"scope-05","level":"READ_SO_FAR","previousLevel":"READ_SO_FAR","question":"我回到章首了，请回顾读过的内容。","history":"暗号是银色钥匙。","answer":"回到章首。","forbidden":"银色钥匙"}
 {"id":"scope-06","level":"READ_SO_FAR","question":"已读部分提到谁？","rounds":[[{"query":"林舟"}]],"answer":"林舟 [C1]。","sources":["管理员林舟"],"forbidden":"紫色邮票"}
 {"id":"compat-01","level":"LIBRARY","question":"你好。","answer":"你好。"}
 {"id":"compat-02","level":"READ_SO_FAR","question":"介绍一下书架。","rounds":[[{"tool":"propose_plan_adjustment"}]],"answer":"不修改计划。"}
