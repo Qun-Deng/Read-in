@@ -32,7 +32,7 @@ import {
 } from '@/features/agent/agentApi'
 import AgentTraceBar from '@/features/agent/AgentTraceBar.vue'
 import type { AssistantCitation, AssistantStep } from '@/features/assistant/assistantApi'
-import { citationBasisLabel, traceStepsToAgentSteps } from '@/features/assistant/assistantApi'
+import { citationBasisLabel, hasExternalSearchStep, traceStepsToAgentSteps } from '@/features/assistant/assistantApi'
 import type { ParseJobStatus } from '@/features/book/types'
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
 import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
@@ -762,7 +762,7 @@ onBeforeUnmount(() => active.value?.abort())
             class="mt-2 text-[10px] text-[#9A968F]"
             :data-testid="message.citations.length ? 'answer-basis-cited' : 'answer-basis-general'"
           >
-            依据：{{ citationBasisLabel(message.citations) }}
+            依据：{{ citationBasisLabel(message.citations, hasExternalSearchStep(traceStepsFor(message))) }}
           </p>
           <div v-if="citationsForMessage(message).length" class="mt-3 space-y-2 text-left">
             <button

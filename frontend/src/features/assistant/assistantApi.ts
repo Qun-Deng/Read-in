@@ -40,20 +40,28 @@ export interface AssistantContextEvent {
   reflectionRounds?: number
 }
 
-export function citationBasisLabel(citations: readonly unknown[]): string {
-  if (!citations || citations.length === 0) return '未引用书内资料 · 含通识或推断'
-  const types = new Set<string>()
-  for (const citation of citations) {
-    if (citation && typeof citation === 'object' && 'type' in citation) {
-      const type = (citation as { type?: unknown }).type
-      if (typeof type === 'string' && type) types.add(type)
+export function citationBasisLabel(citations: readonly unknown[], hasExternalSource = false): string {
+  let base = '书内原文'
+  if (!citations || citations.length === 0) {
+    base = '未引用书内资料 · 含通识或推断'
+  } else {
+    const types = new Set<string>()
+    for (const citation of citations) {
+      if (citation && typeof citation === 'object' && 'type' in citation) {
+        const type = (citation as { type?: unknown }).type
+        if (typeof type === 'string' && type) types.add(type)
+      }
     }
+    const hasPassage = types.size === 0 || types.has('PASSAGE')
+    const hasNotes = types.has('NOTE') || types.has('REFLECTION')
+    base = hasPassage && hasNotes ? '书内原文 + 读者笔记' : hasNotes ? '读者笔记' : '书内原文'
   }
-  const hasPassage = types.size === 0 || types.has('PASSAGE')
-  const hasNotes = types.has('NOTE') || types.has('REFLECTION')
-  if (hasPassage && hasNotes) return '书内原文 + 读者笔记'
-  if (hasNotes) return '读者笔记'
-  return '书内原文'
+  if (!hasExternalSource) return base
+  return base.startsWith('未引用') ? '联网资料' : `${base} + 联网资料`
+}
+
+export function hasExternalSearchStep(steps?: AssistantStep[]): boolean {
+  return (steps ?? []).some(step => (step.node ?? '').includes('search_web'))
 }
 
 export interface AssistantCitation {

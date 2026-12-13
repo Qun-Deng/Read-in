@@ -91,6 +91,12 @@ describe('BookChatPanel', () => {
               chunkIndex: 4,
               excerpt: '时间并不是刻度。',
             }],
+            steps: [{
+              stepIndex: 1,
+              nodeName: 'tool:search_web',
+              summary: '联网搜索「时间是什么」',
+              durationMs: 320,
+            }],
           }],
         }
       }
@@ -104,7 +110,7 @@ describe('BookChatPanel', () => {
     expect(wrapper.text()).toContain('作者如何看待时间？')
     expect(wrapper.text()).toContain('时间来自记忆。[C1]')
     expect(wrapper.text()).toContain('时间并不是刻度。')
-    expect(wrapper.get('[data-testid="answer-basis-cited"]').text()).toContain('书内原文')
+    expect(wrapper.get('[data-testid="answer-basis-cited"]').text()).toContain('书内原文 + 联网资料')
     await wrapper.findAll('button').find(button => button.text().includes('时间并不是刻度'))!.trigger('click')
     expect(wrapper.emitted('jump')).toEqual([[2]])
   })
