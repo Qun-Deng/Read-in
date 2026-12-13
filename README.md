@@ -2,6 +2,35 @@
 
 Spring Boot 3 backend with PostgreSQL, MyBatis-Plus, Flyway, JWT authentication and S3-compatible object storage.
 
+Read-in pairs a paginated EPUB reader with a scope-aware reading agent. The reader always has a visible
+boundary: **已读防剧透** (read so far), **当前章**, **整本书**, or **联查全书架**. The book companion and the
+library assistant share the same streaming agent, evidence registry, citation filter and durable trace.
+
+## Reader Features
+
+- **EPUB reader**: paginated layout, virtual page numbers, progress restoration and chapter navigation.
+- **Book companion**: per-book conversations with history, deletion, scope-specific quick prompts, and a
+  spoiler guard that withholds later chapters and page positions.
+- **Library assistant**: cross-book Q&A, notes, graph exploration and plans. It can be narrowed to one book
+  as **整本** or **已读防剧透**.
+- **Evidence labels**: each completed answer states whether it is supported by 书内原文, 读者笔记, 联网资料,
+  or no book evidence (通识或推断).
+- **Durable traces**: tool/node steps are stored in `agent_runs` / `agent_run_steps` and replayed when a
+  conversation is reopened, using the same user-facing filter as the live stream.
+- **Parse status**: each book exposes `parseStatus` (PENDING/PARSING/INDEXING/READY/FAILED); plan generation is
+  blocked while an automatically included reading book is not READY.
+
+## Web Search MCP
+
+The optional `mcp-websearch` sidecar runs [Open WebSearch](https://github.com/Aas-ee/open-web-search) in HTTP
+mode. In the `full` profile the backend reaches it at `http://mcp-websearch:3000`; on the host it is exposed at
+`http://127.0.0.1:3010`. Override `MCP_WEBSEARCH_URL` / `MCP_WEBSEARCH_ENDPOINT` for another deployment.
+
+Web tools are bound only when the reader enables **联网查背景** (`allowExternalKnowledge=true`). The agent never
+uses web search as a substitute for book evidence; web results are reported as online sources in the answer basis.
+An optional Tavily key (`TAVILY_API_KEY`) enables the companion Tavily tool. Missing sidecars or keys degrade
+cleanly and never block application startup.
+
 ## Requirements
 
 - JDK 21 (set `JAVA_HOME` to the JDK).
