@@ -74,8 +74,17 @@ public class AgentTraceQueryService {
         Map<Long, List<AgentRunStepVO>> stepsByRun = loadSteps(userId, List.copyOf(latestRunByRequest.values()));
         Map<UUID, List<AgentRunStepVO>> result = new HashMap<>();
         latestRunByRequest.forEach((requestId, runId) ->
-                result.put(requestId, stepsByRun.getOrDefault(runId, List.of())));
+                result.put(requestId, stepsByRun.getOrDefault(runId, List.of()).stream()
+                        .filter(step -> isReplayableStep(step.nodeName()))
+                        .toList()));
         return result;
+    }
+
+    /** Keep replayed traces aligned with the live SSE trace, which hides internal graph nodes. */
+    static boolean isReplayableStep(String nodeName) {
+        return nodeName != null
+                && !"resolve_scope".equals(nodeName)
+                && !"hydrate_context".equals(nodeName);
     }
 
     @Transactional(readOnly = true)
