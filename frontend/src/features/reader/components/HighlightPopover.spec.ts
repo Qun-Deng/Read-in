@@ -85,9 +85,19 @@ describe('HighlightPopover', () => {
     expect(emitted![0]![0]).toEqual(expect.objectContaining({
       selection,
       intentHint: 'WHO_IS_THIS',
+      question: '「A memorable sentence.」是谁？',
       autoSend: true,
     }))
     expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('requests only a local explanation rather than an analysis of the whole chapter', async () => {
+    const wrapper = mountPopover()
+    await wrapper.get('[data-testid="highlight-ask-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="highlight-ask-explain"]').trigger('click')
+    expect(wrapper.emitted('ask')?.[0]?.[0]).toMatchObject({
+      selection, intentHint: 'EXPLAIN_SELECTION', question: '请解释「A memorable sentence.」这段话的含义。',
+    })
   })
 
   it('copies the selected quote text to clipboard with visual confirmation', async () => {
