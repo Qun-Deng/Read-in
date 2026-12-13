@@ -61,6 +61,25 @@ function mockPlanEndpoints(postImpl: () => Promise<unknown>): void {
 describe('PlanPanel reader audit', () => {
   beforeEach(() => vi.resetAllMocks())
 
+  it('blocks generation while an auto-included reading book is still unparsed', async () => {
+    (readingBook as { parseStatus?: string }).parseStatus = 'FAILED'
+    try {
+      mockPlanEndpoints(async () => ({ id: 1 }))
+      const wrapper = mountPanel()
+      await openForm(wrapper)
+
+      const submit = wrapper.findAll('button').find(button => button.text() === '生成计划提案')!
+      expect(submit.attributes('disabled')).toBeDefined()
+      expect(wrapper.text()).toContain('尚未解析完成')
+      expect(apiRequest).not.toHaveBeenCalledWith(expect.objectContaining({
+        method: 'POST',
+        url: '/plans/proposals',
+      }))
+    } finally {
+      delete (readingBook as { parseStatus?: string }).parseStatus
+    }
+  })
+
   it(
     'explains the current backend failure in Chinese instead of showing a raw server message',
     async () => {
