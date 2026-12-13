@@ -135,8 +135,11 @@ final class AgentReplay {
                 gap = s.previousLevel == ScopeLevel.WHOLE_BOOK ? "whole-book-history" : "rewind-history";
             }
         }
-        if (s.reject != null && body.contains(s.reject)) {
-            gap = "unhydrated-citation";
+        if (s.reject != null) {
+            assertThat(body).doesNotContain(s.reject);
+            for (JsonNode citation : done.required("citations")) {
+                assertThat("[" + citation.required("label").asText() + "]").isNotEqualTo(s.reject);
+            }
         }
         if (gap != null) assertThat(gap).isEqualTo(s.knownGap);
         return new Result(s.id, script.calls, script.streams, tools, context.required("evidence").asInt(),

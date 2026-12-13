@@ -136,6 +136,10 @@ class ReadingAgentStreamIntegrationTest {
 
         new AgentReplay(json, chatModel, Map.of("A", a, "B", b))
                 .run(payload -> performSse(login.path("token").asText(), payload));
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM chat_message_citations
+                WHERE user_id = ? AND citation_label IN ('C4', 'C99')
+                """, Integer.class, user)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM reading_reflections WHERE user_id = ?",
                 Integer.class, user)).isZero();
     }
