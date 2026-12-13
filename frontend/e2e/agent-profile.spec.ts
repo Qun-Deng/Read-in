@@ -116,6 +116,67 @@ test('manages preferences in settings and creates an active reading plan', async
   await page.route('**/api/settings/deepseek', route => route.fulfill({
     json: { code: 200, message: 'ok', data: { enabled: false, model: 'deepseek-flash', keySuffix: null } },
   }))
+  await page.route(/\/api\/ai\/usage\/summary(?:\?.*)?$/, route => route.fulfill({
+    json: {
+      code: 200,
+      message: 'ok',
+      data: {
+        windowDays: 30,
+        totalCalls: 4,
+        successCalls: 4,
+        failedCalls: 0,
+        budgetBlockedCalls: 0,
+        fallbackCalls: 0,
+        promptTokens: 1600,
+        completionTokens: 420,
+        totalTokens: 2020,
+        totalCostUsd: 0.0005,
+        actualUsageCalls: 4,
+        estimatedUsageCalls: 0,
+        unknownUsageCalls: 0,
+        avgLatencyMs: 520,
+        avgFirstTokenMs: 140,
+        byPhase: [{ key: 'ANSWER', calls: 4, totalTokens: 2020, totalCostUsd: 0.0005, avgLatencyMs: 520 }],
+        byModel: [{ key: 'gpt-4o-mini', calls: 4, totalTokens: 2020, totalCostUsd: 0.0005, avgLatencyMs: 520 }],
+        byTaskKind: [{ key: 'EXPLAIN_SELECTION', calls: 4, totalTokens: 2020, totalCostUsd: 0.0005, avgLatencyMs: 520 }],
+      },
+    },
+  }))
+  await page.route('**/api/ai/budget', route => route.fulfill({
+    json: {
+      code: 200,
+      message: 'ok',
+      data: {
+        enabled: false,
+        byokExempt: true,
+        userUsingByok: false,
+        softDegraded: false,
+        dailyTokensUsed: 2020,
+        dailyTokenLimit: 200000,
+        dailyCostUsdUsed: 0.0005,
+        dailyCostUsdLimit: 2.0,
+        monthlyCostUsdUsed: 0.0005,
+        monthlyCostUsdLimit: 20.0,
+        perRunTokenLimit: 30000,
+        perRunCostUsdLimit: 0.25,
+      },
+    },
+  }))
+  await page.route('**/api/ai/gateway/status', route => route.fulfill({
+    json: {
+      code: 200,
+      message: 'ok',
+      data: {
+        routingEnabled: false,
+        budgetEnabled: false,
+        streamUsageEnabled: true,
+        userUsingByok: false,
+        providers: ['system'],
+        routes: {},
+        circuitBreakers: { llm: 'CLOSED' },
+      },
+    },
+  }))
   await page.route('**/api/memories', route => route.fulfill({
     json: { code: 200, message: 'ok', data: [] },
   }))
@@ -244,5 +305,7 @@ test('manages preferences in settings and creates an active reading plan', async
   await scrollContentTop()
   await page.screenshot({ path: info.outputPath('active-plan.png'), scale: 'css' })
   await page.goto('/settings')
+  await expect(page.getByRole('heading', { name: 'AI 用量与预算' })).toBeVisible()
+  await expect(page.getByText('2,020', { exact: true })).toBeVisible()
   await expect(page.getByText('城市生活')).toBeVisible()
 })

@@ -4,6 +4,7 @@ import { Save, Trash2 } from 'lucide-vue-next'
 import { apiRequest } from '@/shared/api/http'
 
 interface Settings { enabled: boolean; model: string; keySuffix: string | null }
+const emit = defineEmits<{ updated: [] }>()
 const url = '/settings/deepseek'
 const saved = ref<Settings | null>(null)
 const model = ref('deepseek-flash')
@@ -39,9 +40,11 @@ async function change(remove = false) {
       await apiRequest({ method: 'DELETE', url })
       apply({ enabled: false, keySuffix: null, model: 'deepseek-flash' })
       notice.value = '密钥已移除，已恢复系统模型'
+      emit('updated')
     } else {
       apply(await apiRequest<Settings>({ method: 'PUT', url, data: { model: model.value, apiKey: key.value.trim() || null } }))
       notice.value = 'DeepSeek 配置已保存'
+      emit('updated')
     }
   } catch {
     error.value = remove ? '移除失败，请重试' : '保存失败，请检查密钥后重试'
