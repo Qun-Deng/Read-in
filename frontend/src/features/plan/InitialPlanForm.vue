@@ -36,6 +36,9 @@ const localError = ref('')
 const candidates = computed(() => props.books.filter(book => book.status !== 'FINISHED'))
 const readingBooks = computed(() => candidates.value.filter(book => book.status === 'READING'))
 const unreadBooks = computed(() => candidates.value.filter(book => book.status === 'UNREAD'))
+const blockingBooks = computed(() => candidates.value.filter(
+  book => book.parseStatus != null && book.parseStatus !== 'READY',
+))
 
 function parseLabel(status?: string | null): string {
   switch (status) {
@@ -61,6 +64,10 @@ const endDate = computed(() => {
 const error = computed(() => localError.value || props.serverError || '')
 
 function submit(): void {
+  if (blockingBooks.value.length > 0) {
+    localError.value = `《${blockingBooks.value.slice(0, 3).map(book => book.title).join('》《')}》尚未解析完成，暂时不能生成计划`
+    return
+  }
   if (!startDate.value || startDate.value < today) {
     localError.value = '开始日期不能早于今天'
     return
@@ -186,11 +193,14 @@ function submit(): void {
 
       <div class="mt-5 flex flex-wrap items-center justify-between gap-3">
         <p v-if="error" class="text-xs text-[#8B4940]" role="alert">{{ error }}</p>
+        <p v-else-if="blockingBooks.length" class="text-xs text-[#8B4940]" role="alert">
+          《{{ blockingBooks.slice(0, 3).map(book => book.title).join('》《') }}》尚未解析完成，暂时不能生成计划
+        </p>
         <p v-else class="inline-flex items-center gap-1.5 text-[11px] text-[#8C8881]">
           <CalendarDays :size="13" aria-hidden="true" />
           已选择 {{ selectedBookIds.length }} 本未读书籍
         </p>
-        <button type="submit" class="focus-ring inline-flex h-10 items-center gap-2 rounded bg-[#1A1918] px-5 text-sm text-white disabled:opacity-60" :disabled="busy || !candidates.length">
+        <button type="submit" class="focus-ring inline-flex h-10 items-center gap-2 rounded bg-[#1A1918] px-5 text-sm text-white disabled:opacity-60" :disabled="busy || !candidates.length || blockingBooks.length > 0">
           <LoaderCircle v-if="busy" class="animate-spin" :size="15" aria-hidden="true" />
           <Sparkles v-else :size="15" aria-hidden="true" />
           {{ busy ? '正在生成' : '生成计划提案' }}
