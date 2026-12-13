@@ -126,7 +126,6 @@ export interface QuickPromptChip {
   label: string
   question: string
   intentHint: string
-  recommendedScope?: BookDrawerScopeLevel
 }
 
 export const BOOK_QUICK_PROMPTS: QuickPromptChip[] = [
@@ -135,28 +134,24 @@ export const BOOK_QUICK_PROMPTS: QuickPromptChip[] = [
     label: '接上戏',
     question: '帮我快速回顾读到这里之前的关键情节、核心概念与人物脉络，方便我接上继续读。',
     intentHint: 'CATCHUP',
-    recommendedScope: 'READ_SO_FAR',
   },
   {
     id: 'quiz',
     label: '出题考考我',
     question: '请根据我目前已读的内容，出 2 道能检验深度理解的思考题（先别给答案，等我回答）。',
     intentHint: 'SOCRATIC_QUIZ',
-    recommendedScope: 'READ_SO_FAR',
   },
   {
     id: 'characters',
     label: '梳理已出场人物',
     question: '请严格在不剧透的前提下，梳理目前已出场的重要人物或核心概念及其关系。',
     intentHint: 'ENTITY_RECAP',
-    recommendedScope: 'READ_SO_FAR',
   },
   {
     id: 'reflection',
     label: '整理笔记成札记',
     question: '请结合我在这本书里的划线和批注，帮我整理成一段结构清晰的读书札记草稿。',
     intentHint: 'DRAFT_REFLECTION',
-    recommendedScope: 'READ_SO_FAR',
   },
 ]
 
