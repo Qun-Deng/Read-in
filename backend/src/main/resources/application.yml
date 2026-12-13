@@ -173,6 +173,7 @@ readingagent:
     explain-selection: ${READING_AGENT_EXPLAIN_SELECTION:false}
     entity-recall: ${READING_AGENT_ENTITY_RECALL:false}
     cross-book-compare: ${READING_AGENT_CROSS_BOOK_COMPARE:false}
+    direct-stats: ${READING_AGENT_DIRECT_STATS:false}
   max-decision-rounds: ${READING_AGENT_MAX_DECISION_ROUNDS:3}
   max-tool-calls: ${READING_AGENT_MAX_TOOL_CALLS:6}
   mcp:
@@ -231,6 +232,17 @@ ai:
     stream-usage-enabled: ${AI_GATEWAY_STREAM_USAGE_ENABLED:true}
     routing:
       enabled: ${AI_GATEWAY_ROUTING_ENABLED:false}
+      # Optional multi-provider tiered routing (activate with AI_GATEWAY_ROUTING_ENABLED=true):
+      # providers:
+      #   deepseek:
+      #     base-url: https://api.deepseek.com
+      #     api-key: ${DEEPSEEK_API_KEY:}
+      # routes:
+      #   TITLE:  { primary: deepseek/deepseek-flash, fallbacks: [system/gpt-4o-mini] }
+      #   MEMORY: { primary: deepseek/deepseek-flash, fallbacks: [system/gpt-4o-mini] }
+      #   DIGEST: { primary: deepseek/deepseek-flash, fallbacks: [system/gpt-4o-mini] }
+      #   ASSESS: { primary: deepseek/deepseek-v4-pro, fallbacks: [system/gpt-4o-mini] }
+      #   ANSWER: { primary: deepseek/deepseek-v4-pro, fallbacks: [system/gpt-4o-mini] }
     budget:
       enabled: ${AI_GATEWAY_BUDGET_ENABLED:false}
       daily-token-limit: ${AI_GATEWAY_DAILY_TOKEN_LIMIT:200000}
