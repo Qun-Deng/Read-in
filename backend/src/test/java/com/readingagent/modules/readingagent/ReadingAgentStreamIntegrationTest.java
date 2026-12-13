@@ -315,6 +315,17 @@ class ReadingAgentStreamIntegrationTest {
     }
 
     @Test
+    void withoutAnAnchorOnlyCompletedChaptersAreAvailableEvenAtHighFractions() throws Exception {
+        long user = registerReader().path("userId").asLong();
+        long book = new AgentCorpus(jdbc, json).seed(user).get("A");
+        var input = new ReadingScope(ScopeLevel.READ_SO_FAR, book, 2, true, 1.0, null, 999, null, null);
+        var req = new ReadingAgentRequest(null, UUID.randomUUID(), "回顾", null, input);
+        var scope = engine.resolveScope(user, req, ZoneOffset.UTC);
+        assertThat(scope.maxChunkIndex()).isZero();
+        assertThat(scope.effectiveMaxSpine()).isOne();
+    }
+
+    @Test
     void guardedToolsClipTheSameChunkBeforePlanningAnswerAndReplayButWholeBookCanReadIt() throws Exception {
         var login = registerReader();
         long user = login.path("userId").asLong();

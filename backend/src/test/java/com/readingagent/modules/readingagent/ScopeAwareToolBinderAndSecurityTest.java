@@ -38,6 +38,24 @@ import static org.mockito.Mockito.when;
 class ScopeAwareToolBinderAndSecurityTest {
 
     @Test
+    void missingReadingPositionNeverBecomesAnUnboundedQuery() {
+        var rag = mock(RagRetrievalService.class);
+        var library = mock(LibraryPassageRetrievalService.class);
+        var digests = mock(ChapterDigestService.class);
+        var tools = new ReadingRetrievalTools(rag, library, digests, mock(JdbcTemplate.class));
+        var unknown = new ResolvedScope(42L, ScopeLevel.READ_SO_FAR, 10L, "夜间图书馆", null, true,
+                null, null, null, ZoneId.of("Asia/Shanghai"), UUID.randomUUID());
+        var registry = new EvidenceRegistry();
+        var ctx = AgentToolContextKeys.create(unknown, registry);
+        tools.searchPassages("林舟", null, "HYBRID", 5, ctx);
+        tools.searchPassages("林舟", null, "FIRST_MENTION", 5, ctx);
+        tools.readChapter(null, 1, ctx);
+        tools.getBookOutline(null, ctx);
+        org.mockito.Mockito.verifyNoInteractions(rag, library, digests);
+        assertThat(registry.allEvidence()).isEmpty();
+    }
+
+    @Test
     void bindsAtMostTheScopeToolBudgetInDeterministicAlphabeticalOrder() {
         ScopeAwareToolBinder binder = new ScopeAwareToolBinder(
                 new ReadingRetrievalTools(mock(RagRetrievalService.class), mock(LibraryPassageRetrievalService.class),
