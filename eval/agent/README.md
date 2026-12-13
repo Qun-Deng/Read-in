@@ -1,6 +1,6 @@
 # 阅读 Agent 链路回放
 
-首份真实 A/B 的 [结果与复核记录](../results/agent-live-v1.md)。这里的后台开关控制异步标题与记忆；大纲工具同步等待的 DIGEST 属于本评测的前台耗时与费用，单独列出，不重复计费。网关用量页仍按阶段归类。
+真实 Chat 对照：[首次基线](../results/agent-live-v1.md) · [任务路由与人物证据复测](../results/agent-live-v2.md)。这里的后台开关控制异步标题与记忆；大纲工具同步等待的 DIGEST 属于本评测的前台耗时与费用，单独列出，不重复计费。网关用量页仍按阶段归类。
 
 与 [检索评测](../README.md) 不同，这组测试关心的是：给定相同的模型动作，服务端是否按范围执行、把正确的证据交给模型、过滤引用并保留待确认提案。它不测模型自己能否选对工具。
 
@@ -17,7 +17,7 @@ cd backend
 
 Linux/macOS 在 `backend` 下运行 `./mvnw '-Dtest=ReadingAgentStreamIntegrationTest#replayAgentBaseline' test`。常规 Maven 测试默认打开选句、人物和两书比较路由，写入 `backend/target/agent-replay.json`；加 `-Deval.agent.guided=false` 则关闭三个新路由，写入 `backend/target/agent-replay-legacy.json`。报告只在全组执行成功时写入，不要用上次运行的报告判断失败批次。
 
-测试使用独立 PostgreSQL 容器、真实应用迁移、测试用户以及两本从仓库 demo 改编的短文本。A 为《夜间图书馆》，B 为《慢读》。刻意在 A 的同章后半和后续章节各放一处可检测的标记。测试直接写入切片，跳过 EPUB 解析；人物首查使用 FIRST_MENTION，改写后的补查与两书对比走混合检索，向量为固定测试值。ChatModel 与 EmbeddingClient 均由测试替代，无需个人 API Key。
+测试使用独立 PostgreSQL 容器、真实应用迁移、测试用户以及两本从仓库 demo 改编的短文本。A 为《夜间图书馆》，B 为《慢读》。刻意在 A 的同章后半和后续章节各放一处可检测的标记。测试直接写入切片，跳过 EPUB 解析；人物首查及相近称呼回查使用 FIRST_MENTION，缺少身份说明时的补查与两书对比走混合检索，向量为固定测试值。ChatModel 与 EmbeddingClient 均由测试替代，无需个人 API Key。
 
 ## 用例约定
 
@@ -25,9 +25,10 @@ Linux/macOS 在 `backend` 下运行 `./mvnw '-Dtest=ReadingAgentStreamIntegratio
 
 - `level / hint / selection / question` 是请求输入。默认锁书 A；LIBRARY 不锁书。`previousLevel / history` 通过同会话前置请求建立历史，前置请求不计入本题调用量。
 - `rounds` 是脚本模型的动作。外层按决策轮顺序，内层为同轮并行请求。默认工具为 search_passages，默认目标 A。无动作直接回复，否则结束决策后流式回复 `answer`，最后一个引用标记刻意拆开。
-- `task` 指定打开开关后预期命中的路由；未指定则仍走 LEGACY。新路径由程序决定是否查找，`rewrite` 只提供一次候选改写，`template` 校验无生成时的服务端文案。模板回答的 `firstModelTextMs` 为空。两组都校验来源与调用次数。
+- `task` 指定打开开关后预期命中的路由；未指定则仍走 LEGACY。例外是两组均执行的 HISTORY_UNAVAILABLE：仅在受保护、确实没有可见历史且单独询问上次聊了什么时直答。`template` 校验服务端文案。模板回答的 `firstModelTextMs` 为空。两组都校验来源与调用次数。
+- `identity` 只用于脚本模型选择实际查到的原句，`entityOutcome` 区分已核验身份、相似候选和证据不足。没有证据时不编造候选。人物专用路径最多两次检索、两次 ASSESS，最终回答直接展示核验引文，不再发起流式生成。真实模型不会收到期望姓名、身份或结果字段。
 - `comparison.quotes` 指定脚本评估器应在相应书和材料类型中寻找的原句。只有真实检索返回该句，脚本才会返回候选编号。`comparison.outcome` 校验服务端的覆盖判断，`comparison.answer` 可调整不同检索顺序下的引用编号。见[跨书对比报告](../results/agent-replay-v3.md)。
-- `sources` 是必须在最终引用摘要中出现的短句；`missingBook` 不得被引用；`forbidden` 不得出现在模型输入和 SSE；`reject` 不得出现在 SSE。`action` 是唯一允许产生的提案类型，缺省不允许提案。
+- `sources` 是必须在最终引用摘要中出现的短句；`missingBook` 不得被引用；`forbidden` 不得出现在模型输入和 SSE；`reject` 仅针对脚本固定工具顺序下的无效编号。真实 Chat 按本轮最终引用核验标签，不以脚本序号判错。`action` 是唯一允许产生的提案类型，缺省不允许提案。
 - [v1 基线](../results/agent-replay-v1.md) 中的三个已知例外已经改为硬断言。模型输入越界、返回未装配的引用、缺失来源、未授权动作均会使测试失败。
 
 ## 指标边界
