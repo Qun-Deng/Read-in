@@ -17,7 +17,8 @@ public record ReadingAgentResponseVO(
         String content,
         List<AssistantCitationVO> citations,
         List<AgentActionProposal> actions,
-        @JsonInclude(JsonInclude.Include.NON_NULL) TurnUsage usage) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) TurnUsage usage,
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> choices) {
 
     public ReadingAgentResponseVO(
             Long sessionId,
@@ -27,15 +28,15 @@ public record ReadingAgentResponseVO(
             String content,
             List<AssistantCitationVO> citations,
             List<AgentActionProposal> actions) {
-        this(sessionId, requestId, scopeLevel, spoilerGuard, content, citations, actions, null);
+        this(sessionId, requestId, scopeLevel, spoilerGuard, content, citations, actions, null, List.of());
     }
 
     public record TurnUsage(
             Long runId,
             String model,
-            int promptTokens,
-            int completionTokens,
-            int totalTokens,
+            Integer promptTokens,
+            Integer completionTokens,
+            Integer totalTokens,
             BigDecimal costUsd,
             long durationMs,
             boolean fallbackUsed) {

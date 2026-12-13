@@ -117,6 +117,10 @@ class AiGatewayIntegrationTest {
                 .andExpect(jsonPath("$.data.byTaskKind[0].key").value("CROSS_BOOK_COMPARE"));
 
         // 2. Per-run usage includes foreground (2) + background (2) = 4 calls
+        var snapshot = ledger.summarizeRunQuick(reader.id(), runId).orElseThrow();
+        assertThat(snapshot.totalTokens()).isEqualTo(2520);
+        assertThat(snapshot.totalCostUsd()).isEqualByComparingTo("0.000612");
+        assertThat(ledger.summarizeRunQuick(other.id(), runId)).isEmpty();
         mvc.perform(get("/api/ai/usage/runs/{runId}", runId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(reader)))
                 .andExpect(status().isOk())
@@ -124,6 +128,8 @@ class AiGatewayIntegrationTest {
                 .andExpect(jsonPath("$.data.totalCalls").value(4))
                 .andExpect(jsonPath("$.data.foregroundCalls").value(2))
                 .andExpect(jsonPath("$.data.backgroundCalls").value(2))
+                .andExpect(jsonPath("$.data.foregroundCostUsd").value(0.000612))
+                .andExpect(jsonPath("$.data.backgroundCostUsd").value(0.000123))
                 .andExpect(jsonPath("$.data.totalTokens").value(3100))
                 .andExpect(jsonPath("$.data.events.length()").value(4));
 

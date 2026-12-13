@@ -49,6 +49,9 @@ describe('BookChatPanel', () => {
 
   it('loads the latest conversation and renders verified citations', async () => {
     vi.mocked(apiRequest).mockImplementation(async (config) => {
+      if (config.url === '/ai/usage/runs/54') {
+        return { foregroundCalls: 2, backgroundCalls: 1, foregroundCostUsd: 0.002, backgroundCostUsd: null }
+      }
       if (config.url === '/books/7/chat/sessions') {
         return [{
           id: 11,
@@ -79,6 +82,7 @@ describe('BookChatPanel', () => {
             requestId: 'request-1',
             role: 'ASSISTANT',
             content: '时间来自记忆。[C1]',
+            usage: { runId: 54, model: 'reader', totalTokens: 400, durationMs: 100 },
             status: 'COMPLETED',
             reviewSpineIndex: null,
             maxChunkIndex: null,
@@ -110,6 +114,14 @@ describe('BookChatPanel', () => {
     expect(wrapper.text()).toContain('作者如何看待时间？')
     expect(wrapper.text()).toContain('时间来自记忆。[C1]')
     expect(wrapper.text()).toContain('时间并不是刻度。')
+    const usage = wrapper.get('[data-testid="turn-usage-meta"]')
+    expect(usage.text()).toContain('reader · 400 tok')
+    expect(apiRequest).not.toHaveBeenCalledWith(expect.objectContaining({ url: '/ai/usage/runs/54' }))
+    usage.element.setAttribute('open', '')
+    await usage.trigger('toggle')
+    await flushPromises()
+    expect(usage.text()).toContain('前台 2 次 · $0.002000')
+    expect(usage.text()).toContain('后台 1 次 · 费用未知')
     expect(wrapper.get('[data-testid="answer-basis-cited"]').text()).toContain('书内原文 + 联网资料')
     await wrapper.findAll('button').find(button => button.text().includes('时间并不是刻度'))!.trigger('click')
     expect(wrapper.emitted('jump')).toEqual([[2]])

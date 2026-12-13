@@ -16,6 +16,7 @@ import com.readingagent.modules.readingagent.context.EvidenceRegistry;
 import com.readingagent.modules.readingagent.context.GranularContextAssembler;
 import com.readingagent.modules.readingagent.context.PromptEnvelope;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
+import com.readingagent.modules.readingagent.model.ComparisonClarification;
 import com.readingagent.modules.readingagent.model.ReadingScope;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
@@ -99,6 +100,7 @@ public class ReadingAgentEngine {
             int toolCalls,
             Task task,
             String comparisonOutcome,
+            ComparisonClarification pending,
             List<StepTrace> steps) {
     }
 
@@ -219,25 +221,33 @@ public class ReadingAgentEngine {
             ReadingAgentRequest request,
             List<HistoryMessage> history,
             StepListener listener) {
-        return execute(scope, sessionId, request, history, listener, () -> false,
+        return execute(scope, sessionId, request, history, 0, null, listener, () -> false,
                 System.nanoTime() + TimeUnit.SECONDS.toNanos(90));
     }
 
     public ExecutionResult execute(
             ResolvedScope scope, long sessionId, ReadingAgentRequest request, List<HistoryMessage> history,
+            long questionId, ComparisonClarification.Reply reply,
             StepListener listener, BooleanSupplier cancelled, long deadline) {
-        Task task = router.route(scope, request);
+        var effective = reply == null ? request : new ReadingAgentRequest(sessionId, request.requestId(),
+                reply.question(), null, request.scope());
+        Task routed = router.route(scope, effective);
+        Task task = routed == Task.DIRECT_STATS && (directStats == null || !directStats.isAvailable())
+                ? Task.LEGACY : routed;
+        if (reply != null && task != Task.CROSS_BOOK_COMPARE) {
+            throw new BusinessException(409, "比较已不可用，请重新提问。");
+        }
         RunBudget budget = new RunBudget(task, maxDecisionRounds, maxToolCalls, cancelled, deadline);
         budget.checkActive();
         RunState run = new RunState(scope, task, budget, listener);
-        if (task == Task.DIRECT_STATS && directStats != null && directStats.isAvailable()) {
+        if (task == Task.DIRECT_STATS) {
             return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()),
                     () -> executeDirectStats(run, request));
         }
         ChatModel model = chatModel
                 .orElseThrow(() -> new BusinessException(503, "Language model is not configured"));
         return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()), () -> switch (task) {
-            case CROSS_BOOK_COMPARE -> executeComparison(run, request, model);
+            case CROSS_BOOK_COMPARE -> executeComparison(run, effective, model, questionId, reply);
             case LEGACY, DIRECT_STATS -> executeLegacy(run, sessionId, request, history, model);
             case ENTITY_RECALL, EXPLAIN_SELECTION -> executeSelection(run, request, model);
         });
@@ -253,9 +263,10 @@ public class ReadingAgentEngine {
         return result(run, envelope, Flux.just(reply));
     }
 
-    private ExecutionResult executeComparison(RunState run, ReadingAgentRequest request, ChatModel model) {
+    private ExecutionResult executeComparison(RunState run, ReadingAgentRequest request, ChatModel model,
+                                              long questionId, ComparisonClarification.Reply reply) {
         run.step(NODE_RESOLVE_SCOPE, "核对比较书目与资料范围", 0);
-        var plan = comparison.gather(run, request.question(), model);
+        var plan = comparison.gather(run, request.question(), model, questionId, reply);
         long start = System.nanoTime();
         var envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
                 List.of(), run.registry, null, null, null, List.of());
@@ -271,7 +282,7 @@ public class ReadingAgentEngine {
             output = output.concatWith(streamAnswer(run, model, envelope, instruction));
         }
         return new ExecutionResult(run.scope, run.registry, envelope, output, run.decisions, run.toolCalls,
-                run.task, answer.outcome(), List.copyOf(run.steps));
+                run.task, answer.outcome(), plan.pending(), List.copyOf(run.steps));
     }
 
     private ExecutionResult executeSelection(RunState run, ReadingAgentRequest request, ChatModel model) {
@@ -440,7 +451,7 @@ public class ReadingAgentEngine {
 
     private static ExecutionResult result(RunState run, PromptEnvelope envelope, Flux<String> stream) {
         return new ExecutionResult(run.scope, run.registry, envelope, stream, run.decisions, run.toolCalls,
-                run.task, null, List.copyOf(run.steps));
+                run.task, null, null, List.copyOf(run.steps));
     }
 
     private List<ToolResponse> executeToolRoundParallel(

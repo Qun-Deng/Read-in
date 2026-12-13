@@ -91,6 +91,9 @@ describe('streamReadingAgent', () => {
 
   it('formats turn usage metadata for LLM calls, fallback runs, and direct zero-LLM answers', () => {
     expect(formatTurnUsage({
+      model: 'unknown', totalTokens: null, promptTokens: null, completionTokens: null, durationMs: 0,
+    })).toBe('unknown · 用量未知')
+    expect(formatTurnUsage({
       model: 'gpt-4o-mini',
       promptTokens: 800,
       completionTokens: 220,

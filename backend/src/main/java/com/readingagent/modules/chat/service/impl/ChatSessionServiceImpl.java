@@ -321,7 +321,8 @@ public class ChatSessionServiceImpl implements ChatSessionService {
                                 citations.getOrDefault(message.getId(), List.of()),
                                 ChatRole.ASSISTANT.name().equals(message.getRole())
                                         ? steps.getOrDefault(message.getRequestId(), List.of())
-                                        : List.of()))
+                                        : List.of(),
+                                message.getAgentUsage()))
                         .toList());
     }
 

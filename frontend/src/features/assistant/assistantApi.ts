@@ -1,4 +1,5 @@
 import type { RouteLocationRaw } from 'vue-router'
+import type { ReadingAgentTurnUsage } from '@/features/agent/agentApi'
 
 import { apiRequest } from '@/shared/api/http'
 
@@ -72,6 +73,8 @@ export interface AssistantAction {
 }
 
 export interface AssistantMessage {
+  usage?: ReadingAgentTurnUsage | null
+  choices?: string[]
   id: number
   requestId: string
   role: 'USER' | 'ASSISTANT'

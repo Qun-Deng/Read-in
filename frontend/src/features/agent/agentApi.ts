@@ -44,6 +44,7 @@ export interface McpServerStatus {
 }
 
 export interface ReadingAgentRequest {
+  replyTo?: string
   sessionId?: number
   requestId: string
   question: string
@@ -82,9 +83,9 @@ export interface ReadingAgentContextEvent {
 export interface ReadingAgentTurnUsage {
   runId?: number | null
   model?: string | null
-  promptTokens: number
-  completionTokens: number
-  totalTokens: number
+  promptTokens: number | null
+  completionTokens: number | null
+  totalTokens: number | null
   costUsd?: number | null
   durationMs: number
   fallbackUsed?: boolean
@@ -99,6 +100,16 @@ export interface ReadingAgentDone {
   citations: AssistantCitation[]
   actions: AgentActionProposal[]
   usage?: ReadingAgentTurnUsage | null
+  choices?: string[]
+}
+
+export function getRunCosts(runId: number) {
+  return apiRequest<{
+    foregroundCalls: number
+    backgroundCalls: number
+    foregroundCostUsd: number | null
+    backgroundCostUsd: number | null
+  }>({ method: 'GET', url: `/ai/usage/runs/${runId}` })
 }
 
 export function formatTurnUsage(usage: ReadingAgentTurnUsage): string {
@@ -108,11 +119,12 @@ export function formatTurnUsage(usage: ReadingAgentTurnUsage): string {
   } else if (usage.model) {
     parts.push(usage.model)
   }
-  const tokens = Math.max(0, Math.round(Number(usage.totalTokens ?? 0)))
-  parts.push(`${new Intl.NumberFormat('zh-CN').format(tokens)} tok`)
+  parts.push(usage.totalTokens == null
+    ? '用量未知'
+    : `${new Intl.NumberFormat('zh-CN').format(usage.totalTokens)} tok`)
   if (usage.costUsd != null && Number.isFinite(Number(usage.costUsd)) && Number(usage.costUsd) > 0) {
     const cost = Number(usage.costUsd)
-    parts.push(cost < 0.01 ? `$${cost.toFixed(4)}` : `$${cost.toFixed(2)}`)
+    parts.push(cost < 0.0001 ? '< $0.0001' : cost < 0.01 ? `$${cost.toFixed(4)}` : `$${cost.toFixed(2)}`)
   }
   if (usage.durationMs != null && Number.isFinite(Number(usage.durationMs)) && Number(usage.durationMs) > 0) {
     const ms = Math.round(Number(usage.durationMs))

@@ -129,14 +129,16 @@ public class AiUsageLedger {
             long completionTokens,
             long totalTokens,
             BigDecimal totalCostUsd,
+            BigDecimal foregroundCostUsd,
+            BigDecimal backgroundCostUsd,
             List<AiUsageEventVO> events) {
     }
 
     public record RunQuickSummary(
             String model,
-            int promptTokens,
-            int completionTokens,
-            int totalTokens,
+            Integer promptTokens,
+            Integer completionTokens,
+            Integer totalTokens,
             BigDecimal totalCostUsd,
             boolean fallbackUsed) {
     }
@@ -350,12 +352,16 @@ public class AiUsageLedger {
         long completion = 0L;
         long total = 0L;
         BigDecimal cost = BigDecimal.ZERO;
+        BigDecimal foregroundCost = BigDecimal.ZERO;
+        BigDecimal backgroundCost = BigDecimal.ZERO;
         for (AiUsageEventVO event : events) {
             AiPhase parsed = parsePhase(event.phase());
             if (parsed.isBackground()) {
                 bg++;
+                backgroundCost = addCost(backgroundCost, event.costUsd());
             } else {
                 fg++;
+                foregroundCost = addCost(foregroundCost, event.costUsd());
             }
             if (event.promptTokens() != null) {
                 prompt += event.promptTokens();
@@ -370,7 +376,12 @@ public class AiUsageLedger {
                 cost = cost.add(event.costUsd());
             }
         }
-        return new AiRunUsageVO(runId, events.size(), fg, bg, prompt, completion, total, scaleCost(cost), events);
+        return new AiRunUsageVO(runId, events.size(), fg, bg, prompt, completion, total, scaleCost(cost),
+                foregroundCost, backgroundCost, events);
+    }
+
+    private static BigDecimal addCost(BigDecimal sum, BigDecimal next) {
+        return sum == null || next == null ? null : sum.add(next);
     }
 
     public Optional<RunQuickSummary> summarizeRunQuick(long userId, long runId) {
@@ -401,17 +412,26 @@ public class AiUsageLedger {
             int completion = 0;
             int total = 0;
             BigDecimal cost = BigDecimal.ZERO;
-            boolean hasCost = false;
+            boolean completeCost = true;
+            boolean completePrompt = true;
+            boolean completeCompletion = true;
+            boolean completeTotal = true;
+            boolean foreground = false;
             boolean fallback = false;
             String lastModel = null;
             String answerModel = null;
             for (Row row : rows) {
+                if (parsePhase(row.phase()).isBackground()) continue;
+                foreground = true;
+                completePrompt &= row.prompt() != null;
+                completeCompletion &= row.completion() != null;
+                completeTotal &= row.total() != null;
+                completeCost &= row.cost() != null;
                 if (row.prompt() != null) prompt += row.prompt();
                 if (row.completion() != null) completion += row.completion();
                 if (row.total() != null) total += row.total();
                 if (row.cost() != null) {
                     cost = cost.add(row.cost());
-                    hasCost = true;
                 }
                 fallback |= row.fallback();
                 if (row.model() != null && !row.model().isBlank()) {
@@ -421,12 +441,13 @@ public class AiUsageLedger {
                     }
                 }
             }
+            if (!foreground) return Optional.empty();
             return Optional.of(new RunQuickSummary(
                     answerModel != null ? answerModel : lastModel,
-                    prompt,
-                    completion,
-                    total,
-                    hasCost ? scaleCost(cost) : null,
+                    completePrompt ? prompt : null,
+                    completeCompletion ? completion : null,
+                    completeTotal ? total : null,
+                    completeCost ? scaleCost(cost) : null,
                     fallback));
         } catch (RuntimeException exception) {
             log.debug("Unable to summarize quick usage for run {}: {}", runId, exception.getMessage());

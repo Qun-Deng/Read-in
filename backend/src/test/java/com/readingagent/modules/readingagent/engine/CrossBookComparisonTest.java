@@ -116,6 +116,35 @@ class CrossBookComparisonTest {
     }
 
     @Test
+    void bindsBothChoicesToOriginalQuestionAndRequeriesOnlyTheSelectedEditions() {
+        books("甲", new Book(9, "甲", "冯", "原版.epub", "a"), new Book(10, "甲", "冯", "修订.epub", "b"));
+        books("乙", new Book(20, "乙", "张三"), new Book(21, "乙", "李四"));
+        var first = comparison.gather(run(6, false), QUESTION, model, 42L, null).pending();
+        assertThat(first.choices()).containsExactly("1. 冯 · 原版.epub", "2. 冯 · 修订.epub");
+        assertThat(first.resolve(QUESTION, "算了，换个问题")).isNull();
+        assertThat(first.resolve(QUESTION, "第二本讲了什么？")).isNull();
+        assertThat(comparison.gather(run(6, false), QUESTION, model, 43L, first.resolve(QUESTION, "算了"))
+                .clarification()).contains("已取消");
+        assertThat(comparison.gather(run(6, false), QUESTION, model, 43L, first.resolve(QUESTION, "作者是冯"))
+                .pending().slot()).isZero();
+        var second = comparison.gather(run(6, false), QUESTION, model, 43L, first.resolve(QUESTION, "第二个")).pending();
+        assertThat(second.questionId()).isEqualTo(42L);
+        assertThat(second.slot()).isOne();
+        verifyNoInteractions(model, notes, rag);
+
+        when(rag.retrieve(10L, "离别", 4, null)).thenReturn(List.of(passage(10)));
+        when(rag.retrieve(20L, "离别", 4, null)).thenReturn(List.of(passage(20)));
+        when(model.call(any(Prompt.class))).thenReturn(reply(BOTH));
+        var run = run(6, false);
+        var plan = comparison.gather(run, QUESTION, model, 44L, second.resolve(QUESTION, "作者是张三"));
+        assertThat(plan.pending()).isNull();
+        assertThat(comparison.answer(plan, run.registry.allEvidence()).outcome()).isEqualTo("COMPLETE");
+        verify(rag).retrieve(10L, "离别", 4, null);
+        verify(rag).retrieve(20L, "离别", 4, null);
+        verifyNoMoreInteractions(rag);
+    }
+
+    @Test
     void performsFirstLookupsInParallelThenRetriesOnlyTheMissingSide() {
         RunState run = run(6, false);
         var barrier = new CyclicBarrier(2);

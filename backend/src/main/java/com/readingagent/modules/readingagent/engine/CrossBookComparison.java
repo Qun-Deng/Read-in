@@ -7,6 +7,8 @@ import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.rag.service.RagRetrievalService;
 import com.readingagent.modules.readingagent.engine.ComparisonJudge.Need;
+import com.readingagent.modules.readingagent.model.ComparisonClarification;
+import com.readingagent.modules.readingagent.model.ComparisonClarification.Edition;
 import com.readingagent.modules.readingagent.task.ComparisonRequest;
 import com.readingagent.modules.readingagent.tool.ReaderKnowledgeTools;
 import com.readingagent.modules.readingagent.tool.ScopeAwareToolBinder;
@@ -29,10 +31,23 @@ import org.springframework.stereotype.Component;
 /** Read-only, two-book workflow. The model never supplies book IDs, tools or access scope. */
 @Component
 final class CrossBookComparison {
-    record Book(long id, String title, String author) {}
+    record Book(long id, String title, String author, String filename, String hash) {
+        Book(long id, String title, String author) {
+            this(id, title, author, null, null);
+        }
+
+        Edition edition() {
+            return new Edition(id, author, filename, hash);
+        }
+    }
     record Search(Need need, Book book, String query) {}
     record Result(List<EvidenceItem> items, long elapsedMs) {}
-    record Plan(List<Book> books, ComparisonRequest request, Set<Need> unavailable, String clarification) {}
+    record Plan(List<Book> books, ComparisonRequest request, Set<Need> unavailable, String clarification,
+                ComparisonClarification pending) {
+        Plan(List<Book> books, ComparisonRequest request, Set<Need> unavailable, String clarification) {
+            this(books, request, unavailable, clarification, null);
+        }
+    }
     record Answer(String outcome, String message, boolean synthesize) {}
 
     private final JdbcTemplate jdbc;
@@ -51,10 +66,14 @@ final class CrossBookComparison {
     }
 
     Plan gather(RunState run, String question, ChatModel model) {
+        return gather(run, question, model, 0, null);
+    }
+
+    Plan gather(RunState run, String question, ChatModel model, long questionId, ComparisonClarification.Reply reply) {
         var request = ComparisonRequest.parse(question).orElseThrow();
         var books = new ArrayList<Book>();
         var unavailable = EnumSet.noneOf(Need.class);
-        if (run.scope.isBookLocked() || run.scope.spoilerGuard()) {
+        if (run.scope.isBookLocked() || run.scope.bookId() != null || run.scope.spoilerGuard()) {
             return new Plan(books, request, unavailable, "当前范围只允许查阅本书。请切换到全书架后再比较两本书。");
         }
         var allowed = binder.bindMap(run.scope.level());
@@ -62,27 +81,58 @@ final class CrossBookComparison {
                 || (request.notes() && !allowed.containsKey(ReaderKnowledgeTools.SEARCH_NOTES))) {
             throw new BusinessException(403, "Comparison lookup not allowed");
         }
+        if (reply != null && reply.cancelled()) {
+            return new Plan(books, request, unavailable, "已取消这次比较。");
+        }
+        var matchesByTitle = new ArrayList<List<Book>>();
         for (var title : request.titles()) {
             run.budget.checkActive();
             var matches = jdbc.query("""
-                    SELECT id, title, author FROM books
+                    SELECT id, title, author, original_filename, file_hash FROM books
                     WHERE user_id = ? AND title = ? AND (CAST(? AS text) IS NULL OR author = ?)
-                    ORDER BY id LIMIT 5
-                    """, (rs, i) -> new Book(rs.getLong("id"), rs.getString("title"), rs.getString("author")),
+                    ORDER BY id LIMIT 6
+                    """, (rs, i) -> new Book(rs.getLong("id"), rs.getString("title"), rs.getString("author"),
+                            rs.getString("original_filename"), rs.getString("file_hash")),
                     run.scope.userId(), title.name(), title.author(), title.author());
+            matchesByTitle.add(matches);
+        }
+        var editions = matchesByTitle.stream().map(group -> group.stream().map(Book::edition).toList()).toList();
+        if (reply != null && !editions.equals(reply.pending().editions())) {
+            return new Plan(books, request, unavailable, "书架中的版本已变化，请重新提出比较问题。");
+        }
+        int firstChoice = 0;
+        for (int slot = 0; slot < 2; slot++) {
+            var title = request.titles().get(slot);
+            var matches = matchesByTitle.get(slot);
             if (matches.isEmpty()) {
                 return new Plan(books, request, unavailable, "书架中未匹配到指定的《" + title.name()
                         + "》。请核对版本，使用书架上的完整书名重新提问。");
             }
-            if (matches.size() > 1) {
-                var authors = matches.stream().map(Book::author).filter(s -> s != null && !s.isBlank()).distinct().toList();
-                String hint = authors.isEmpty() ? "" : "可选作者：" + String.join("、", authors) + "。";
-                return new Plan(books, request, unavailable, "书架中有多本《" + title.name() + "》。" + hint
-                        + "请用《书名》（作者：姓名）重新提问；同作者版本请先在书架修改书名以区分。");
+            if (matches.size() > 5) {
+                return new Plan(books, request, unavailable, "《" + title.name() + "》版本较多，请补充作者或区分书名后重新提问。");
             }
-            Book found = matches.getFirst();
-            books.add(title.author() == null ? found : new Book(found.id,
-                    found.title + "（作者：" + found.author + "）", found.author));
+            int choice = 0;
+            if (matches.size() > 1) {
+                if (reply != null && reply.pending().slot() > slot) {
+                    choice = reply.pending().firstChoice();
+                } else if (reply != null && reply.pending().slot() == slot && reply.choice() >= 0) {
+                    choice = reply.choice();
+                } else {
+                    var pending = new ComparisonClarification(reply == null ? questionId : reply.pending().questionId(),
+                            run.scope.allowExternalKnowledge(), editions, slot, firstChoice);
+                    return new Plan(books, request, unavailable, "《" + title.name() + "》有多个版本，请选择要比较的"
+                            + (slot == 0 ? "第一本" : "第二本") + "书：\n\n" + String.join("\n", pending.choices()), pending);
+                }
+            }
+            if (slot == 0) firstChoice = choice;
+            Book found = matches.get(choice);
+            if (matches.size() > 1) {
+                String author = found.author == null || found.author.isBlank() ? "" : "，作者：" + found.author;
+                books.add(new Book(found.id, found.title + "（版本 " + (choice + 1) + author + "）", found.author));
+            } else {
+                books.add(title.author() == null ? found : new Book(found.id,
+                        found.title + "（作者：" + found.author + "）", found.author));
+            }
         }
         if (books.getFirst().id == books.getLast().id) {
             return new Plan(books, request, unavailable, "两处书名指向同一本书，请指定两本不同的书。");

@@ -26,13 +26,13 @@ import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
 import type { ResolvedCitation } from '@/shared/markdown/MarkdownInlineNodes.vue'
 import {
   confirmAgentProposal,
-  formatTurnUsage,
   getMcpStatus,
   streamReadingAgent,
   type AgentActionProposal,
   type GraphAnchor,
   type ReadingAgentTurnUsage,
 } from '@/features/agent/agentApi'
+import TurnUsageMeta from '@/features/agent/TurnUsageMeta.vue'
 import AgentTraceBar from '@/features/agent/AgentTraceBar.vue'
 import { listBooks } from '@/features/book/book-api'
 import type { Book } from '@/features/book/types'
@@ -65,6 +65,8 @@ interface Turn {
   steps?: AssistantStep[]
   evidenceCount?: number
   usage?: ReadingAgentTurnUsage | null
+  choices?: string[]
+  requestId?: string
 }
 
 interface SessionGroup {
@@ -298,6 +300,9 @@ async function loadConversation(id: number | null): Promise<void> {
       citations: message.citations,
       actions: message.actions,
       steps: traceStepsToAgentSteps(message.steps),
+      requestId: message.requestId,
+      usage: message.usage,
+      choices: message.choices,
       note: message.status === 'FAILED' ? '这次没有回答成功' : undefined,
     }))
     stickToBottom.value = true
@@ -506,7 +511,7 @@ function upsertSessionInCache(targetSessionId: number, preview: string): void {
   })
 }
 
-async function send(text = question.value): Promise<void> {
+async function send(text = question.value, replyTo?: string): Promise<void> {
   const trimmed = text.trim()
   if (!trimmed || streaming.value) return
   const wasUntitled = activeSession.value === null || !activeSession.value.title
@@ -541,6 +546,7 @@ async function send(text = question.value): Promise<void> {
       {
         sessionId: sessionId.value ?? undefined,
         requestId,
+        ...(replyTo ? { replyTo } : {}),
         question: trimmed,
         ...(intentHint ? { intentHint } : {}),
         scope: {
@@ -583,6 +589,8 @@ async function send(text = question.value): Promise<void> {
     turn.citations = done.citations
     turn.actions = done.actions
     turn.usage = done.usage ?? null
+    turn.choices = done.choices
+    turn.requestId = requestId
     turn.status = 'COMPLETED'
     turn.note = undefined
     if (wasUntitled) {
@@ -1055,7 +1063,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <article v-for="turn in turns" :key="turn.key" :class="turn.role === 'USER' ? 'flex justify-end' : ''">
+          <article v-for="(turn, index) in turns" :key="turn.key" :class="turn.role === 'USER' ? 'flex justify-end' : ''">
             <p v-if="turn.role === 'USER'" class="max-w-[80%] whitespace-pre-line rounded bg-[#F3F1EC] px-3.5 py-2.5 text-sm leading-6">{{ turn.content }}</p>
             <div v-else class="group/answer w-full" :data-testid="`assistant-answer-${turn.status.toLowerCase()}`">
               <AgentTraceBar
@@ -1070,23 +1078,37 @@ onBeforeUnmount(() => {
                 {{ turn.note }}
               </p>
 
+              <p v-if="turn.choices?.length" class="text-sm leading-6 [overflow-wrap:anywhere]">
+                {{ turn.content.split('\n')[0] }}
+              </p>
               <MarkdownContent
-                v-if="turn.content"
+                v-else-if="turn.content"
                 :content="turn.content"
                 :resolve-citation="(label) => resolveTurnCitation(turn, label)"
                 :hide-unknown-citations="turn.status !== 'PENDING'"
                 @citation-click="(label) => focusCitation(turn, label)"
               />
               <div
+                v-if="turn.choices?.length"
+                class="mt-3 flex flex-wrap gap-2"
+              >
+                <button
+                  v-for="(choice, i) in turn.choices"
+                  :key="choice"
+                  type="button"
+                  class="focus-ring max-w-full rounded border border-[#DBD7CD] px-3 py-2 text-left text-xs [overflow-wrap:anywhere] enabled:hover:border-[#B8894A] disabled:opacity-60"
+                  :disabled="streaming || index !== turns.length - 1 || !!selectedBook || !!activeGraphAnchor || !!pendingIntentHint"
+                  @click="send(`第${i + 1}个版本`, turn.requestId)"
+                >{{ choice }}</button>
+              </div>
+              <div
                 v-if="turn.status === 'COMPLETED' && turn.content"
                 class="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-[#9A968F]"
               >
                 <p :data-testid="turn.citations.length ? 'answer-basis-cited' : 'answer-basis-general'">
-                  依据：{{ citationBasisLabel(turn.citations, hasExternalSearchStep(turn.steps)) }}
+                  依据：{{ turn.choices?.length ? '书架版本' : turn.usage?.model === 'direct-stats' ? '阅读记录' : citationBasisLabel(turn.citations, hasExternalSearchStep(turn.steps)) }}
                 </p>
-                <span v-if="turn.usage" class="tabular-nums" data-testid="turn-usage-meta">
-                  {{ formatTurnUsage(turn.usage) }}
-                </span>
+                <TurnUsageMeta v-if="turn.usage" :usage="turn.usage" />
               </div>
 
               <p v-if="turn.status === 'FAILED' && !turn.content" class="text-xs text-[#8B4940]">这次没有回答成功。</p>
