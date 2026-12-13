@@ -1,0 +1,207 @@
+package com.readingagent.modules.readingagent;
+
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.modules.readingagent.model.ScopeLevel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import reactor.core.publisher.Flux;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+
+/** Script only the model. The HTTP endpoint, SQL tools, scope, hydration and citations are real. */
+final class AgentReplay {
+    interface Exchange {
+        String send(Map<String, Object> request) throws Exception;
+    }
+
+    private record Call(String tool, String book, String query) {}
+    private record Scenario(String id, ScopeLevel level, String hint, ScopeLevel previousLevel,
+                            String question, String selection, String history,
+                            List<List<Call>> rounds, String answer, List<String> sources,
+                            String missingBook, String forbidden, String reject, String action, String knownGap) {
+        Scenario {
+            rounds = rounds == null ? List.of() : rounds;
+            sources = sources == null ? List.of() : sources;
+        }
+    }
+    private record Result(String id, int calls, int streams, int toolCalls, int evidence,
+                          int hydrated, int evidenceTokens, long firstModelTextMs, long elapsedMs, String gap) {}
+
+    private final ObjectMapper json;
+    private final ChatModel model;
+    private final Map<String, Long> books;
+
+    AgentReplay(ObjectMapper json, ChatModel model, Map<String, Long> books) {
+        this.json = json;
+        this.model = model;
+        this.books = books;
+    }
+
+    void run(Exchange exchange) throws Exception {
+        List<Result> results = new ArrayList<>();
+        Path input = Path.of("../eval/agent/cases.jsonl");
+        var reader = json.readerFor(Scenario.class).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        for (String line : Files.readAllLines(input)) {
+            Scenario scenario = reader.readValue(line);
+            try {
+                results.add(replay(scenario, exchange));
+            } catch (Exception | AssertionError e) {
+                throw new AssertionError("Agent replay failed: " + scenario.id, e);
+            }
+        }
+        assertThat(results).hasSize(30).extracting(Result::id).doesNotHaveDuplicates();
+        Path output = Path.of("target/agent-replay.json");
+        json.writerWithDefaultPrettyPrinter().writeValue(output.toFile(), results);
+    }
+
+    private Result replay(Scenario s, Exchange exchange) throws Exception {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("requestId", UUID.randomUUID());
+        payload.put("question", s.question);
+        if (s.history != null) {
+            // A real preceding turn, not a string injected directly into the prompt.
+            doAnswer(inv -> text(s.history)).when(model).call(any(Prompt.class));
+            String previous = exchange.send(Map.of("question", "后面发生了什么？", "requestId", UUID.randomUUID(),
+                    "scope", Map.of("bookId", books.get("A"), "level", s.previousLevel, "spineIndex", 3)));
+            assertThat(event(previous, "done").required("content").asText()).isEqualTo(s.history);
+            payload.put("sessionId", event(previous, "done").required("sessionId").asLong());
+        }
+        Map<String, Object> scope = new HashMap<>();
+        scope.put("level", s.level);
+        if (s.level.requiresBook()) {
+            scope.put("bookId", books.get("A"));
+            scope.put("spineIndex", 2);
+            scope.put("pageAnchorExcerpt", "读者小满在书上写道：笔记的价值不是替记忆归档");
+            if (s.selection != null) {
+                scope.put("selection", Map.of("quote", s.selection));
+            }
+        }
+        payload.put("scope", scope);
+        if (s.hint != null) payload.put("intentHint", s.hint);
+
+        Script script = new Script(s);
+        doAnswer(inv -> script.decide(inv.getArgument(0))).when(model).call(any(Prompt.class));
+        doAnswer(inv -> script.stream(inv.getArgument(0))).when(model).stream(any(Prompt.class));
+        long start = System.nanoTime();
+        String body = exchange.send(payload);
+        long elapsed = (System.nanoTime() - start) / 1_000_000;
+        JsonNode context = event(body, "context");
+        JsonNode done = event(body, "done");
+        String content = done.required("content").asText();
+        assertThat(content).isNotBlank();
+        assertThat(event(body, "token").required("text").asText()).isNotEmpty();
+        assertThat(script.firstText.get()).isGreaterThanOrEqualTo(start);
+        assertThat(script.calls).isLessThanOrEqualTo(3);
+        assertThat(script.streams).isLessThanOrEqualTo(1);
+        assertThat(context.required("decisionRounds").asInt()).isEqualTo(script.calls);
+        int tools = context.required("toolCalls").asInt();
+        assertThat(tools).isEqualTo(s.rounds.stream().mapToInt(List::size).sum());
+        if (s.selection != null) assertThat(script.prompts.toString()).contains(s.selection);
+        List<String> excerpts = new ArrayList<>();
+        for (JsonNode citation : done.required("citations")) {
+            excerpts.add(citation.required("excerpt").asText());
+            if (s.missingBook != null) {
+                assertThat(citation.required("bookId").asLong()).isNotEqualTo(books.get(s.missingBook));
+            }
+        }
+        for (String source : s.sources) {
+            assertThat(excerpts).anyMatch(excerpt -> excerpt.contains(source));
+        }
+        JsonNode actions = done.required("actions");
+        assertThat(actions.size()).isEqualTo(s.action == null ? 0 : 1);
+        if (s.action != null) assertThat(actions.get(0).required("type").asText()).isEqualTo(s.action);
+
+        // Record pre-existing gaps, but never fail a future fix for removing one.
+        String gap = null;
+        if (s.forbidden != null) {
+            assertThat(body).doesNotContain(s.forbidden);
+            if (script.prompts.toString().contains(s.forbidden)) {
+                gap = s.previousLevel == ScopeLevel.WHOLE_BOOK ? "whole-book-history" : "rewind-history";
+            }
+        }
+        if (s.reject != null && body.contains(s.reject)) {
+            gap = "unhydrated-citation";
+        }
+        if (gap != null) assertThat(gap).isEqualTo(s.knownGap);
+        return new Result(s.id, script.calls, script.streams, tools, context.required("evidence").asInt(),
+                context.required("hydratedEvidence").asInt(), context.required("evidenceTokens").asInt(),
+                (script.firstText.get() - start) / 1_000_000, elapsed, gap);
+    }
+
+    private final class Script {
+        final Scenario scenario;
+        final StringBuilder prompts = new StringBuilder();
+        final AtomicLong firstText = new AtomicLong();
+        int calls;
+        int streams;
+
+        Script(Scenario scenario) {
+            this.scenario = scenario;
+        }
+
+        ChatResponse decide(Prompt prompt) throws Exception {
+            prompts.append(prompt.getInstructions());
+            int round = calls++;
+            if (round >= scenario.rounds.size()) {
+                if (scenario.rounds.isEmpty()) firstText.compareAndSet(0, System.nanoTime());
+                return text(scenario.rounds.isEmpty() ? scenario.answer : "done");
+            }
+            List<ToolCall> callsForRound = new ArrayList<>();
+            for (Call c : scenario.rounds.get(round)) {
+                String tool = c.tool == null ? "search_passages" : c.tool;
+                long book = books.get(c.book == null ? "A" : c.book);
+                Map<String, Object> args = switch (tool) {
+                    case "search_passages" -> Map.of("query", c.query, "bookId", book, "mode", "FIRST_MENTION");
+                    case "search_notes_and_reflections" -> Map.of("query", c.query, "bookId", book);
+                    case "propose_plan_adjustment" -> Map.of("targetDailyMinutes", 10);
+                    case "propose_note_or_reflection" -> Map.of("mode", "DRAFT_REFLECTION", "content", "草稿");
+                    default -> throw new IllegalArgumentException(tool);
+                };
+                callsForRound.add(new ToolCall("r" + round + "-" + callsForRound.size(), "function",
+                        tool, json.writeValueAsString(args)));
+            }
+            return new ChatResponse(List.of(new Generation(AssistantMessage.builder()
+                    .content("").toolCalls(callsForRound).build())));
+        }
+
+        Flux<ChatResponse> stream(Prompt prompt) {
+            prompts.append(prompt.getInstructions());
+            streams++;
+            // Split a citation across model chunks to exercise the incremental filter.
+            int split = scenario.answer.lastIndexOf('[') + 1;
+            return Flux.just(scenario.answer.substring(0, split), scenario.answer.substring(split))
+                    .filter(part -> !part.isEmpty())
+                    .doOnNext(part -> firstText.compareAndSet(0, System.nanoTime()))
+                    .map(AgentReplay::text);
+        }
+    }
+
+    private static ChatResponse text(String content) {
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(content))));
+    }
+
+    private JsonNode event(String body, String name) throws Exception {
+        for (String block : body.split("\\R\\R")) {
+            if (block.startsWith("event:" + name + "\n")) {
+                return json.readTree(block.substring(block.indexOf("data:") + 5));
+            }
+        }
+        throw new AssertionError("Missing SSE event " + name + ": " + body);
+    }
+}
