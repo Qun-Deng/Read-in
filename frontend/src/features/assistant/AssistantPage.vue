@@ -42,6 +42,7 @@ import {
   citationLocation,
   deleteAssistantSession,
   getAssistantConversation,
+  hasExternalSearchStep,
   listAssistantSessions,
   renameAssistantSession,
   sessionDisplayTitle,
@@ -1045,7 +1046,7 @@ onBeforeUnmount(() => {
                 class="mt-2 text-[10px] text-[#9A968F]"
                 :data-testid="turn.citations.length ? 'answer-basis-cited' : 'answer-basis-general'"
               >
-                依据：{{ citationBasisLabel(turn.citations) }}
+                依据：{{ citationBasisLabel(turn.citations, hasExternalSearchStep(turn.steps)) }}
               </p>
 
               <p v-if="turn.status === 'FAILED' && !turn.content" class="text-xs text-[#8B4940]">这次没有回答成功。</p>
