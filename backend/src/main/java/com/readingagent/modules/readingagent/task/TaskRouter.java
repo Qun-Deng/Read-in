@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 /** High-confidence shortcuts only. A hint never changes the server-resolved scope. */
 @Component
 public class TaskRouter {
-    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL }
+    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL, CROSS_BOOK_COMPARE }
 
     private static final Pattern NAME = Pattern.compile("[\\p{IsHan}\\p{IsLatin}]+(?:[ ·・'-][\\p{IsHan}\\p{IsLatin}]+)*");
     private static final Pattern EXPLANATION = Pattern.compile(
@@ -18,14 +18,22 @@ public class TaskRouter {
                     + "|这(?:句话?|段话?)(?:是什么意思|表达了什么(?:态度|含义|意思)?))[。？?]?");
     private final boolean explain;
     private final boolean recall;
+    private final boolean compare;
 
     public TaskRouter(@Value("${readingagent.routes.explain-selection:false}") boolean explain,
-                      @Value("${readingagent.routes.entity-recall:false}") boolean recall) {
+                      @Value("${readingagent.routes.entity-recall:false}") boolean recall,
+                      @Value("${readingagent.routes.cross-book-compare:false}") boolean compare) {
         this.explain = explain;
         this.recall = recall;
+        this.compare = compare;
     }
 
     public Task route(ResolvedScope scope, ReadingAgentRequest request) {
+        if (compare && scope.graphAnchor() == null && scope.selection() == null
+                && (request.intentHint() == null || "IDEA_SYNTHESIS".equals(request.intentHint()))
+                && ComparisonRequest.parse(request.question()).isPresent()) {
+            return Task.CROSS_BOOK_COMPARE;
+        }
         if (scope.level() != ScopeLevel.SELECTION || !scope.isBookLocked() || !scope.spoilerGuard()
                 || scope.selection() == null || scope.selection().quote() == null
                 || scope.selection().quote().isBlank() || scope.graphAnchor() != null

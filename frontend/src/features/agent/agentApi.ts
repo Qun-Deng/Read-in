@@ -68,7 +68,8 @@ export interface ReadingAgentMeta {
 }
 
 export interface ReadingAgentContextEvent {
-  task?: 'LEGACY' | 'EXPLAIN_SELECTION' | 'ENTITY_RECALL'
+  task?: 'LEGACY' | 'EXPLAIN_SELECTION' | 'ENTITY_RECALL' | 'CROSS_BOOK_COMPARE'
+  comparisonOutcome?: 'COMPLETE' | 'PARTIAL' | 'CLARIFY' | 'ABSTAIN'
   scopeLevel: ScopeLevel
   spoilerGuard: boolean
   toolCalls: number

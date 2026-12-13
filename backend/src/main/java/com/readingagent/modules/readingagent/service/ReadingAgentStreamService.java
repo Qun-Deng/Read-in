@@ -18,6 +18,7 @@ import com.readingagent.modules.readingagent.model.ScopeLevel;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.ZoneId;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -154,7 +155,7 @@ public class ReadingAgentStreamService {
             List<EvidenceItem> allowedEvidence = execution.envelope().hydratedEvidence().stream()
                     .filter(item -> SpoilerBoundary.allows(scope, item))
                     .toList();
-            stream.send("context", Map.of(
+            Map<String, Object> context = new LinkedHashMap<>(Map.of(
                     "task", execution.task().name(),
                     "scopeLevel", scope.level().name(),
                     "spoilerGuard", scope.spoilerGuard(),
@@ -163,6 +164,10 @@ public class ReadingAgentStreamService {
                     "evidence", visibleCount,
                     "hydratedEvidence", execution.envelope().hydratedEvidence().size(),
                     "evidenceTokens", execution.envelope().estimatedEvidenceTokens()));
+            if (execution.comparisonOutcome() != null) {
+                context.put("comparisonOutcome", execution.comparisonOutcome());
+            }
+            stream.send("context", context);
 
             if (stream.cancelled()) {
                 store.fail(userId, turn, "Client disconnected");
@@ -241,6 +246,7 @@ public class ReadingAgentStreamService {
                     filtered.cited().stream().map(AssistantCitationVO::from).toList(),
                     actions));
 
+            if (execution.comparisonOutcome() != null && !"COMPLETE".equals(execution.comparisonOutcome())) return;
             if ("LIBRARY".equals(turn.sessionScope())) {
                 titleService.ifPresent(service -> service.scheduleAutoTitle(
                         userId, turn.sessionId(), question, filtered.text()));

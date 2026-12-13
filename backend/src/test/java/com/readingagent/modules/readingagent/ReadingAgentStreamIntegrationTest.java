@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.assistant.model.HistoryMessage;
+import com.readingagent.modules.assistant.service.AssistantConversationStore;
 import com.readingagent.modules.chat.service.ChatSessionService;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
@@ -83,6 +84,7 @@ class ReadingAgentStreamIntegrationTest {
         registry.add("jwt.secret", () -> Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()));
         registry.add("readingagent.routes.explain-selection", () -> AgentReplay.GUIDED);
         registry.add("readingagent.routes.entity-recall", () -> AgentReplay.GUIDED);
+        registry.add("readingagent.routes.cross-book-compare", () -> AgentReplay.GUIDED);
     }
 
     @Autowired MockMvc mvc;
@@ -90,6 +92,7 @@ class ReadingAgentStreamIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ReadingAgentEngine engine;
     @Autowired AgentConversationStore store;
+    @Autowired AssistantConversationStore librarySessions;
     @Autowired ChatSessionService chatSessions;
     @MockitoBean(name = "userScopedChatModel") ChatModel chatModel;
     @MockitoBean EmbeddingClient embeddingClient;
@@ -153,6 +156,21 @@ class ReadingAgentStreamIntegrationTest {
         }
         assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_sessions WHERE user_id = ?", Integer.class, user))
                 .isEqualTo(1);
+    }
+
+    @Test
+    void libraryHistoryPreservesTheVerifiedQuoteRatherThanTheBeginningOfTheChunk() throws Exception {
+        long user = jdbc.queryForObject("INSERT INTO users (username, password_hash) VALUES (?, 'unused') RETURNING id",
+                Long.class, "reader_" + UUID.randomUUID());
+        long book = seedBook(user, "甲");
+        long chunk = seedChunk(user, book, 0, 1, "开头", "BODY", "铺垫".repeat(100) + "站台挥手。");
+        var request = new ReadingAgentRequest(null, UUID.randomUUID(), "比较《甲》和《乙》", null, ReadingScope.library());
+        var scope = engine.resolveScope(user, request, ZoneOffset.UTC);
+        var turn = store.startTurn(scope, request);
+        var excerpt = new EvidenceRegistry().registerPassage(chunk, book, "甲", "开头", "站台挥手", 1, 0, "BODY");
+        store.complete(user, turn, "《甲》的材料 [C1]", List.of(excerpt.item()), List.of());
+        var reopened = librarySessions.conversation(user, turn.sessionId());
+        assertThat(reopened.messages().getLast().citations().getFirst().excerpt()).isEqualTo("站台挥手");
     }
 
     @Test
