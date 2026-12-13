@@ -178,7 +178,7 @@ const effectiveSpoilerGuard = computed(() => (
 const scopeEmptyHint = computed(() => {
   if (selectedScope.value === 'WHOLE_BOOK') return '已切换为「整本书」范围，可结合全书与结局作答'
   if (selectedScope.value === 'CHAPTER') return '当前仅聚焦本章内容与本页上下文'
-  if (selectedScope.value === 'LIBRARY') return '已切换为「全书架」范围，可跨书联查笔记与图谱'
+  if (selectedScope.value === 'LIBRARY') return '已切换为「全书架」范围，会跨书联查，且可能包含未读章节'
   return '默认仅检索你已读进度，避免剧透后续内容'
 })
 const sessionsError = computed(() => (
@@ -975,6 +975,9 @@ onBeforeUnmount(() => active.value?.abort())
             防剧透
           </span>
         </div>
+        <p v-if="selectedScope === 'LIBRARY'" class="w-full text-[10px] text-[#8A6A2F]" data-testid="book-library-warning">
+          全书架检索，可能包含你尚未读到的章节内容。
+        </p>
         <p v-if="streaming" class="w-full text-[10px] text-[#9A968F]">范围切换将在下一轮生效</p>
       </div>
 
