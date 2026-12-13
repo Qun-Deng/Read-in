@@ -10,8 +10,6 @@ import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.memory.service.MemoryService;
-import com.readingagent.modules.profile.advisor.UserProfileAdvisor;
-import com.readingagent.modules.profile.advisor.UserProfileContext;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry;
 import com.readingagent.modules.readingagent.context.GranularContextAssembler;
 import com.readingagent.modules.readingagent.context.PromptEnvelope;
@@ -109,7 +107,6 @@ public class ReadingAgentEngine {
     private final GranularContextAssembler contextAssembler;
     private final ReadingPositionResolver positionResolver;
     private final JdbcTemplate jdbc;
-    private final Optional<UserProfileAdvisor> profileAdvisor;
     private final Optional<MemoryService> memoryService;
     private final int maxDecisionRounds;
     private final int maxToolCalls;
@@ -125,14 +122,13 @@ public class ReadingAgentEngine {
             GranularContextAssembler contextAssembler,
             ReadingPositionResolver positionResolver,
             JdbcTemplate jdbc,
-            Optional<UserProfileAdvisor> profileAdvisor,
             Optional<MemoryService> memoryService,
             TaskRouter router,
             EntityRecall entityRecall,
             CrossBookComparison comparison,
             int maxDecisionRounds,
             int maxToolCalls) {
-        this(chatModel, toolBinder, contextAssembler, positionResolver, jdbc, profileAdvisor, memoryService,
+        this(chatModel, toolBinder, contextAssembler, positionResolver, jdbc, memoryService,
                 router, entityRecall, comparison, Optional.empty(), maxDecisionRounds, maxToolCalls);
     }
 
@@ -143,7 +139,6 @@ public class ReadingAgentEngine {
             GranularContextAssembler contextAssembler,
             ReadingPositionResolver positionResolver,
             JdbcTemplate jdbc,
-            Optional<UserProfileAdvisor> profileAdvisor,
             Optional<MemoryService> memoryService,
             TaskRouter router,
             EntityRecall entityRecall,
@@ -156,7 +151,6 @@ public class ReadingAgentEngine {
         this.contextAssembler = contextAssembler;
         this.positionResolver = positionResolver;
         this.jdbc = jdbc;
-        this.profileAdvisor = profileAdvisor == null ? Optional.empty() : profileAdvisor;
         this.memoryService = memoryService == null ? Optional.empty() : memoryService;
         this.maxDecisionRounds = Math.max(1, maxDecisionRounds);
         this.maxToolCalls = Math.max(1, maxToolCalls);
@@ -207,7 +201,7 @@ public class ReadingAgentEngine {
                 }
             }
             var position = positionResolver.resolveGuarded(userId, new ReadingPositionQuery(
-                    bookId, raw.maxChunkIndex(), spine, anchor, raw.chapterFraction(), true));
+                    bookId, raw.maxChunkIndex(), spine, anchor));
             spine = position.spine();
             upper = position.chunk();
             visibleChars = position.visibleChars();
@@ -270,7 +264,7 @@ public class ReadingAgentEngine {
         run.step(NODE_RESOLVE_SCOPE, "阅读统计直答", 0);
         String reply = directStats.answer(run, request.question());
         PromptEnvelope envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
-                List.of(), run.registry, null, null, null, List.of());
+                List.of(), run.registry, null, null, List.of());
         run.step(NODE_HYDRATE_CONTEXT, "统计结果直出（0 次模型调用）", 0);
         run.budget.checkActive();
         return result(run, envelope, Flux.just(reply));
@@ -282,7 +276,7 @@ public class ReadingAgentEngine {
         var plan = comparison.gather(run, request.question(), model, questionId, reply);
         long start = System.nanoTime();
         var envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
-                List.of(), run.registry, null, null, null, List.of());
+                List.of(), run.registry, null, null, List.of());
         var verified = run.registry.allEvidence();
         var answer = comparison.answer(plan, envelope.hydratedEvidence().stream().filter(verified::contains).toList());
         run.step(NODE_HYDRATE_CONTEXT, "两书比较：" + answer.outcome(), elapsedMs(start));
@@ -309,7 +303,7 @@ public class ReadingAgentEngine {
         }
         long start = System.nanoTime();
         PromptEnvelope envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
-                List.of(), run.registry, null, null, null, List.of());
+                List.of(), run.registry, null, null, List.of());
         if (outcome != null && outcome.reply == null && envelope.hydratedEvidence().isEmpty()) {
             outcome = EntityRecall.Outcome.EMPTY;
         }
@@ -337,7 +331,6 @@ public class ReadingAgentEngine {
         // before the reader's current page. Suppress them in a spoiler-guarded book turn.
         boolean allowCrossSessionMemory = crossSessionMemoryAllowed(scope);
         String memoryBriefMd = allowCrossSessionMemory ? loadMemoryBriefSafe(scope.userId()) : null;
-        String profileGuidance = memoryBriefMd != null ? null : loadProfileGuidanceSafe(scope.userId());
         MemoryService.MemorySnapshot memory = !allowCrossSessionMemory || scope.level() == ScopeLevel.SELECTION
                 ? MemoryService.MemorySnapshot.empty()
                 : memoryService.map(svc -> svc.loadForTurn(scope.userId(), sessionId, request.question(), scope.bookId()))
@@ -354,7 +347,7 @@ public class ReadingAgentEngine {
         boolean skipPersonalTools = isNonPersonalBackgroundOrPlot(scope, request);
 
         String decisionSystem = contextAssembler.buildDecisionSystemPrompt(
-                scope.level(), memoryBriefMd, profileGuidance);
+                scope.level(), memoryBriefMd);
         List<Message> loopMessages = new ArrayList<>();
         loopMessages.add(new SystemMessage(decisionSystem));
         loopMessages.add(new UserMessage(buildDecisionUserPrompt(scope, request, history, memory)));
@@ -430,7 +423,6 @@ public class ReadingAgentEngine {
                 history,
                 registry,
                 memoryBriefMd,
-                profileGuidance,
                 memory.rollingSummary(),
                 memory.episodicMemories());
         run.step(NODE_HYDRATE_CONTEXT,
@@ -625,19 +617,6 @@ public class ReadingAgentEngine {
             log.debug("reader_memory_briefs lookup skipped: {}", exception.getMessage());
         }
         return null;
-    }
-
-    private String loadProfileGuidanceSafe(long userId) {
-        if (profileAdvisor.isEmpty()) {
-            return null;
-        }
-        try {
-            UserProfileContext profile = UserContext.callAs(userId, () -> profileAdvisor.get().advise());
-            return profile == null ? null : profile.systemGuidance();
-        } catch (RuntimeException exception) {
-            log.debug("Profile guidance degraded cleanly: {}", exception.getMessage());
-            return null;
-        }
     }
 
     public static String describeToolCall(ToolCall call) {

@@ -52,13 +52,13 @@ class EvidenceRegistryAndAssemblerTest {
         EvidenceRegistry r2 = new EvidenceRegistry();
         r2.registerPassage(2L, 10L, "局外人", "第三章", "萨拉玛诺牵狗散步。", 3, 15, "BODY");
 
-        PromptEnvelope turn1 = assembler.assemble(scope, "第一轮问题", null, List.of(), r1, brief, null, null, List.of("记忆1"));
+        PromptEnvelope turn1 = assembler.assemble(scope, "第一轮问题", null, List.of(), r1, brief, null, List.of("记忆1"));
         PromptEnvelope turn2 = assembler.assemble(
                 scope, "完全不同的第二轮问题", "CATCH_UP",
-                List.of(new HistoryMessage("USER", "第一轮问题")), r2, brief, null, "旧摘要", List.of("记忆2"));
+                List.of(new HistoryMessage("USER", "第一轮问题")), r2, brief, "旧摘要", List.of("记忆2"));
 
         assertThat(turn1.staticPrefixSystemPrompt()).isEqualTo(turn2.staticPrefixSystemPrompt());
-        String decisionPrefix = assembler.buildDecisionSystemPrompt(ScopeLevel.READ_SO_FAR, brief, null);
+        String decisionPrefix = assembler.buildDecisionSystemPrompt(ScopeLevel.READ_SO_FAR, brief);
         assertThat(decisionPrefix).startsWith(turn1.staticPrefixSystemPrompt());
     }
 
@@ -81,7 +81,7 @@ class EvidenceRegistryAndAssemblerTest {
         registry.addFact("图谱关联（对照）：《巨著A》→《小书B》— 两者对自由意志持相反立场");
 
         PromptEnvelope envelope = assembler.assemble(
-                scope, "对比巨著A和小书B对自由意志的看法", null, List.of(), registry, null, null, null, List.of());
+                scope, "对比巨著A和小书B对自由意志的看法", null, List.of(), registry, null, null, List.of());
 
         assertThat(envelope.topologyLabel()).isEqualTo("LIBRARY");
         assertThat(envelope.estimatedEvidenceTokens()).isLessThanOrEqualTo(GranularContextAssembler.BUDGET_LIBRARY);
@@ -107,7 +107,7 @@ class EvidenceRegistryAndAssemblerTest {
         registry.addFact("书架共 42 本书");
 
         PromptEnvelope envelope = assembler.assemble(
-                scope, "这是谁？", "WHO_IS_THIS", List.of(), registry, null, null, "旧跨书摘要", List.of("跨书记忆"));
+                scope, "这是谁？", "WHO_IS_THIS", List.of(), registry, null, "旧跨书摘要", List.of("跨书记忆"));
 
         assertThat(envelope.topologyLabel()).isEqualTo("SELECTION");
         assertThat(envelope.estimatedEvidenceTokens()).isLessThanOrEqualTo(GranularContextAssembler.BUDGET_SELECTION);

@@ -99,8 +99,8 @@ class RetrievalFoundationIntegrationTest {
         seedChunk(userId, bookId, 5, 4, "第二部 第三章", "BODY",
                 "庭审时萨拉玛诺作为证人走上法庭为莫尔索辩护。", vector(1f, 0f));
 
-        Integer maxChunkIndex = positionResolver.resolveMaxChunkIndex(userId,
-                ReadingPositionQuery.of(bookId, 3, "隔着墙壁听见萨拉玛诺仍在抽泣", null, true));
+        Integer maxChunkIndex = positionResolver.resolveGuarded(userId,
+                new ReadingPositionQuery(bookId, null, 3, "隔着墙壁听见萨拉玛诺仍在抽泣")).chunk();
         assertThat(maxChunkIndex).isEqualTo(4);
 
         var mentions = ragRetrieval.findFirstMentions(bookId, "萨拉玛诺", maxChunkIndex, 1, 1);

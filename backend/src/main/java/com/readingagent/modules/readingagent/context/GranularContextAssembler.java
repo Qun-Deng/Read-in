@@ -86,7 +86,7 @@ public class GranularContextAssembler {
      * sharing the same {@code ScopeLevel} and {@code memoryBriefMd}. Never includes timestamps
      * or per-turn dynamic recalls.
      */
-    public String buildStaticPrefix(ScopeLevel level, String memoryBriefMd, String profileGuidance) {
+    public String buildStaticPrefix(ScopeLevel level, String memoryBriefMd) {
         StringBuilder sb = new StringBuilder(BASE_SYSTEM_PROMPT);
         String scopeGuidance = scopeGuidance(level);
         if (!scopeGuidance.isEmpty()) {
@@ -96,8 +96,6 @@ public class GranularContextAssembler {
             sb.append("\n\n<reader_memory_brief trust=\"reference_data\">\n")
                     .append(escape(memoryBriefMd.strip()))
                     .append("\n</reader_memory_brief>");
-        } else if (profileGuidance != null && !profileGuidance.isBlank()) {
-            sb.append('\n').append(profileGuidance.strip());
         }
         return sb.toString();
     }
@@ -106,8 +104,8 @@ public class GranularContextAssembler {
      * System prompt for non-streaming tool-calling decision rounds. Shares the exact L0 static
      * prefix as a byte-for-byte leading substring so provider KV caches stay warm.
      */
-    public String buildDecisionSystemPrompt(ScopeLevel level, String memoryBriefMd, String profileGuidance) {
-        return buildStaticPrefix(level, memoryBriefMd, profileGuidance) + DECISION_ADDENDUM;
+    public String buildDecisionSystemPrompt(ScopeLevel level, String memoryBriefMd) {
+        return buildStaticPrefix(level, memoryBriefMd) + DECISION_ADDENDUM;
     }
 
     public PromptEnvelope assemble(
@@ -117,11 +115,10 @@ public class GranularContextAssembler {
             List<HistoryMessage> history,
             EvidenceRegistry registry,
             String memoryBriefMd,
-            String profileGuidance,
             String rollingSummary,
             List<String> episodicMemories) {
         ScopeLevel level = scope.level();
-        String staticPrefix = buildStaticPrefix(level, memoryBriefMd, profileGuidance);
+        String staticPrefix = buildStaticPrefix(level, memoryBriefMd);
 
         return switch (level) {
             case SELECTION -> assembleSelection(

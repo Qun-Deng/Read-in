@@ -96,7 +96,6 @@ class DirectReadingStatsTest {
                 mock(ReadingPositionResolver.class),
                 mock(JdbcTemplate.class),
                 Optional.empty(),
-                Optional.empty(),
                 new TaskRouter(false, false, false, true),
                 null,
                 null,
