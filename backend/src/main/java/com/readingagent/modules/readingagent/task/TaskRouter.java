@@ -38,7 +38,7 @@ public class TaskRouter {
     }
 
     public Task route(ResolvedScope scope, ReadingAgentRequest request) {
-        if (directStats && scope.level() == ScopeLevel.LIBRARY
+        if (directStats && scope.level() == ScopeLevel.LIBRARY && scope.bookId() == null
                 && scope.graphAnchor() == null && scope.selection() == null
                 && !scope.allowExternalKnowledge()
                 && (request.intentHint() == null || request.intentHint().isBlank())

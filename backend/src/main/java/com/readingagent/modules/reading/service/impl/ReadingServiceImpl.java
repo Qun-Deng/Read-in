@@ -19,6 +19,7 @@ import com.readingagent.modules.reading.model.entity.ReadingSession;
 import com.readingagent.modules.reading.model.vo.ReadingProgressVO;
 import com.readingagent.modules.reading.model.vo.ReadingSessionVO;
 import com.readingagent.modules.reading.model.vo.DailyReadingVO;
+import com.readingagent.modules.reading.model.vo.ReadingTotalsVO;
 import com.readingagent.modules.reading.model.vo.ReadingStatsVO;
 import com.readingagent.modules.reading.service.ReadingService;
 import java.math.BigDecimal;
@@ -139,6 +140,11 @@ public class ReadingServiceImpl implements ReadingService {
             return new ReadingStatsVO(0L, 0L, 0L);
         }
         return stats;
+    }
+
+    @Override
+    public ReadingTotalsVO getTotals(LocalDate startInclusive, LocalDate endInclusive) {
+        return sessionMapper.selectTotals(currentUserId(), startInclusive, endInclusive);
     }
 
     @Override

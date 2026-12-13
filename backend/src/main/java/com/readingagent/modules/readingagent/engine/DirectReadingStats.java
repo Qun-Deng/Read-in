@@ -1,16 +1,12 @@
 package com.readingagent.modules.readingagent.engine;
 
 import com.readingagent.common.security.UserContext;
-import com.readingagent.modules.reading.model.vo.DailyReadingVO;
-import com.readingagent.modules.reading.model.vo.ReadingStatsVO;
 import com.readingagent.modules.reading.service.ReadingService;
 import com.readingagent.modules.readingagent.task.DirectStatsRequest;
 import com.readingagent.modules.readingagent.task.DirectStatsRequest.Period;
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -45,84 +41,26 @@ public class DirectReadingStats {
         long startedAt = System.nanoTime();
         ZoneId zone = run.scope.zoneId();
 
-        String reply = UserContext.callAs(run.scope.userId(), () -> render(request.period(), zone));
+        String reply = UserContext.callAs(run.scope.userId(), () -> render(request, zone));
         long elapsedMs = Math.max(0L, (System.nanoTime() - startedAt) / 1_000_000L);
-        run.step("tool:get_reading_state", "直查阅读统计（" + periodLabel(request.period()) + "）", elapsedMs);
+        run.step("tool:get_reading_state", "直查阅读统计（" + request.period().label + "）", elapsedMs);
         return reply;
     }
 
-    private String render(Period period, ZoneId zone) {
-        ReadingStatsVO stats = readingService.getStats(zone);
-        long todaySec = stats == null || stats.todaySeconds() == null ? 0L : Math.max(0L, stats.todaySeconds());
-        long totalSec = stats == null || stats.totalSeconds() == null ? 0L : Math.max(0L, stats.totalSeconds());
-        long totalSessions = stats == null || stats.totalSessions() == null ? 0L : Math.max(0L, stats.totalSessions());
+    private String render(DirectStatsRequest request, ZoneId zone) {
         LocalDate today = LocalDate.now(clock.withZone(zone));
-
-        return switch (period) {
-            case TODAY -> todaySec == 0
-                    ? "今天（%s）暂无阅读记录。你累计已阅读 %s（共 %d 次记录）。"
-                            .formatted(zone.getId(), formatDuration(totalSec), totalSessions)
-                    : "今天（%s）共阅读 **%s**。累计已阅读 %s（共 %d 次记录）。"
-                            .formatted(zone.getId(), formatDuration(todaySec), formatDuration(totalSec), totalSessions);
-            case WEEK -> {
-                LocalDate weekStart = today.with(DayOfWeek.MONDAY);
-                List<DailyReadingVO> days = readingService.getHeatmap(14, zone);
-                long weekSec = sumSince(days, weekStart, today);
-                long activeDays = countActiveDays(days, weekStart, today);
-                yield weekSec == 0
-                        ? "本周（%s 起，%s）暂无阅读记录。今日阅读 %s。"
-                                .formatted(weekStart, zone.getId(), formatDuration(todaySec))
-                        : "本周（%s 至今，%s）共阅读 **%s**（活跃 %d 天），其中今日阅读 %s。"
-                                .formatted(weekStart, zone.getId(), formatDuration(weekSec), activeDays, formatDuration(todaySec));
-            }
-            case MONTH -> {
-                LocalDate monthStart = today.withDayOfMonth(1);
-                List<DailyReadingVO> days = readingService.getHeatmap(35, zone);
-                long monthSec = sumSince(days, monthStart, today);
-                long activeDays = countActiveDays(days, monthStart, today);
-                yield monthSec == 0
-                        ? "本月（%s 起，%s）暂无阅读记录。累计已阅读 %s。"
-                                .formatted(monthStart, zone.getId(), formatDuration(totalSec))
-                        : "本月（%s 至今，%s）共阅读 **%s**（活跃 %d 天），其中今日阅读 %s。"
-                                .formatted(monthStart, zone.getId(), formatDuration(monthSec), activeDays, formatDuration(todaySec));
-            }
-            case TOTAL -> totalSec == 0
-                    ? "目前暂无阅读时长记录。"
-                    : "你累计共阅读 **%s**（共 %d 次阅读记录），其中今日阅读 %s。"
-                            .formatted(formatDuration(totalSec), totalSessions, formatDuration(todaySec));
+        Period period = request.period();
+        LocalDate start = period.start(today);
+        LocalDate end = period == Period.YESTERDAY ? start : today;
+        var totals = readingService.getTotals(start, end);
+        String range = start == null ? "截至 " + end : start.equals(end) ? end.toString() : start + " 至 " + end;
+        String answer = switch (request.metric()) {
+            case DURATION -> "共阅读 **" + formatDuration(totals.seconds()) + "**";
+            case SESSIONS -> "共有 **" + totals.sessions() + " 次**阅读记录";
+            case ACTIVE_DAYS -> "有 **" + totals.activeDays() + " 天**阅读记录";
+            case BOOKS -> "读过 **" + totals.books() + " 本**不同的书";
         };
-    }
-
-    private static long sumSince(List<DailyReadingVO> days, LocalDate startInclusive, LocalDate endInclusive) {
-        if (days == null || days.isEmpty()) {
-            return 0L;
-        }
-        long sum = 0L;
-        for (DailyReadingVO day : days) {
-            if (day != null && day.date() != null
-                    && !day.date().isBefore(startInclusive)
-                    && !day.date().isAfter(endInclusive)
-                    && day.totalSeconds() != null && day.totalSeconds() > 0) {
-                sum += day.totalSeconds();
-            }
-        }
-        return sum;
-    }
-
-    private static long countActiveDays(List<DailyReadingVO> days, LocalDate startInclusive, LocalDate endInclusive) {
-        if (days == null || days.isEmpty()) {
-            return 0L;
-        }
-        long count = 0L;
-        for (DailyReadingVO day : days) {
-            if (day != null && day.date() != null
-                    && !day.date().isBefore(startInclusive)
-                    && !day.date().isAfter(endInclusive)
-                    && day.totalSeconds() != null && day.totalSeconds() > 0) {
-                count++;
-            }
-        }
-        return count;
+        return "%s（%s，%s）%s。".formatted(period.label, range, zone.getId(), answer);
     }
 
     static String formatDuration(long seconds) {
@@ -144,12 +82,4 @@ public class DirectReadingStats {
         return hours + " 小时 " + minutes + " 分钟";
     }
 
-    private static String periodLabel(Period period) {
-        return switch (period) {
-            case TODAY -> "今日";
-            case WEEK -> "本周";
-            case MONTH -> "本月";
-            case TOTAL -> "累计";
-        };
-    }
 }

@@ -3,6 +3,7 @@ package com.readingagent.modules.reading.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.readingagent.modules.reading.model.entity.ReadingSession;
 import com.readingagent.modules.reading.model.vo.DailyReadingVO;
+import com.readingagent.modules.reading.model.vo.ReadingTotalsVO;
 import com.readingagent.modules.reading.model.vo.ReadingStatsVO;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -72,6 +73,16 @@ public interface ReadingSessionMapper extends BaseMapper<ReadingSession> {
             @Param("userId") Long userId,
             @Param("startDate") LocalDate startDate,
             @Param("endDate") LocalDate endDate);
+
+    @Select("""
+            SELECT COALESCE(SUM(duration_seconds), 0) AS seconds, COUNT(*) AS sessions,
+                   COUNT(DISTINCT read_date) AS active_days, COUNT(DISTINCT book_id) AS books
+            FROM reading_sessions
+            WHERE user_id = #{userId} AND read_date <= #{end}
+              AND (CAST(#{start} AS date) IS NULL OR read_date >= #{start})
+            """)
+    ReadingTotalsVO selectTotals(@Param("userId") Long userId, @Param("start") LocalDate start,
+                                 @Param("end") LocalDate end);
 
     record PatternRow(LocalDate date, Long bookId, String title, Integer hour, Long seconds, Long sessions) {}
 
