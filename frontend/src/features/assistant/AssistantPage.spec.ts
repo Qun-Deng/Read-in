@@ -210,6 +210,17 @@ describe('AssistantPage', () => {
     wrapper.unmount()
   })
 
+  it('searches the bookshelf by title for the single-book scope', async () => {
+    const { wrapper } = await mountPage()
+    await flushPromises()
+    await wrapper.get('[aria-label="搜索书名"]').setValue('局外')
+    await new Promise(resolve => setTimeout(resolve, 320))
+    await flushPromises()
+
+    expect(listBooks).toHaveBeenCalledWith({ page: 1, size: 100, keyword: '局外' })
+    wrapper.unmount()
+  })
+
   it('narrows to a single book read-so-far scope', async () => {
     vi.mocked(listBooks).mockResolvedValue({
       records: [{
