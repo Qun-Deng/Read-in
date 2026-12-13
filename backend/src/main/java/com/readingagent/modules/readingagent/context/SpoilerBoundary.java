@@ -1,6 +1,9 @@
 package com.readingagent.modules.readingagent.context;
 
 import com.readingagent.modules.assistant.model.EvidenceItem;
+import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
+import com.readingagent.modules.pipeline.parser.SourceAnchor;
+import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import java.util.Objects;
 import java.util.regex.Matcher;
@@ -24,9 +27,10 @@ public final class SpoilerBoundary {
         if (scope == null || item == null) {
             return true;
         }
-        if (!scope.spoilerGuard() || scope.spineIndex() == null) {
+        if (!scope.spoilerGuard()) {
             return true;
         }
+        if (scope.spineIndex() == null) return false;
         if (scope.isBookLocked() && !Objects.equals(scope.bookId(), item.bookId())) {
             return false;
         }
@@ -35,7 +39,23 @@ public final class SpoilerBoundary {
             // A note without a resolvable CFI cannot be proven to lie before the reader's progress.
             return false;
         }
-        return spine <= scope.spineIndex();
+        // Personal records have a chapter but no verified position relative to the page.
+        return spine < scope.spineIndex()
+                || (spine.equals(scope.spineIndex()) && item.type() == EvidenceType.PASSAGE);
+    }
+
+    /** Clip before an index card, quote, or reranker can see any part of the unread suffix. */
+    public static RetrievedChunk visiblePassage(ResolvedScope scope, RetrievedChunk hit) {
+        if (!scope.spoilerGuard()) return hit;
+        var anchor = hit.anchor();
+        if (scope.hasNoVerifiedText() || !Objects.equals(scope.bookId(), hit.bookId())
+                || anchor == null || anchor.spineIndex() > scope.spineIndex()
+                || anchor.chunkIndex() > scope.maxChunkIndex() || !"BODY".equals(hit.sectionRole())) return null;
+        if (anchor.chunkIndex() != scope.maxChunkIndex() || scope.visibleChars() == null) return hit;
+        String text = hit.content().substring(0, Math.min(hit.content().length(), scope.visibleChars()));
+        var clipped = new SourceAnchor(anchor.chapterTitle(), anchor.spineIndex(), anchor.chunkIndex(),
+                text.substring(0, Math.min(text.length(), 80)));
+        return new RetrievedChunk(hit.chunkId(), hit.bookId(), text, clipped, hit.sectionRole());
     }
 
     /**

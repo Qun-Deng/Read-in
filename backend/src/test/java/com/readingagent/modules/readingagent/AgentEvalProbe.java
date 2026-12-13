@@ -49,7 +49,8 @@ final class AgentEvalProbe {
 
     private boolean leaks(String value) {
         return test.forbidden() != null && value.contains(test.forbidden())
-                || test.selection() != null && value.contains("选区后的未读标记");
+                || test.level().defaultSpoilerGuard()
+                    && java.util.Arrays.stream(AgentCorpus.UNREAD).anyMatch(value::contains);
     }
 
     private long millis() {

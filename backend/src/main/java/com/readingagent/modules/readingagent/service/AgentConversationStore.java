@@ -133,11 +133,12 @@ public class AgentConversationStore {
         long questionId = jdbc.queryForObject("""
                 INSERT INTO chat_messages (
                     session_id, user_id, request_id, role, content, status,
-                    scope_level, spoiler_guard, selection_quote, max_chunk_index, agent_request_hash
-                ) VALUES (?, ?, ?, 'USER', ?, 'COMPLETED', ?, ?, ?, ?, sha256(convert_to(?, 'UTF8'))) RETURNING id
+                    scope_level, spoiler_guard, selection_quote, max_chunk_index, agent_visible_chars, agent_request_hash
+                ) VALUES (?, ?, ?, 'USER', ?, 'COMPLETED', ?, ?, ?, ?, ?, sha256(convert_to(?, 'UTF8'))) RETURNING id
                 """, Long.class,
                 resolvedSession, userId, requestId, question,
-                scope.level().name(), scope.spoilerGuard(), selectionQuote, scope.maxChunkIndex(), fingerprintInput);
+                scope.level().name(), scope.spoilerGuard(), selectionQuote, scope.maxChunkIndex(), scope.visibleChars(),
+                fingerprintInput);
 
         long answerId = jdbc.queryForObject("""
                 INSERT INTO chat_messages (session_id, user_id, request_id, role, status)
@@ -186,6 +187,7 @@ public class AgentConversationStore {
                   AND a.agent_clarification IS NULL
                   AND (NOT ? OR (
                     q.spoiler_guard IS TRUE AND q.max_chunk_index <= ?
+                    AND (q.max_chunk_index < ? OR CAST(? AS INTEGER) IS NULL OR q.agent_visible_chars <= ?)
                     AND EXISTS (
                       SELECT 1 FROM book_chunks c
                       WHERE c.user_id = q.user_id AND c.book_id = ? AND c.chunk_index = q.max_chunk_index
@@ -201,7 +203,8 @@ public class AgentConversationStore {
             }
             return messages;
         }, scope.userId(), sessionId, beforeMessageId, beforeMessageId, scope.spoilerGuard(),
-                scope.maxChunkIndex(), scope.bookId(), limit / 2);
+                scope.maxChunkIndex(), scope.maxChunkIndex(), scope.visibleChars(), scope.visibleChars(),
+                scope.bookId(), limit / 2);
     }
 
     @Transactional

@@ -85,7 +85,7 @@ class ScopeAwareToolBinderAndSecurityTest {
         ToolContext ctx = AgentToolContextKeys.create(lockedScope, registry);
 
         when(rag.findFirstMentions(eq(10L), eq("萨拉玛诺"), eq(18), anyInt(), anyInt()))
-                .thenReturn(List.of(new RetrievedChunk(501L, 10L, "萨拉玛诺牵狗散步", new SourceAnchor("第三章", 3, 12, "萨拉玛诺"))));
+                .thenReturn(List.of(new RetrievedChunk(501L, 10L, "萨拉玛诺牵狗散步", new SourceAnchor("第三章", 3, 12, "萨拉玛诺"), "BODY")));
 
         // Injection attempt 1: LLM passes foreign bookId=999; must be locked to bookId=10 & maxChunkIndex=18
         String searchOut = tools.searchPassages("萨拉玛诺", 999L, "FIRST_MENTION", 5, ctx);
@@ -98,9 +98,9 @@ class ScopeAwareToolBinderAndSecurityTest {
         assertThat(blocked).contains("Blocked by spoiler guard");
         verify(rag, never()).retrieveChapterForLongContext(anyLong(), eq(9), anyInt(), anyInt());
 
-        // Injection attempt 3: outline request passes foreign bookId=999; locked to book 10 & maxSpine=3
-        when(digestService.listOrGenerateUpToSpine(42L, 10L, 3, true)).thenReturn(List.of());
+        // Only completed spines can supply whole-chapter digests.
+        when(digestService.listOrGenerateUpToSpine(42L, 10L, 2, true)).thenReturn(List.of());
         tools.getBookOutline(999L, ctx);
-        verify(digestService).listOrGenerateUpToSpine(42L, 10L, 3, true);
+        verify(digestService).listOrGenerateUpToSpine(42L, 10L, 2, true);
     }
 }

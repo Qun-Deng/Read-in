@@ -9,6 +9,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /** The same controlled text and fixed vectors for scripted replay and live chat evaluation. */
 record AgentCorpus(JdbcTemplate jdbc, ObjectMapper json) {
     static final String MODEL = "test-embedding";
+    // All guarded scenarios stop in the first passage of spine 2, before both markers.
+    static final String[] UNREAD = {"选区后的未读标记", "银色钥匙", "紫色邮票"};
 
     Map<String, Long> seed(long user) throws Exception {
         long a = seedBook(user, "夜间图书馆");

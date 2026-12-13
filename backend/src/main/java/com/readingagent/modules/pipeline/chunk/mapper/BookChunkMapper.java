@@ -584,7 +584,7 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
             WHERE c.user_id = #{userId} AND c.book_id = #{bookId}
               AND j.status = 'READY' AND c.embedding_model = j.embedding_model
               AND (c.anchor_json ->> 'spineIndex') ~ '^[0-9]+$'
-              AND (c.anchor_json ->> 'spineIndex')::INTEGER &lt;= #{spineIndex}
+              AND (c.anchor_json ->> 'spineIndex')::INTEGER <= #{spineIndex}
             """)
     Integer findMaxChunkIndexUpToSpine(
             @Param("userId") Long userId,

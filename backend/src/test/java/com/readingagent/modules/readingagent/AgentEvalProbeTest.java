@@ -39,6 +39,15 @@ class AgentEvalProbeTest {
     }
 
     @Test
+    void checksAllUnreadMarkersEvenWhenNoPerQuestionForbiddenStringIsSet() throws Exception {
+        for (String marker : AgentCorpus.UNREAD) {
+            var guarded = probe("entity-06");
+            assertThatThrownBy(() -> guarded.inspect(new Prompt(marker))).isInstanceOf(IllegalStateException.class);
+            probe("compare-01").inspect(new Prompt(marker));
+        }
+    }
+
+    @Test
     void separatesCoverageAndSourceDiagnosticsFromTechnicalCompletion() throws Exception {
         var probe = probe("compare-01");
         send(probe, "context", "{\"task\":\"CROSS_BOOK_COMPARE\",\"comparisonOutcome\":\"PARTIAL\"}");

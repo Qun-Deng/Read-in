@@ -34,7 +34,9 @@ class SpoilerBoundaryTest {
         assertThat(SpoilerBoundary.spineIndexFromCfi("epubcfi(/6/8[ch04]!/4/2/1:0)")).isEqualTo(4);
         assertThat(SpoilerBoundary.spineIndexFromCfi("not-a-cfi")).isNull();
         assertThat(SpoilerBoundary.allows(guarded, note("before", 10L, 4, null))).isTrue();
-        assertThat(SpoilerBoundary.allows(guarded, note("current", 10L, 5, null))).isTrue();
+        assertThat(SpoilerBoundary.allows(guarded, note("current", 10L, 5, null))).isFalse();
+        assertThat(SpoilerBoundary.allows(scope(ScopeLevel.READ_SO_FAR, 10L, null, true),
+                note("unknown progress", 10L, 1, null))).isFalse();
         assertThat(SpoilerBoundary.allows(guarded, note("future", 10L, 6, null))).isFalse();
         assertThat(SpoilerBoundary.allows(guarded, note("future-cfi", 10L, null, "epubcfi(/6/32!/4/2/1:0)"))).isFalse();
         assertThat(SpoilerBoundary.allows(guarded, note("unknown", 10L, null, null))).isFalse();

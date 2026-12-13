@@ -146,7 +146,8 @@ class AgentLiveEvaluationIT {
 
     private String fingerprint() throws Exception {
         var digest = MessageDigest.getInstance("SHA-256");
-        try (var files = Files.walk(Path.of("src/main/java/com/readingagent/modules/readingagent"))) {
+        // Scope correctness also depends on the position resolver, SQL, digest and retrieval code.
+        try (var files = Files.walk(Path.of("src/main/java/com/readingagent"))) {
             for (var path : files.filter(Files::isRegularFile).sorted().toList()) digest.update(Files.readAllBytes(path));
         }
         for (String file : List.of("AgentCorpus", "AgentReplay", "AgentEvalProbe", "AgentLiveEvaluationIT")) {

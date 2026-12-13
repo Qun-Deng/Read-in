@@ -193,26 +193,39 @@ public class ReadingAgentEngine {
             bookNotes = books.getFirst().notes();
         }
         boolean spoilerGuard = raw.effectiveSpoilerGuard();
-        var scope = new ResolvedScope(
+        var spine = raw.spineIndex();
+        Integer upper = null;
+        Integer visibleChars = null;
+        if (spoilerGuard && bookId != null) {
+            String anchor = raw.pageAnchorExcerpt();
+            var selection = raw.selection();
+            if (selection != null && selection.quote() != null && !selection.quote().isBlank()) {
+                if (selection.beforeContext() != null && !selection.beforeContext().isBlank()) {
+                    anchor = selection.beforeContext() + selection.quote();
+                } else if (anchor != null && anchor.contains(selection.quote())) {
+                    anchor = anchor.substring(0, anchor.indexOf(selection.quote()) + selection.quote().length());
+                }
+            }
+            var position = positionResolver.resolveGuarded(userId, new ReadingPositionQuery(
+                    bookId, raw.maxChunkIndex(), spine, anchor, raw.chapterFraction(), true));
+            spine = position.spine();
+            upper = position.chunk();
+            visibleChars = position.visibleChars();
+        }
+        return new ResolvedScope(
                 userId,
                 level,
                 bookId,
                 bookTitle,
-                raw.spineIndex(),
+                spine,
                 spoilerGuard,
-                null,
+                upper,
                 raw.selection(),
                 raw.graphAnchor(),
                 zoneId,
                 request.requestId(),
                 raw.effectiveAllowExternalKnowledge(),
-                bookNotes);
-        if (!spoilerGuard || bookId == null) return scope;
-        var position = new ReadingPositionQuery(bookId, raw.maxChunkIndex(), raw.spineIndex(),
-                raw.pageAnchorExcerpt(), raw.chapterFraction(), true);
-        return scope.withMaxChunkIndex(router.route(scope, request) == Task.ENTITY_RECALL
-                ? positionResolver.resolveAnchoredPrefix(userId, position)
-                : positionResolver.resolveMaxChunkIndex(userId, position));
+                bookNotes, visibleChars);
     }
 
     public ExecutionResult execute(
@@ -295,7 +308,7 @@ public class ReadingAgentEngine {
             outcome = entityRecall.gather(run, model);
         }
         long start = System.nanoTime();
-        PromptEnvelope envelope = contextAssembler.assemble(run.scope.withoutSelectionTail(), request.question(), request.intentHint(),
+        PromptEnvelope envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
                 List.of(), run.registry, null, null, null, List.of());
         if (outcome != null && outcome.reply == null && envelope.hydratedEvidence().isEmpty()) {
             outcome = EntityRecall.Outcome.EMPTY;

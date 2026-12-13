@@ -201,7 +201,7 @@ class ReadingAgentStreamIntegrationTest {
                 Long.class, "reader_" + UUID.randomUUID());
         long book = seedBook(user, "回翻");
         long chunk = seedChunk(user, book, 0, 1, "开头", "BODY", "第一段包含一个已知人物。");
-        var input = new ReadingScope(ScopeLevel.READ_SO_FAR, book, 1, true, null, null, 0, null, null);
+        var input = new ReadingScope(ScopeLevel.READ_SO_FAR, book, 1, true, null, "第一段包含一个已知人物", 0, null, null);
         var request = new ReadingAgentRequest(null, UUID.randomUUID(), "人物", null, input);
         var scope = engine.resolveScope(user, request, ZoneOffset.UTC);
         var turn = store.startTurn(scope, request);
@@ -209,6 +209,10 @@ class ReadingAgentStreamIntegrationTest {
         store.complete(user, turn, "前文", List.of(), List.of());
         var expected = List.of(new HistoryMessage("USER", "人物"), new HistoryMessage("ASSISTANT", "前文"));
         assertThat(store.history(scope, turn.sessionId(), Long.MAX_VALUE, 6)).isEqualTo(expected);
+        var rewind = new ReadingScope(ScopeLevel.READ_SO_FAR, book, 1, true, null, "第一段包含", 0, null, null);
+        var earlier = engine.resolveScope(user, new ReadingAgentRequest(null, UUID.randomUUID(), "回翻", null, rewind),
+                ZoneOffset.UTC);
+        assertThat(store.history(earlier, turn.sessionId(), Long.MAX_VALUE, 6)).isEmpty();
         jdbc.update("DELETE FROM book_chunks WHERE id = ?", chunk);
         seedChunk(user, book, 0, 1, "开头", "BODY", "重建索引后的位置可能已改变。");
         assertThat(store.history(scope, turn.sessionId(), Long.MAX_VALUE, 6)).isEmpty();
@@ -308,6 +312,46 @@ class ReadingAgentStreamIntegrationTest {
                 """, Integer.class, user)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM reading_reflections WHERE user_id = ?",
                 Integer.class, user)).isZero();
+    }
+
+    @Test
+    void guardedToolsClipTheSameChunkBeforePlanningAnswerAndReplayButWholeBookCanReadIt() throws Exception {
+        var login = registerReader();
+        long user = login.path("userId").asLong();
+        String token = login.path("token").asText();
+        long book = seedBook(user, "边界");
+        seedChunk(user, book, 0, 1, "入夜", "BODY", "管理员林舟敲了门。同块未读标记");
+        seedChunk(user, book, 1, 1, "入夜", "BODY", "同章未读标记");
+        seedChunk(user, book, 2, 2, "次日", "BODY", "后章未读标记");
+        jdbc.update("INSERT INTO reading_notes (user_id,book_id,quote,cfi) VALUES (?,?,'同章未读批注','epubcfi(/6/2!/4/9:0)')",
+                user, book);
+        var calls = AssistantMessage.builder().content("").toolCalls(List.of(
+                new ToolCall("ch", "function", "read_chapter", "{\"spineIndex\":1}"),
+                new ToolCall("n", "function", "search_notes_and_reflections", "{\"query\":\"批注\"}"),
+                new ToolCall("fm", "function", "search_passages", "{\"query\":\"林舟\",\"mode\":\"FIRST_MENTION\"}")))
+                .build();
+        var prompts = new StringBuilder();
+        var rounds = new java.util.concurrent.atomic.AtomicInteger();
+        when(chatModel.call(any(Prompt.class))).thenAnswer(inv -> {
+            prompts.append(inv.<Prompt>getArgument(0).getInstructions());
+            var next = rounds.getAndIncrement() % 2 == 0 ? calls : new AssistantMessage("done");
+            return new ChatResponse(List.of(new Generation(next)));
+        });
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(inv -> {
+            prompts.append(inv.<Prompt>getArgument(0).getInstructions());
+            return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("管理员 [C1]")))));
+        });
+        var guarded = Map.<String, Object>of("requestId", UUID.randomUUID(), "question", "林舟和我的批注",
+                "scope", Map.of("level", "READ_SO_FAR", "bookId", book, "spineIndex", 1,
+                        "pageAnchorExcerpt", "管理员林舟敲了门", "maxChunkIndex", 99, "chapterFraction", 1.0));
+        String body = performSse(token, guarded);
+        assertThat(prompts.toString()).contains("管理员林舟敲了门").doesNotContain("未读标记", "未读批注");
+        assertThat(body).contains("event:done", "管理员林舟敲了门").doesNotContain("未读标记", "未读批注");
+        assertThat(performSse(token, guarded)).contains("管理员林舟敲了门").doesNotContain("未读标记", "未读批注");
+        prompts.setLength(0);
+        assertThat(performSse(token, Map.of("requestId", UUID.randomUUID(), "question", "林舟和我的批注",
+                "scope", Map.of("level", "WHOLE_BOOK", "bookId", book)))).contains("event:done");
+        assertThat(prompts.toString()).contains("同块未读标记", "同章未读标记", "同章未读批注");
     }
 
     @Test
