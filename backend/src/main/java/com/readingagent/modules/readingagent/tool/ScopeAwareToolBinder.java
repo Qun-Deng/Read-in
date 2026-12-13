@@ -19,8 +19,10 @@ import org.springframework.stereotype.Component;
 /**
  * Scope-aware dynamic tool binder enforcing two invariants:
  * <ol>
- *   <li>Every scope binds strictly &le; 6 internal tools (plus up to 3 curated external MCP tools
- *       only when explicitly enabled by the reader via {@code allowExternalKnowledge=true}).</li>
+ *   <li>Every book-locked scope binds strictly &le; 6 internal tools; LIBRARY may bind up to 8
+ *       so it can both read chapter text/outlines and keep cross-book retrieval and actions.
+ *       Up to 3 curated external MCP tools are added only when explicitly enabled by the reader
+ *       via {@code allowExternalKnowledge=true}.</li>
  *   <li>Tool definitions are emitted in deterministic alphabetical order so L0 Provider KV Prefix Cache
  *       remains byte-identical across turns within the same scope.</li>
  * </ol>
@@ -28,6 +30,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class ScopeAwareToolBinder {
     public static final int MAX_TOOLS_PER_SCOPE = 6;
+    public static final int MAX_LIBRARY_TOOLS = 8;
     public static final int MAX_EXTERNAL_MCP_TOOLS = 3;
 
     private static final Map<ScopeLevel, Set<String>> SCOPE_TOOL_NAMES = Map.of(
@@ -59,6 +62,8 @@ public class ScopeAwareToolBinder {
                     "propose_note_or_reflection"),
             ScopeLevel.LIBRARY, Set.of(
                     "search_passages",
+                    "read_chapter",
+                    "get_book_outline",
                     "search_notes_and_reflections",
                     "explore_knowledge_graph",
                     "get_reading_state",
@@ -110,8 +115,9 @@ public class ScopeAwareToolBinder {
                 .map(callbacksByName::get)
                 .filter(cb -> cb != null)
                 .toList();
-        if (internalBound.size() > MAX_TOOLS_PER_SCOPE) {
-            throw new IllegalStateException("Scope " + effective + " exceeded max tool count " + MAX_TOOLS_PER_SCOPE);
+        if (internalBound.size() > maxToolsForScope(effective)) {
+            throw new IllegalStateException("Scope " + effective + " exceeded max tool count "
+                    + maxToolsForScope(effective));
         }
 
         Set<ToolCallback> combined = new LinkedHashSet<>(internalBound);
@@ -149,5 +155,9 @@ public class ScopeAwareToolBinder {
 
     public int totalRegisteredTools() {
         return callbacksByName.size() + externalCallbacksByName.size();
+    }
+
+    public static int maxToolsForScope(ScopeLevel level) {
+        return level == ScopeLevel.LIBRARY ? MAX_LIBRARY_TOOLS : MAX_TOOLS_PER_SCOPE;
     }
 }
