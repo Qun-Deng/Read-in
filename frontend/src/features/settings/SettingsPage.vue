@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { LogOut, Minus, Plus } from 'lucide-vue-next'
 import { useRoute } from 'vue-router'
 
 import { useAuthSession } from '@/features/auth/useAuthSession'
 import MemoryPanel from '@/features/memory/MemoryPanel.vue'
+import AiUsageSection from './AiUsageSection.vue'
 import DeepSeekSettings from './DeepSeekSettings.vue'
 import ProfilePanel from '@/features/profile/ProfilePanel.vue'
 import { READER_FONT_MAX, READER_FONT_MIN, READER_THEME_OPTIONS } from '@/features/reader/readerThemes'
@@ -19,6 +20,7 @@ const { theme, fontPx, setTheme, setFontPx } = useReaderPreferences()
 const { enabled: reflectionPrompts, setEnabled: setReflectionPrompts } = useReflectionPromptSetting()
 
 const displayName = computed(() => session.user?.nickname || session.user?.username || '读者')
+const aiUsageRef = ref<InstanceType<typeof AiUsageSection> | null>(null)
 
 onMounted(async () => {
   // The page scrolls inside AppShell, so router scrollBehavior cannot reach hash targets.
@@ -56,7 +58,9 @@ onMounted(async () => {
       </div>
     </section>
 
-    <DeepSeekSettings />
+    <DeepSeekSettings @updated="aiUsageRef?.refresh()" />
+
+    <AiUsageSection ref="aiUsageRef" />
 
     <section id="reader" class="scroll-mt-6 border-b border-[#E5E2DC] py-7" aria-labelledby="reader-heading">
       <h2 id="reader-heading" class="font-serif text-2xl">阅读器默认</h2>
