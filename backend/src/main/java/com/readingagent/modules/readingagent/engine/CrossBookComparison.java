@@ -2,6 +2,7 @@ package com.readingagent.modules.readingagent.engine;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.rag.service.RagRetrievalService;
@@ -131,6 +132,7 @@ final class CrossBookComparison {
         var results = new EnumMap<Need, List<EvidenceItem>>(Need.class);
         int reserved = run.budget.reserveTools(queries.size());
         queries.subList(reserved, queries.size()).forEach(query -> unavailable.add(query.need));
+        AiCallContext.Snapshot parentContext = AiCallContext.currentOrNull();
         var workers = Executors.newVirtualThreadPerTaskExecutor();
         var futures = new ArrayList<Future<Result>>();
         try {
@@ -138,7 +140,8 @@ final class CrossBookComparison {
                 run.budget.checkActive();
                 run.toolCalls++;
                 futures.add(workers.submit(() -> UserContext.callAs(run.scope.userId(),
-                        () -> lookup(run.scope.userId(), query, retry))));
+                        () -> AiCallContext.callWith(parentContext,
+                                () -> lookup(run.scope.userId(), query, retry)))));
             }
             for (int i = 0; i < futures.size(); i++) {
                 Search query = queries.get(i);

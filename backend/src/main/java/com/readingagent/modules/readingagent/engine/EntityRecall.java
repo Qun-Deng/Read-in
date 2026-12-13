@@ -2,6 +2,8 @@ package com.readingagent.modules.readingagent.engine;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.rag.service.RagRetrievalService;
 import com.readingagent.modules.readingagent.task.TaskRouter;
@@ -76,7 +78,7 @@ public class EntityRecall {
                 new UserMessage("前文：" + nearby + "\n未命中的名字：" + term)));
         run.budget.reserveChat();
         run.decisions++;
-        var response = model.call(prompt);
+        var response = AiCallContext.callInPhase(AiPhase.REWRITE, () -> model.call(prompt));
         if (response == null || response.getResult() == null || response.getResult().getOutput() == null
                 || response.hasToolCalls()) return "";
         String text = response.getResult().getOutput().getText();

@@ -1,6 +1,8 @@
 package com.readingagent.modules.assistant.service;
 
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.assistant.agent.AssistantSessionTitleGenerator;
 import java.util.Optional;
 import java.util.concurrent.Executor;
@@ -37,16 +39,15 @@ public class AssistantSessionTitleService {
         if (!enabled) {
             return;
         }
-        executor.execute(() -> {
-            UserContext.setUserId(userId);
+        AiCallContext.Snapshot asyncContext = AiCallContext.current()
+                .withTaskAndPhase(AiCallContext.current().taskKind(), AiPhase.TITLE);
+        executor.execute(() -> UserContext.runAs(userId, () -> AiCallContext.runWith(asyncContext, () -> {
             try {
                 generateAndSaveIfAbsent(userId, sessionId, question, answer);
             } catch (RuntimeException exception) {
                 log.warn("Async auto-title failed for session {}: {}", sessionId, exception.getMessage());
-            } finally {
-                UserContext.clear();
             }
-        });
+        })));
     }
 
     public Optional<String> generateAndSaveIfAbsent(long userId, long sessionId, String question, String answer) {

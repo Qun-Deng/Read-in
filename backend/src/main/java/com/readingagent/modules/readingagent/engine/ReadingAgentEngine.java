@@ -6,6 +6,8 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.graph.StepListener;
 import com.readingagent.modules.agent.graph.StepTrace;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.memory.service.MemoryService;
 import com.readingagent.modules.profile.advisor.UserProfileAdvisor;
@@ -210,11 +212,11 @@ public class ReadingAgentEngine {
         RunState run = new RunState(scope, task, budget, listener);
         ChatModel model = chatModel
                 .orElseThrow(() -> new BusinessException(503, "Language model is not configured"));
-        return switch (task) {
+        return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()), () -> switch (task) {
             case CROSS_BOOK_COMPARE -> executeComparison(run, request, model);
             case LEGACY -> executeLegacy(run, sessionId, request, history, model);
             case ENTITY_RECALL, EXPLAIN_SELECTION -> executeSelection(run, request, model);
-        };
+        });
     }
 
     private ExecutionResult executeComparison(RunState run, ReadingAgentRequest request, ChatModel model) {
@@ -311,7 +313,8 @@ public class ReadingAgentEngine {
             run.budget.reserveChat();
             run.decisions++;
             long roundStart = System.nanoTime();
-            ChatResponse response = model.call(new Prompt(List.copyOf(loopMessages), decisionOptions));
+            ChatResponse response = AiCallContext.callInPhase(AiPhase.DECISION,
+                    () -> model.call(new Prompt(List.copyOf(loopMessages), decisionOptions)));
             if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
                 break;
             }
@@ -390,7 +393,8 @@ public class ReadingAgentEngine {
         String system = envelope.staticPrefixSystemPrompt() + (instruction.isEmpty() ? "" : "\n" + instruction);
         Prompt finalPrompt = new Prompt(List.of(new SystemMessage(system), new UserMessage(envelope.dynamicUserPrompt())));
         run.budget.reserveChat();
-        return model.stream(finalPrompt)
+        AiCallContext.Snapshot answerContext = AiCallContext.current().withTaskAndPhase(run.task.name(), AiPhase.ANSWER);
+        return AiCallContext.callWith(answerContext, () -> model.stream(finalPrompt))
                 .mapNotNull(chatResponse -> {
                     if (chatResponse.getResult() == null || chatResponse.getResult().getOutput() == null) {
                         return null;
@@ -413,10 +417,12 @@ public class ReadingAgentEngine {
         if (calls.size() == 1) {
             return List.of(invokeOneTool(userId, calls.getFirst(), allowedByName, toolContext));
         }
+        AiCallContext.Snapshot parentContext = AiCallContext.currentOrNull();
         try (ExecutorService virtual = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<ToolResponse>> futures = new ArrayList<>(calls.size());
             for (ToolCall call : calls) {
-                futures.add(virtual.submit(() -> invokeOneTool(userId, call, allowedByName, toolContext)));
+                futures.add(virtual.submit(() -> AiCallContext.callWith(parentContext,
+                        () -> invokeOneTool(userId, call, allowedByName, toolContext))));
             }
             List<ToolResponse> responses = new ArrayList<>(calls.size());
             for (int i = 0; i < futures.size(); i++) {

@@ -3,6 +3,8 @@ package com.readingagent.modules.readingagent.service;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.graph.AgentTraceRecorder;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.assistant.agent.CitationFilter;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.HistoryMessage;
@@ -130,86 +132,93 @@ public class ReadingAgentStreamService {
                         userId, turn.sessionId(), turn.requestId(), "READING_AGENT", scope.level().name()))
                 .orElse(null);
 
-        try {
-            List<HistoryMessage> history = store.history(scope, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
-            ReadingAgentEngine.ExecutionResult execution = engine.execute(
-                    scope,
-                    turn.sessionId(),
-                    request,
-                    history,
-                    step -> {
-                        traceRecorder.ifPresent(recorder -> recorder.recordStep(runId, userId, step));
-                        if (isUserFacingStep(step.nodeName())) {
-                            stream.send("step", Map.of(
-                                    "node", step.nodeName(),
-                                    "label", stepLabel(step.nodeName()),
-                                    "summary", step.summary(),
-                                    "durationMs", step.durationMs()));
-                        }
-                    }, stream::cancelled, deadline);
+        AiCallContext.Snapshot runContext = new AiCallContext.Snapshot(
+                runId, turn.sessionId(), turn.requestId(), "READING_AGENT", AiPhase.OTHER);
 
-            long visibleCount = execution.registry().allEvidence().stream()
-                    .filter(item -> SpoilerBoundary.allows(scope, item))
-                    .count();
-            // The registry may contain more candidates than fit in the final prompt.
-            List<EvidenceItem> allowedEvidence = execution.envelope().hydratedEvidence().stream()
-                    .filter(item -> SpoilerBoundary.allows(scope, item))
-                    .toList();
-            Map<String, Object> context = new LinkedHashMap<>(Map.of(
-                    "task", execution.task().name(),
-                    "scopeLevel", scope.level().name(),
-                    "spoilerGuard", scope.spoilerGuard(),
-                    "toolCalls", execution.toolCalls(),
-                    "decisionRounds", execution.decisionRounds(),
-                    "evidence", visibleCount,
-                    "hydratedEvidence", execution.envelope().hydratedEvidence().size(),
-                    "evidenceTokens", execution.envelope().estimatedEvidenceTokens()));
-            if (execution.comparisonOutcome() != null) {
-                context.put("comparisonOutcome", execution.comparisonOutcome());
+        AiCallContext.runWith(runContext, () -> {
+            try {
+                List<HistoryMessage> history = store.history(scope, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
+                ReadingAgentEngine.ExecutionResult execution = engine.execute(
+                        scope,
+                        turn.sessionId(),
+                        request,
+                        history,
+                        step -> {
+                            traceRecorder.ifPresent(recorder -> recorder.recordStep(runId, userId, step));
+                            if (isUserFacingStep(step.nodeName())) {
+                                stream.send("step", Map.of(
+                                        "node", step.nodeName(),
+                                        "label", stepLabel(step.nodeName()),
+                                        "summary", step.summary(),
+                                        "durationMs", step.durationMs()));
+                            }
+                        }, stream::cancelled, deadline);
+
+                AiCallContext.Snapshot taskContext = runContext.withTaskKind(execution.task().name());
+
+                long visibleCount = execution.registry().allEvidence().stream()
+                        .filter(item -> SpoilerBoundary.allows(scope, item))
+                        .count();
+                // The registry may contain more candidates than fit in the final prompt.
+                List<EvidenceItem> allowedEvidence = execution.envelope().hydratedEvidence().stream()
+                        .filter(item -> SpoilerBoundary.allows(scope, item))
+                        .toList();
+                Map<String, Object> context = new LinkedHashMap<>(Map.of(
+                        "task", execution.task().name(),
+                        "scopeLevel", scope.level().name(),
+                        "spoilerGuard", scope.spoilerGuard(),
+                        "toolCalls", execution.toolCalls(),
+                        "decisionRounds", execution.decisionRounds(),
+                        "evidence", visibleCount,
+                        "hydratedEvidence", execution.envelope().hydratedEvidence().size(),
+                        "evidenceTokens", execution.envelope().estimatedEvidenceTokens()));
+                if (execution.comparisonOutcome() != null) {
+                    context.put("comparisonOutcome", execution.comparisonOutcome());
+                }
+                stream.send("context", context);
+
+                if (stream.cancelled()) {
+                    store.fail(userId, turn, "Client disconnected");
+                    finishTrace(runId, userId, execution, "CANCELLED", elapsedMs(runStart), "Client disconnected");
+                    return;
+                }
+
+                StringBuilder raw = new StringBuilder();
+                StringBuilder pending = new StringBuilder();
+                Disposable subscription = execution.tokenStream()
+                        .timeout(Duration.ofMillis(timeoutMs))
+                        .subscribe(
+                                token -> {
+                                    raw.append(token);
+                                    pending.append(token);
+                                    String safe = CitationFilter.drainCompleteText(allowedEvidence, pending);
+                                    if (!safe.isEmpty()) {
+                                        stream.send("token", Map.of("text", safe));
+                                    }
+                                },
+                                error -> UserContext.runAs(userId, () -> AiCallContext.runWith(taskContext, () -> {
+                                    store.fail(userId, turn, error.getClass().getSimpleName());
+                                    finishTrace(runId, userId, execution, "FAILED", elapsedMs(runStart),
+                                            error.getClass().getSimpleName());
+                                    stream.fail(error);
+                                })),
+                                () -> UserContext.runAs(userId, () -> AiCallContext.runWith(taskContext, () -> {
+                                    String tail = CitationFilter.flushPending(allowedEvidence, pending);
+                                    if (!tail.isEmpty()) {
+                                        stream.send("token", Map.of("text", tail));
+                                    }
+                                    finish(userId, scope, turn, request.question(), execution, allowedEvidence, raw.toString(),
+                                            runId, runStart, stream);
+                                })));
+                stream.subscription(subscription);
+            } catch (Throwable exception) {
+                store.fail(userId, turn, exception.getClass().getSimpleName());
+                traceRecorder.ifPresent(recorder -> recorder.finishRun(
+                        runId, userId, scope.level().name(), exception instanceof CancellationException ? "CANCELLED" : "FAILED", 0, 0, 0,
+                        elapsedMs(runStart), exception.getClass().getSimpleName()));
+                stream.fail(exception);
             }
-            stream.send("context", context);
-
-            if (stream.cancelled()) {
-                store.fail(userId, turn, "Client disconnected");
-                finishTrace(runId, userId, execution, "CANCELLED", elapsedMs(runStart), "Client disconnected");
-                return;
-            }
-
-            StringBuilder raw = new StringBuilder();
-            StringBuilder pending = new StringBuilder();
-            Disposable subscription = execution.tokenStream()
-                    .timeout(Duration.ofMillis(timeoutMs))
-                    .subscribe(
-                            token -> {
-                                raw.append(token);
-                                pending.append(token);
-                                String safe = CitationFilter.drainCompleteText(allowedEvidence, pending);
-                                if (!safe.isEmpty()) {
-                                    stream.send("token", Map.of("text", safe));
-                                }
-                            },
-                            error -> UserContext.runAs(userId, () -> {
-                                store.fail(userId, turn, error.getClass().getSimpleName());
-                                finishTrace(runId, userId, execution, "FAILED", elapsedMs(runStart),
-                                        error.getClass().getSimpleName());
-                                stream.fail(error);
-                            }),
-                            () -> UserContext.runAs(userId, () -> {
-                                String tail = CitationFilter.flushPending(allowedEvidence, pending);
-                                if (!tail.isEmpty()) {
-                                    stream.send("token", Map.of("text", tail));
-                                }
-                                finish(userId, scope, turn, request.question(), execution, allowedEvidence, raw.toString(),
-                                        runId, runStart, stream);
-                            }));
-            stream.subscription(subscription);
-        } catch (Throwable exception) {
-            store.fail(userId, turn, exception.getClass().getSimpleName());
-            traceRecorder.ifPresent(recorder -> recorder.finishRun(
-                    runId, userId, scope.level().name(), exception instanceof CancellationException ? "CANCELLED" : "FAILED", 0, 0, 0,
-                    elapsedMs(runStart), exception.getClass().getSimpleName()));
-            stream.fail(exception);
-        }
+        });
     }
 
     private void finish(
