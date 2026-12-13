@@ -68,7 +68,7 @@ export interface ReadingAgentMeta {
 }
 
 export interface ReadingAgentContextEvent {
-  task?: 'LEGACY' | 'EXPLAIN_SELECTION' | 'ENTITY_RECALL' | 'CROSS_BOOK_COMPARE'
+  task?: 'LEGACY' | 'EXPLAIN_SELECTION' | 'ENTITY_RECALL' | 'CROSS_BOOK_COMPARE' | 'DIRECT_STATS'
   comparisonOutcome?: 'COMPLETE' | 'PARTIAL' | 'CLARIFY' | 'ABSTAIN'
   scopeLevel: ScopeLevel
   spoilerGuard: boolean
@@ -79,6 +79,17 @@ export interface ReadingAgentContextEvent {
   evidenceTokens?: number
 }
 
+export interface ReadingAgentTurnUsage {
+  runId?: number | null
+  model?: string | null
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  costUsd?: number | null
+  durationMs: number
+  fallbackUsed?: boolean
+}
+
 export interface ReadingAgentDone {
   sessionId: number
   requestId: string
@@ -87,6 +98,30 @@ export interface ReadingAgentDone {
   content: string
   citations: AssistantCitation[]
   actions: AgentActionProposal[]
+  usage?: ReadingAgentTurnUsage | null
+}
+
+export function formatTurnUsage(usage: ReadingAgentTurnUsage): string {
+  const parts: string[] = []
+  if (usage.model === 'direct-stats') {
+    parts.push('直答')
+  } else if (usage.model) {
+    parts.push(usage.model)
+  }
+  const tokens = Math.max(0, Math.round(Number(usage.totalTokens ?? 0)))
+  parts.push(`${new Intl.NumberFormat('zh-CN').format(tokens)} tok`)
+  if (usage.costUsd != null && Number.isFinite(Number(usage.costUsd)) && Number(usage.costUsd) > 0) {
+    const cost = Number(usage.costUsd)
+    parts.push(cost < 0.01 ? `$${cost.toFixed(4)}` : `$${cost.toFixed(2)}`)
+  }
+  if (usage.durationMs != null && Number.isFinite(Number(usage.durationMs)) && Number(usage.durationMs) > 0) {
+    const ms = Math.round(Number(usage.durationMs))
+    parts.push(ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`)
+  }
+  if (usage.fallbackUsed) {
+    parts.push('已降级')
+  }
+  return parts.join(' · ')
 }
 
 export interface ScopeOption {

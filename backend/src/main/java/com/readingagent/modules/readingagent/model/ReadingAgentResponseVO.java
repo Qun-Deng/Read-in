@@ -1,6 +1,8 @@
 package com.readingagent.modules.readingagent.model;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -14,5 +16,28 @@ public record ReadingAgentResponseVO(
         boolean spoilerGuard,
         String content,
         List<AssistantCitationVO> citations,
-        List<AgentActionProposal> actions) {
+        List<AgentActionProposal> actions,
+        @JsonInclude(JsonInclude.Include.NON_NULL) TurnUsage usage) {
+
+    public ReadingAgentResponseVO(
+            Long sessionId,
+            UUID requestId,
+            String scopeLevel,
+            boolean spoilerGuard,
+            String content,
+            List<AssistantCitationVO> citations,
+            List<AgentActionProposal> actions) {
+        this(sessionId, requestId, scopeLevel, spoilerGuard, content, citations, actions, null);
+    }
+
+    public record TurnUsage(
+            Long runId,
+            String model,
+            int promptTokens,
+            int completionTokens,
+            int totalTokens,
+            BigDecimal costUsd,
+            long durationMs,
+            boolean fallbackUsed) {
+    }
 }

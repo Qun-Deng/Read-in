@@ -26,10 +26,12 @@ import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
 import type { ResolvedCitation } from '@/shared/markdown/MarkdownInlineNodes.vue'
 import {
   confirmAgentProposal,
+  formatTurnUsage,
   getMcpStatus,
   streamReadingAgent,
   type AgentActionProposal,
   type GraphAnchor,
+  type ReadingAgentTurnUsage,
 } from '@/features/agent/agentApi'
 import AgentTraceBar from '@/features/agent/AgentTraceBar.vue'
 import { listBooks } from '@/features/book/book-api'
@@ -62,6 +64,7 @@ interface Turn {
   note?: string
   steps?: AssistantStep[]
   evidenceCount?: number
+  usage?: ReadingAgentTurnUsage | null
 }
 
 interface SessionGroup {
@@ -579,6 +582,7 @@ async function send(text = question.value): Promise<void> {
     turn.content = done.content
     turn.citations = done.citations
     turn.actions = done.actions
+    turn.usage = done.usage ?? null
     turn.status = 'COMPLETED'
     turn.note = undefined
     if (wasUntitled) {
@@ -1073,13 +1077,17 @@ onBeforeUnmount(() => {
                 :hide-unknown-citations="turn.status !== 'PENDING'"
                 @citation-click="(label) => focusCitation(turn, label)"
               />
-              <p
+              <div
                 v-if="turn.status === 'COMPLETED' && turn.content"
-                class="mt-2 text-[10px] text-[#9A968F]"
-                :data-testid="turn.citations.length ? 'answer-basis-cited' : 'answer-basis-general'"
+                class="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-[#9A968F]"
               >
-                依据：{{ citationBasisLabel(turn.citations, hasExternalSearchStep(turn.steps)) }}
-              </p>
+                <p :data-testid="turn.citations.length ? 'answer-basis-cited' : 'answer-basis-general'">
+                  依据：{{ citationBasisLabel(turn.citations, hasExternalSearchStep(turn.steps)) }}
+                </p>
+                <span v-if="turn.usage" class="tabular-nums" data-testid="turn-usage-meta">
+                  {{ formatTurnUsage(turn.usage) }}
+                </span>
+              </div>
 
               <p v-if="turn.status === 'FAILED' && !turn.content" class="text-xs text-[#8B4940]">这次没有回答成功。</p>
 

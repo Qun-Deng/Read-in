@@ -21,6 +21,7 @@ import {
   BOOK_SCOPE_OPTIONS,
   bookQuickPromptsForScope,
   confirmAgentProposal,
+  formatTurnUsage,
   getMcpStatus,
   SCOPE_LEVEL_LABELS,
   streamReadingAgent,
@@ -28,6 +29,7 @@ import {
   type BookDrawerScopeLevel,
   type QuickPromptChip,
   type ReadingAgentRequest,
+  type ReadingAgentTurnUsage,
   type ReadingScope,
 } from '@/features/agent/agentApi'
 import AgentTraceBar from '@/features/agent/AgentTraceBar.vue'
@@ -112,6 +114,7 @@ const scrollArea = ref<HTMLElement | null>(null)
 const messageActions = ref<Record<string, AgentActionProposal[]>>({})
 const messageCitationsMeta = ref<Record<string, CitationDisplay[]>>({})
 const messageTraces = ref<Record<string, { steps: AssistantStep[]; evidenceCount: number }>>({})
+const messageUsage = ref<Record<string, ReadingAgentTurnUsage>>({})
 const deletingSession = ref(false)
 const deleteBusy = ref(false)
 const deleteError = ref('')
@@ -499,6 +502,12 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
         [request.requestId]: resolvedActions,
       }
     }
+    if (done.usage) {
+      messageUsage.value = {
+        ...messageUsage.value,
+        [request.requestId]: done.usage,
+      }
+    }
     const current = queryClient.getQueryData<ChatConversation>([
       'chat-conversation',
       props.bookId,
@@ -757,13 +766,21 @@ onBeforeUnmount(() => active.value?.abort())
           <p v-else class="mt-2 whitespace-pre-wrap text-sm leading-7 [overflow-wrap:anywhere]">
             {{ message.content }}
           </p>
-          <p
+          <div
             v-if="message.role === 'ASSISTANT' && message.content"
-            class="mt-2 text-[10px] text-[#9A968F]"
-            :data-testid="message.citations.length ? 'answer-basis-cited' : 'answer-basis-general'"
+            class="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-[#9A968F]"
           >
-            依据：{{ citationBasisLabel(message.citations, hasExternalSearchStep(traceStepsFor(message))) }}
-          </p>
+            <p :data-testid="message.citations.length ? 'answer-basis-cited' : 'answer-basis-general'">
+              依据：{{ citationBasisLabel(message.citations, hasExternalSearchStep(traceStepsFor(message))) }}
+            </p>
+            <span
+              v-if="messageUsage[message.requestId]"
+              class="tabular-nums"
+              data-testid="turn-usage-meta"
+            >
+              {{ formatTurnUsage(messageUsage[message.requestId]!) }}
+            </span>
+          </div>
           <div v-if="citationsForMessage(message).length" class="mt-3 space-y-2 text-left">
             <button
               v-for="citation in citationsForMessage(message)"

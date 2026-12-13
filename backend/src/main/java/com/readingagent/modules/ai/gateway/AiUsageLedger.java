@@ -132,6 +132,15 @@ public class AiUsageLedger {
             List<AiUsageEventVO> events) {
     }
 
+    public record RunQuickSummary(
+            String model,
+            int promptTokens,
+            int completionTokens,
+            int totalTokens,
+            BigDecimal totalCostUsd,
+            boolean fallbackUsed) {
+    }
+
     private final JdbcTemplate jdbc;
     private final NamedParameterJdbcTemplate namedJdbc;
     private final MeterRegistry meterRegistry;
@@ -362,6 +371,67 @@ public class AiUsageLedger {
             }
         }
         return new AiRunUsageVO(runId, events.size(), fg, bg, prompt, completion, total, scaleCost(cost), events);
+    }
+
+    public Optional<RunQuickSummary> summarizeRunQuick(long userId, long runId) {
+        if (jdbc == null) {
+            return Optional.empty();
+        }
+        try {
+            record Row(String phase, String model, Integer prompt, Integer completion, Integer total,
+                       BigDecimal cost, boolean fallback) {}
+            List<Row> rows = jdbc.query("""
+                    SELECT phase, model, prompt_tokens, completion_tokens, total_tokens, cost_usd, fallback_used
+                    FROM ai_usage_events
+                    WHERE user_id = ? AND run_id = ? AND status = 'SUCCESS'
+                    ORDER BY id ASC
+                    """, (rs, i) -> new Row(
+                    rs.getString("phase"),
+                    rs.getString("model"),
+                    rs.getObject("prompt_tokens", Integer.class),
+                    rs.getObject("completion_tokens", Integer.class),
+                    rs.getObject("total_tokens", Integer.class),
+                    rs.getBigDecimal("cost_usd"),
+                    rs.getBoolean("fallback_used")),
+                    userId, runId);
+            if (rows.isEmpty()) {
+                return Optional.empty();
+            }
+            int prompt = 0;
+            int completion = 0;
+            int total = 0;
+            BigDecimal cost = BigDecimal.ZERO;
+            boolean hasCost = false;
+            boolean fallback = false;
+            String lastModel = null;
+            String answerModel = null;
+            for (Row row : rows) {
+                if (row.prompt() != null) prompt += row.prompt();
+                if (row.completion() != null) completion += row.completion();
+                if (row.total() != null) total += row.total();
+                if (row.cost() != null) {
+                    cost = cost.add(row.cost());
+                    hasCost = true;
+                }
+                fallback |= row.fallback();
+                if (row.model() != null && !row.model().isBlank()) {
+                    lastModel = row.model();
+                    if ("ANSWER".equals(row.phase())) {
+                        answerModel = row.model();
+                    }
+                }
+            }
+            return Optional.of(new RunQuickSummary(
+                    answerModel != null ? answerModel : lastModel,
+                    prompt,
+                    completion,
+                    total,
+                    hasCost ? scaleCost(cost) : null,
+                    fallback));
+        } catch (RuntimeException exception) {
+            log.debug("Unable to summarize quick usage for run {}: {}", runId, exception.getMessage());
+            return Optional.empty();
+        }
     }
 
     private List<BreakdownRowVO> queryBreakdown(String column, MapSqlParameterSource params) {
