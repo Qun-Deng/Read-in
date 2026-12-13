@@ -66,10 +66,11 @@ public class EntityRecall {
             var item = evidence.getFirst();
             String source = "“" + item.text() + "” [" + item.label() + "]";
             return switch (this) {
-                case EXACT -> "关于「" + term + "」的身份，已读原文写道：" + source;
+                case EXACT -> "已读原文这样介绍「" + term + "」：" + source;
                 case CANDIDATE -> "没找到「" + term + "」这个称呼。可能相关的原文是：" + source
-                        + "。还不能确定是同一个人，你指的是这位吗？";
-                case MENTION -> "已读原文提到过「" + term + "」：" + source + "。仅凭这些还不能确认身份，能再提供一个称呼吗？";
+                        + "\n\n还不能确定是同一个人，你指的是这位吗？";
+                case MENTION -> "关于「" + term + "」，目前能核对到的原文是：" + source
+                        + "\n\n仅凭这段话，还不能确认身份的更多细节。";
                 default -> throw new IllegalStateException("Unexpected entity evidence");
             };
         }

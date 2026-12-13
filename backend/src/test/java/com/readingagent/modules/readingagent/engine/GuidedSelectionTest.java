@@ -166,6 +166,19 @@ class GuidedSelectionTest {
     }
 
     @Test
+    void preservesAShortTitleWithoutUpgradingMentionToACertainIdentity() {
+        var hit = new RetrievedChunk(4L, 10L, "读者小满", new SourceAnchor("第一章", 1, 4, ""), "BODY");
+        when(rag.findFirstMentions(10L, "小满", 8, 2, 2)).thenReturn(List.of(hit));
+        when(model.call(any(Prompt.class))).thenReturn(response("{\"status\":\"MENTION\"}"));
+        var run = state(8, 2);
+        var outcome = recall.gather(run, "小满", model);
+        assertThat(outcome).isEqualTo(EntityRecall.Outcome.MENTION);
+        assertThat(outcome.answer("小满", run.registry.allEvidence()))
+                .contains("读者小满", "[C1]", "更多细节").doesNotContain("另一个称呼");
+        assertThat(run.decisions).isOne();
+    }
+
+    @Test
     void retriesMissingIdentityRatherThanRewritingTheNameAndOnlyCitesTheVerifiedResult() {
         when(rag.findFirstMentions(10L, "林舟", 8, 2, 2)).thenReturn(List.of(mention()));
         when(rag.retrieve(eq(10L), eq("林舟 身份 职业 称谓"), eq(4), eq(8), any()))
