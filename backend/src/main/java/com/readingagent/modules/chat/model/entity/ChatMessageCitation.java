@@ -17,5 +17,6 @@ public class ChatMessageCitation {
     private Long userId;
     private Long chunkId;
     private String citationLabel;
+    private String agentExcerpt;
     private OffsetDateTime createdAt;
 }

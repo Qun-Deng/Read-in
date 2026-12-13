@@ -298,7 +298,7 @@ public class RagRetrievalService {
     private RetrievedChunk toRetrievedChunk(BookChunk chunk) {
         try {
             SourceAnchor anchor = objectMapper.readValue(chunk.getAnchorJson(), SourceAnchor.class);
-            return new RetrievedChunk(chunk.getId(), chunk.getBookId(), chunk.getContent(), anchor);
+            return new RetrievedChunk(chunk.getId(), chunk.getBookId(), chunk.getContent(), anchor, chunk.getSectionRole());
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Unable to read source anchor", exception);
         }

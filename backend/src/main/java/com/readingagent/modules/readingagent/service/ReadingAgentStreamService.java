@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -95,11 +97,12 @@ public class ReadingAgentStreamService {
                 finishHook.run();
             }
         });
-        executor.execute(() -> UserContext.runAs(userId, () -> run(userId, request, zone, stream)));
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        executor.execute(() -> UserContext.runAs(userId, () -> run(userId, request, zone, stream, deadline)));
         return emitter;
     }
 
-    private void run(long userId, ReadingAgentRequest request, ZoneId zone, Stream stream) {
+    private void run(long userId, ReadingAgentRequest request, ZoneId zone, Stream stream, long deadline) {
         ResolvedScope scope;
         AgentConversationStore.Turn turn;
         try {
@@ -142,7 +145,7 @@ public class ReadingAgentStreamService {
                                     "summary", step.summary(),
                                     "durationMs", step.durationMs()));
                         }
-                    });
+                    }, stream::cancelled, deadline);
 
             long visibleCount = execution.registry().allEvidence().stream()
                     .filter(item -> SpoilerBoundary.allows(scope, item))
@@ -152,6 +155,7 @@ public class ReadingAgentStreamService {
                     .filter(item -> SpoilerBoundary.allows(scope, item))
                     .toList();
             stream.send("context", Map.of(
+                    "task", execution.task().name(),
                     "scopeLevel", scope.level().name(),
                     "spoilerGuard", scope.spoilerGuard(),
                     "toolCalls", execution.toolCalls(),
@@ -197,7 +201,7 @@ public class ReadingAgentStreamService {
         } catch (Throwable exception) {
             store.fail(userId, turn, exception.getClass().getSimpleName());
             traceRecorder.ifPresent(recorder -> recorder.finishRun(
-                    runId, userId, scope.level().name(), "FAILED", 0, 0, 0,
+                    runId, userId, scope.level().name(), exception instanceof CancellationException ? "CANCELLED" : "FAILED", 0, 0, 0,
                     elapsedMs(runStart), exception.getClass().getSimpleName()));
             stream.fail(exception);
         }

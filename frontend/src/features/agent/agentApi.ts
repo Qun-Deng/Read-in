@@ -68,6 +68,7 @@ export interface ReadingAgentMeta {
 }
 
 export interface ReadingAgentContextEvent {
+  task?: 'LEGACY' | 'EXPLAIN_SELECTION' | 'ENTITY_RECALL'
   scopeLevel: ScopeLevel
   spoilerGuard: boolean
   toolCalls: number

@@ -59,6 +59,19 @@ public record ResolvedScope(
         return level != ScopeLevel.LIBRARY && bookId != null;
     }
 
+    public ResolvedScope withMaxChunkIndex(Integer upperBound) {
+        return new ResolvedScope(userId, level, bookId, bookTitle, spineIndex, spoilerGuard, upperBound,
+                selection, graphAnchor, zoneId, requestId, allowExternalKnowledge, bookNotes);
+    }
+
+    public ResolvedScope withoutSelectionTail() {
+        if (selection == null || selection.afterContext() == null) return this;
+        // The reader extracts the tail from the entire chapter, not just the visible page.
+        var focus = new SelectionAnchor(selection.quote(), selection.cfi(), selection.beforeContext(), null);
+        return new ResolvedScope(userId, level, bookId, bookTitle, spineIndex, spoilerGuard, maxChunkIndex,
+                focus, graphAnchor, zoneId, requestId, allowExternalKnowledge, bookNotes);
+    }
+
     public boolean hasNoBookNotes() {
         return isBookLocked() && bookNotes != null && bookNotes == 0;
     }

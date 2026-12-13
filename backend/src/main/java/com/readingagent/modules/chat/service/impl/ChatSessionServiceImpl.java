@@ -257,8 +257,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
             if (chunk == null) {
                 throw new BusinessException(409, "Chat citation source is unavailable");
             }
-            return new ContextCitation(row.getCitationLabel(), chunk.getId(), chunk.getBookId(),
-                    chunk.getContent(), anchor(chunk));
+            return contextCitation(row, chunk);
         }).toList();
     }
 
@@ -505,12 +504,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
                         LinkedHashMap::new,
                         Collectors.mapping(row -> {
                             BookChunk chunk = chunks.get(row.getChunkId());
-                            return ChatCitationVO.from(new ContextCitation(
-                                    row.getCitationLabel(),
-                                    chunk.getId(),
-                                    chunk.getBookId(),
-                                    chunk.getContent(),
-                                    anchor(chunk)));
+                            return ChatCitationVO.from(contextCitation(row, chunk));
                         }, Collectors.toList())));
     }
 
@@ -551,6 +545,16 @@ public class ChatSessionServiceImpl implements ChatSessionService {
             throw new BusinessException("Answer is too long");
         }
         return normalized;
+    }
+
+    private ContextCitation contextCitation(ChatMessageCitation row, BookChunk chunk) {
+        SourceAnchor source = anchor(chunk);
+        String text = chunk.getContent();
+        if (row.getAgentExcerpt() != null) {
+            text = row.getAgentExcerpt();
+            source = new SourceAnchor(source.chapterTitle(), source.spineIndex(), source.chunkIndex(), text);
+        }
+        return new ContextCitation(row.getCitationLabel(), chunk.getId(), chunk.getBookId(), text, source);
     }
 
     private SourceAnchor anchor(BookChunk chunk) {

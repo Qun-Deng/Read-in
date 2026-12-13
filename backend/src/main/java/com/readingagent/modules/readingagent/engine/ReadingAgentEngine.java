@@ -17,6 +17,8 @@ import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ReadingScope;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
+import com.readingagent.modules.readingagent.task.TaskRouter;
+import com.readingagent.modules.readingagent.task.TaskRouter.Task;
 import com.readingagent.modules.readingagent.tool.AgentToolContextKeys;
 import com.readingagent.modules.readingagent.tool.ReaderKnowledgeTools;
 import com.readingagent.modules.readingagent.tool.ScopeAwareToolBinder;
@@ -31,7 +33,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -92,6 +95,7 @@ public class ReadingAgentEngine {
             Flux<String> tokenStream,
             int decisionRounds,
             int toolCalls,
+            Task task,
             List<StepTrace> steps) {
     }
 
@@ -105,15 +109,8 @@ public class ReadingAgentEngine {
     private final int maxDecisionRounds;
     private final int maxToolCalls;
 
-    public ReadingAgentEngine(
-            Optional<ChatModel> chatModel,
-            ScopeAwareToolBinder toolBinder,
-            GranularContextAssembler contextAssembler,
-            ReadingPositionResolver positionResolver,
-            JdbcTemplate jdbc) {
-        this(chatModel, toolBinder, contextAssembler, positionResolver, jdbc,
-                Optional.empty(), Optional.empty(), 3, 6);
-    }
+    private final TaskRouter router;
+    private final EntityRecall entityRecall;
 
     @Autowired
     public ReadingAgentEngine(
@@ -124,6 +121,8 @@ public class ReadingAgentEngine {
             JdbcTemplate jdbc,
             Optional<UserProfileAdvisor> profileAdvisor,
             Optional<MemoryService> memoryService,
+            TaskRouter router,
+            EntityRecall entityRecall,
             @Value("${readingagent.max-decision-rounds:3}") int maxDecisionRounds,
             @Value("${readingagent.max-tool-calls:6}") int maxToolCalls) {
         this.chatModel = chatModel == null ? Optional.empty() : chatModel;
@@ -135,6 +134,8 @@ public class ReadingAgentEngine {
         this.memoryService = memoryService == null ? Optional.empty() : memoryService;
         this.maxDecisionRounds = Math.max(1, maxDecisionRounds);
         this.maxToolCalls = Math.max(1, maxToolCalls);
+        this.router = router;
+        this.entityRecall = entityRecall;
     }
 
     public ResolvedScope resolveScope(long userId, ReadingAgentRequest request, ZoneId zoneId) {
@@ -164,32 +165,26 @@ public class ReadingAgentEngine {
             bookNotes = books.getFirst().notes();
         }
         boolean spoilerGuard = raw.effectiveSpoilerGuard();
-        Integer maxChunkIndex = null;
-        if (spoilerGuard && bookId != null) {
-            maxChunkIndex = positionResolver.resolveMaxChunkIndex(
-                    userId,
-                    new ReadingPositionQuery(
-                            bookId,
-                            raw.maxChunkIndex(),
-                            raw.spineIndex(),
-                            raw.pageAnchorExcerpt(),
-                            raw.chapterFraction(),
-                            true));
-        }
-        return new ResolvedScope(
+        var scope = new ResolvedScope(
                 userId,
                 level,
                 bookId,
                 bookTitle,
                 raw.spineIndex(),
                 spoilerGuard,
-                maxChunkIndex,
+                null,
                 raw.selection(),
                 raw.graphAnchor(),
                 zoneId,
                 request.requestId(),
                 raw.effectiveAllowExternalKnowledge(),
                 bookNotes);
+        if (!spoilerGuard || bookId == null) return scope;
+        var position = new ReadingPositionQuery(bookId, raw.maxChunkIndex(), raw.spineIndex(),
+                raw.pageAnchorExcerpt(), raw.chapterFraction(), true);
+        return scope.withMaxChunkIndex(router.route(scope, request) == Task.ENTITY_RECALL
+                ? positionResolver.resolveAnchoredPrefix(userId, position)
+                : positionResolver.resolveMaxChunkIndex(userId, position));
     }
 
     public ExecutionResult execute(
@@ -198,12 +193,58 @@ public class ReadingAgentEngine {
             ReadingAgentRequest request,
             List<HistoryMessage> history,
             StepListener listener) {
+        return execute(scope, sessionId, request, history, listener, () -> false,
+                System.nanoTime() + TimeUnit.SECONDS.toNanos(90));
+    }
+
+    public ExecutionResult execute(
+            ResolvedScope scope, long sessionId, ReadingAgentRequest request, List<HistoryMessage> history,
+            StepListener listener, BooleanSupplier cancelled, long deadline) {
+        Task task = router.route(scope, request);
+        RunBudget budget = new RunBudget(task, maxDecisionRounds, maxToolCalls, cancelled, deadline);
+        budget.checkActive();
+        RunState run = new RunState(scope, task, budget, listener);
         ChatModel model = chatModel
                 .orElseThrow(() -> new BusinessException(503, "Language model is not configured"));
+        if (task != Task.LEGACY) {
+            return executeSelection(run, request, model);
+        }
+        return executeLegacy(run, sessionId, request, history, model);
+    }
 
-        List<StepTrace> steps = new ArrayList<>();
-        AtomicInteger stepCounter = new AtomicInteger(0);
-        EvidenceRegistry registry = new EvidenceRegistry();
+    private ExecutionResult executeSelection(RunState run, ReadingAgentRequest request, ChatModel model) {
+        run.step(NODE_RESOLVE_SCOPE, "选区伴读：" + run.task, 0);
+        EntityRecall.Outcome outcome = null;
+        if (run.task == Task.ENTITY_RECALL) {
+            if (!toolBinder.bindMap(run.scope.level()).containsKey("search_passages")) {
+                throw new BusinessException(403, "Passage lookup not allowed");
+            }
+            outcome = entityRecall.gather(run, model);
+        }
+        long start = System.nanoTime();
+        PromptEnvelope envelope = contextAssembler.assemble(run.scope.withoutSelectionTail(), request.question(), request.intentHint(),
+                List.of(), run.registry, null, null, null, List.of());
+        if (outcome != null && outcome.reply == null && envelope.hydratedEvidence().isEmpty()) {
+            outcome = EntityRecall.Outcome.EMPTY;
+        }
+        run.step(NODE_HYDRATE_CONTEXT, outcome == null ? "选区直接解释" : "人物回查：" + outcome, elapsedMs(start));
+        run.budget.checkActive();
+        if (outcome != null && outcome.reply != null) {
+            return result(run, envelope, Flux.just(outcome.reply));
+        }
+        String instruction = outcome == null
+                ? "仅解释眼前选句，区分字面意思和推断。不知道全章时不要断言它在全章中的作用。"
+                : "只根据所给正文说明身份并引用标签。仅出现名字不等于已确认身份；同名或身份不明时展示原文并请读者澄清。";
+        if (outcome == EntityRecall.Outcome.CANDIDATE) {
+            instruction += "原名未命中，补查结果只是候选，必须明确提示可能不是同一个人，不能直接认定。";
+        }
+        return result(run, envelope, streamAnswer(run, model, envelope, instruction));
+    }
+
+    private ExecutionResult executeLegacy(RunState run, long sessionId, ReadingAgentRequest request,
+                                          List<HistoryMessage> history, ChatModel model) {
+        ResolvedScope scope = run.scope;
+        EvidenceRegistry registry = run.registry;
 
         long scopeStart = System.nanoTime();
         // Cross-session summaries/memories carry no book position, so they cannot be proven to sit
@@ -215,12 +256,13 @@ public class ReadingAgentEngine {
                 ? MemoryService.MemorySnapshot.empty()
                 : memoryService.map(svc -> svc.loadForTurn(scope.userId(), sessionId, request.question(), scope.bookId()))
                         .orElseGet(MemoryService.MemorySnapshot::empty);
-        emitStep(steps, stepCounter, listener, NODE_RESOLVE_SCOPE,
+        run.step(NODE_RESOLVE_SCOPE,
                 "作用域 %s%s".formatted(scope.level().name(), scope.spoilerGuard() ? "（防剧透）" : ""),
                 elapsedMs(scopeStart));
 
         List<ToolCallback> activeTools = toolBinder.bind(scope.level(), scope.allowExternalKnowledge());
-        Map<String, ToolCallback> allowedByName = toolBinder.bindMap(scope.level(), scope.allowExternalKnowledge());
+        Map<String, ToolCallback> allowedByName = activeTools.stream()
+                .collect(Collectors.toMap(tool -> tool.getToolDefinition().name(), tool -> tool));
         Map<String, Object> toolContextMap = AgentToolContextKeys.asMap(scope, registry);
         ToolContext toolContext = new ToolContext(toolContextMap);
         boolean skipPersonalTools = isNonPersonalBackgroundOrPlot(scope, request);
@@ -237,13 +279,11 @@ public class ReadingAgentEngine {
                 .internalToolExecutionEnabled(false)
                 .build();
 
-        int decisionRounds = 0;
-        int totalToolCalls = 0;
-        int remainingBudget = maxToolCalls;
         String directAnswer = null;
 
-        for (int round = 1; round <= maxDecisionRounds; round++) {
-            decisionRounds = round;
+        while (run.budget.canDecide()) {
+            run.budget.reserveChat();
+            run.decisions++;
             long roundStart = System.nanoTime();
             ChatResponse response = model.call(new Prompt(List.copyOf(loopMessages), decisionOptions));
             if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
@@ -256,12 +296,8 @@ public class ReadingAgentEngine {
                 break;
             }
 
-            if (remainingBudget <= 0) {
-                break;
-            }
-            List<ToolCall> executableCalls = requestedCalls.size() <= remainingBudget
-                    ? requestedCalls
-                    : requestedCalls.subList(0, remainingBudget);
+            int reserved = run.budget.reserveTools(requestedCalls.size());
+            List<ToolCall> executableCalls = requestedCalls.subList(0, reserved);
 
             List<ToolCall> executedCalls = executableCalls;
             List<ToolResponse> toolResponses = new ArrayList<>();
@@ -279,7 +315,6 @@ public class ReadingAgentEngine {
                 toolResponses.addAll(executeToolRoundParallel(
                         scope.userId(), executedCalls, allowedByName, toolContext));
             }
-            remainingBudget -= executableCalls.size();
 
             long roundElapsed = elapsedMs(roundStart);
             for (ToolCall call : executableCalls) {
@@ -290,8 +325,8 @@ public class ReadingAgentEngine {
                 if (scope.hasNoBookNotes() && ReaderKnowledgeTools.SEARCH_NOTES.equals(call.name())) {
                     continue;
                 }
-                totalToolCalls++;
-                emitStep(steps, stepCounter, listener, "tool:" + call.name(),
+                run.toolCalls++;
+                run.step("tool:" + call.name(),
                         describeToolCall(call),
                         roundElapsed);
             }
@@ -311,33 +346,37 @@ public class ReadingAgentEngine {
                 profileGuidance,
                 memory.rollingSummary(),
                 memory.episodicMemories());
-        emitStep(steps, stepCounter, listener, NODE_HYDRATE_CONTEXT,
+        run.step(NODE_HYDRATE_CONTEXT,
                 "装配 %s 上下文（证据 %d 条，约 %d tokens）".formatted(
                         envelope.topologyLabel(),
                         envelope.hydratedEvidence().size(),
                         envelope.estimatedEvidenceTokens()),
                 elapsedMs(hydrateStart));
 
-        Flux<String> tokenStream;
-        if (totalToolCalls == 0 && directAnswer != null && !directAnswer.isBlank()) {
-            // Fast path: 0 tools invoked and decision turn already produced a complete answer.
-            tokenStream = Flux.just(directAnswer);
-        } else {
-            Prompt finalPrompt = new Prompt(List.of(
-                    new SystemMessage(envelope.staticPrefixSystemPrompt()),
-                    new UserMessage(envelope.dynamicUserPrompt())));
-            tokenStream = model.stream(finalPrompt)
-                    .mapNotNull(chatResponse -> {
-                        if (chatResponse == null || chatResponse.getResult() == null
-                                || chatResponse.getResult().getOutput() == null) {
-                            return null;
-                        }
-                        return chatResponse.getResult().getOutput().getText();
-                    })
-                    .filter(text -> text != null && !text.isEmpty());
+        run.budget.checkActive();
+        if (run.toolCalls == 0 && directAnswer != null && !directAnswer.isBlank()) {
+            return result(run, envelope, Flux.just(directAnswer));
         }
+        return result(run, envelope, streamAnswer(run, model, envelope, ""));
+    }
 
-        return new ExecutionResult(scope, registry, envelope, tokenStream, decisionRounds, totalToolCalls, List.copyOf(steps));
+    private static Flux<String> streamAnswer(RunState run, ChatModel model, PromptEnvelope envelope, String instruction) {
+        String system = envelope.staticPrefixSystemPrompt() + (instruction.isEmpty() ? "" : "\n" + instruction);
+        Prompt finalPrompt = new Prompt(List.of(new SystemMessage(system), new UserMessage(envelope.dynamicUserPrompt())));
+        run.budget.reserveChat();
+        return model.stream(finalPrompt)
+                .mapNotNull(chatResponse -> {
+                    if (chatResponse.getResult() == null || chatResponse.getResult().getOutput() == null) {
+                        return null;
+                    }
+                    return chatResponse.getResult().getOutput().getText();
+                })
+                .filter(text -> !text.isEmpty());
+    }
+
+    private static ExecutionResult result(RunState run, PromptEnvelope envelope, Flux<String> stream) {
+        return new ExecutionResult(run.scope, run.registry, envelope, stream, run.decisions, run.toolCalls,
+                run.task, List.copyOf(run.steps));
     }
 
     private List<ToolResponse> executeToolRoundParallel(
@@ -508,20 +547,6 @@ public class ReadingAgentEngine {
         } catch (RuntimeException exception) {
             log.debug("Profile guidance degraded cleanly: {}", exception.getMessage());
             return null;
-        }
-    }
-
-    private static void emitStep(
-            List<StepTrace> steps,
-            AtomicInteger counter,
-            StepListener listener,
-            String node,
-            String summary,
-            long durationMs) {
-        StepTrace trace = new StepTrace(counter.incrementAndGet(), node, summary, durationMs);
-        steps.add(trace);
-        if (listener != null) {
-            listener.onStep(trace);
         }
     }
 

@@ -20,6 +20,23 @@ class ReadingPositionResolverTest {
     private final ReadingPositionResolver resolver = new ReadingPositionResolver(chunkMapper, progressMapper);
 
     @Test
+    void guidedRecallUsesAnAnchorAndOnlyLetsClientBoundsNarrowIt() {
+        when(chunkMapper.findSpineChunksForPosition(1L, 10L, 2)).thenReturn(List.of(
+                new SpineChunkPositionRow(5, "当前可见的第一段"),
+                new SpineChunkPositionRow(6, "同章后文")));
+        when(chunkMapper.findMaxChunkIndexUpToSpine(1L, 10L, 1)).thenReturn(4);
+
+        assertThat(resolver.resolveAnchoredPrefix(1L,
+                new ReadingPositionQuery(10L, 100, 2, "当前可见", 1.0, true))).isEqualTo(5);
+        assertThat(resolver.resolveAnchoredPrefix(1L,
+                new ReadingPositionQuery(10L, 3, 2, "当前可见", 1.0, true))).isEqualTo(3);
+        assertThat(resolver.resolveAnchoredPrefix(1L,
+                new ReadingPositionQuery(10L, 100, 2, "无法匹配", 1.0, true))).isEqualTo(4);
+        assertThat(resolver.resolveAnchoredPrefix(1L,
+                new ReadingPositionQuery(10L, 100, 1, null, 1.0, true))).isNull();
+    }
+
+    @Test
     void returnsNullWhenSpoilerGuardDisabled() {
         Integer result = resolver.resolveMaxChunkIndex(1L, ReadingPositionQuery.unbounded(10L));
 

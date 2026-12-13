@@ -3,9 +3,12 @@ package com.readingagent.modules.readingagent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.assistant.model.HistoryMessage;
+import com.readingagent.modules.chat.service.ChatSessionService;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
+import com.readingagent.modules.readingagent.context.EvidenceRegistry;
 import com.readingagent.modules.readingagent.engine.ReadingAgentEngine;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ReadingScope;
@@ -78,6 +81,8 @@ class ReadingAgentStreamIntegrationTest {
     @DynamicPropertySource
     static void jwtProperties(DynamicPropertyRegistry registry) {
         registry.add("jwt.secret", () -> Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()));
+        registry.add("readingagent.routes.explain-selection", () -> AgentReplay.GUIDED);
+        registry.add("readingagent.routes.entity-recall", () -> AgentReplay.GUIDED);
     }
 
     @Autowired MockMvc mvc;
@@ -85,6 +90,7 @@ class ReadingAgentStreamIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ReadingAgentEngine engine;
     @Autowired AgentConversationStore store;
+    @Autowired ChatSessionService chatSessions;
     @MockitoBean(name = "userScopedChatModel") ChatModel chatModel;
     @MockitoBean EmbeddingClient embeddingClient;
 
@@ -150,6 +156,24 @@ class ReadingAgentStreamIntegrationTest {
     }
 
     @Test
+    void replaysAndReopensOnlyTheVisiblePartOfACitedChunk() throws Exception {
+        long user = jdbc.queryForObject("INSERT INTO users (username, password_hash) VALUES (?, 'unused') RETURNING id",
+                Long.class, "reader_" + UUID.randomUUID());
+        long book = seedBook(user, "回查");
+        long chunk = seedChunk(user, book, 0, 1, "开头", "BODY", "管理员林舟，下一页的秘密。");
+        var input = new ReadingScope(ScopeLevel.READ_SO_FAR, book, 1, true, null, null, 0, null, null);
+        var request = new ReadingAgentRequest(null, UUID.randomUUID(), "林舟是谁？", null, input);
+        var scope = engine.resolveScope(user, request, ZoneOffset.UTC);
+        var turn = store.startTurn(scope, request);
+        var evidence = new EvidenceRegistry().registerPassage(chunk, book, "回查", "开头", "管理员林舟", 1, 0, "BODY");
+        store.complete(user, turn, "管理员 [C1]", List.of(evidence.item()), List.of());
+        var replay = store.startTurn(scope, request).replayResponse();
+        assertThat(replay.citations().getFirst().excerpt()).isEqualTo("管理员林舟");
+        var reopened = UserContext.callAs(user, () -> chatSessions.getConversation(book, turn.sessionId()));
+        assertThat(reopened.messages().getLast().citations().getFirst().excerpt()).isEqualTo("管理员林舟");
+    }
+
+    @Test
     void guardedHistoryRetainsCompletedPairsOnlyWhileTheirIndexedBoundaryIsValid() throws Exception {
         long user = jdbc.queryForObject("INSERT INTO users (username, password_hash) VALUES (?, 'unused') RETURNING id",
                 Long.class, "reader_" + UUID.randomUUID());
@@ -174,6 +198,11 @@ class ReadingAgentStreamIntegrationTest {
 
     @Test
     void replayAgentBaseline() throws Exception {
+        float[] vector = new float[1536];
+        vector[0] = 1f;
+        when(embeddingClient.modelName()).thenReturn(MODEL);
+        when(embeddingClient.dimensions()).thenReturn(vector.length);
+        when(embeddingClient.embed(any())).thenReturn(List.of(vector));
         JsonNode login = registerReader();
         long user = login.path("userId").asLong();
         long a = seedBook(user, "夜间图书馆");
@@ -238,7 +267,7 @@ class ReadingAgentStreamIntegrationTest {
         Map<String, Object> payload = Map.of(
                 "requestId", requestId.toString(),
                 "question", "萨拉玛诺是谁？",
-                "intentHint", "WHO_IS_THIS",
+                "intentHint", "SELECTION_QA",
                 "scope", Map.of(
                         "level", "SELECTION",
                         "bookId", bookId,
