@@ -1,0 +1,57 @@
+package com.readingagent.modules.readingagent.engine;
+
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.modules.readingagent.task.TaskRouter.Task;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
+
+/** Only the orchestrator reserves calls, before work is handed to parallel tools. */
+final class RunBudget {
+    private final BooleanSupplier cancelled;
+    private final long deadline;
+    private int remainingTools;
+    private int remainingChat;
+
+    RunBudget(Task task, int decisions, int tools, BooleanSupplier cancelled, long deadline) {
+        this.cancelled = cancelled;
+        this.deadline = deadline;
+        remainingTools = switch (task) {
+            case EXPLAIN_SELECTION -> 0;
+            case ENTITY_RECALL -> Math.min(2, tools);
+            case LEGACY -> tools;
+        };
+        remainingChat = switch (task) {
+            case EXPLAIN_SELECTION -> 1;
+            case ENTITY_RECALL -> 2;
+            case LEGACY -> decisions + 1;
+        };
+    }
+
+    void checkActive() {
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("Reading agent cancelled");
+        }
+        if (System.nanoTime() - deadline >= 0) {
+            throw new BusinessException(504, "Reading agent deadline exceeded");
+        }
+    }
+
+    boolean canDecide() {
+        return remainingChat > 1 && remainingTools > 0;
+    }
+
+    int reserveTools(int requested) {
+        checkActive();
+        int reserved = Math.min(remainingTools, requested);
+        remainingTools -= reserved;
+        return reserved;
+    }
+
+    void reserveChat() {
+        checkActive();
+        if (remainingChat == 0) {
+            throw new BusinessException(503, "Reading agent chat budget exhausted");
+        }
+        remainingChat--;
+    }
+}

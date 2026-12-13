@@ -1,0 +1,126 @@
+package com.readingagent.modules.readingagent.engine;
+
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.modules.pipeline.parser.SourceAnchor;
+import com.readingagent.modules.rag.model.RetrievedChunk;
+import com.readingagent.modules.rag.service.RagRetrievalService;
+import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
+import com.readingagent.modules.readingagent.model.ResolvedScope;
+import com.readingagent.modules.readingagent.model.ScopeLevel;
+import com.readingagent.modules.readingagent.model.SelectionAnchor;
+import com.readingagent.modules.readingagent.task.TaskRouter;
+import com.readingagent.modules.readingagent.task.TaskRouter.Task;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
+
+class GuidedSelectionTest {
+    private final RagRetrievalService rag = mock(RagRetrievalService.class);
+    private final ChatModel model = mock(ChatModel.class);
+    private final EntityRecall recall = new EntityRecall(rag);
+    private final AtomicBoolean cancelled = new AtomicBoolean();
+    private final TaskRouter router = new TaskRouter(true, true);
+
+    private ResolvedScope scope(String name, Integer max) {
+        return new ResolvedScope(1L, ScopeLevel.SELECTION, 10L, "测试", 3, true, max,
+                new SelectionAnchor(name, null, null, null), null, ZoneOffset.UTC, UUID.randomUUID());
+    }
+
+    private RunState state(Integer max, int tools) {
+        return new RunState(scope("林舟", max), Task.ENTITY_RECALL,
+                new RunBudget(Task.ENTITY_RECALL, 3, tools, cancelled::get, System.nanoTime() + 30_000_000_000L), null);
+    }
+
+    private ReadingAgentRequest request(String question, String hint) {
+        return new ReadingAgentRequest(null, UUID.randomUUID(), question, hint, null);
+    }
+
+    @Test
+    void matchesReaderButtonsButRejectsConflictsAndHonoursIndependentFlags() {
+        var scope = scope("林舟", 8);
+        var who = request("「林舟」是谁（或指什么）？请结合上下文解释。", "WHO_IS_THIS");
+        var explain = request("请结合前后文，解释「林舟」这段话的含义及其在当前章节中的作用。", "EXPLAIN_SELECTION");
+        assertThat(router.route(scope, who)).isEqualTo(Task.ENTITY_RECALL);
+        assertThat(router.route(scope, explain)).isEqualTo(Task.EXPLAIN_SELECTION);
+        assertThat(new TaskRouter(false, true).route(scope, explain)).isEqualTo(Task.LEGACY);
+        assertThat(new TaskRouter(true, false).route(scope, who)).isEqualTo(Task.LEGACY);
+        assertThat(router.route(scope, request("林舟是谁？结合我的笔记", "WHO_IS_THIS"))).isEqualTo(Task.LEGACY);
+        assertThat(router.route(scope, request("林舟是谁？", "SELECTION_QA"))).isEqualTo(Task.LEGACY);
+        assertThat(router.route(scope("小满", 8), who)).isEqualTo(Task.LEGACY);
+    }
+
+    @Test
+    void filtersWrongBookNonBodyAndFutureHitsAndClipsTheCurrentChunk() {
+        when(rag.findFirstMentions(10L, "林舟", 8, 2, 2)).thenReturn(List.of(
+                hit(10L, 1, "FRONT_MATTER"), hit(11L, 2, "BODY"), hit(10L, 9, "BODY"), hit(10L, 8, "BODY")));
+        RunState run = state(8, 2);
+        assertThat(recall.gather(run, model)).isEqualTo(EntityRecall.Outcome.EXACT);
+        assertThat(run.registry.allEvidence()).singleElement().satisfies(e -> assertThat(e.text()).isEqualTo("管理员林舟"));
+        verifyNoInteractions(model);
+    }
+
+    private RetrievedChunk hit(long book, int index, String role) {
+        return new RetrievedChunk((long) index, book, "管理员林舟，后面的内容", new SourceAnchor("第三章", 3, index, ""), role);
+    }
+
+    @Test
+    void refusesUnknownPositionAndDoesNotConfuseUnavailableWithEmpty() {
+        assertThat(recall.gather(state(null, 2), model)).isEqualTo(EntityRecall.Outcome.NO_POSITION);
+        verifyNoInteractions(rag);
+        when(rag.findFirstMentions(10L, "林舟", 8, 2, 2)).thenThrow(new BusinessException(409, "Not indexed"));
+        assertThat(recall.gather(state(8, 2), model)).isEqualTo(EntityRecall.Outcome.UNAVAILABLE);
+        verifyNoInteractions(model);
+    }
+
+    @Test
+    void stopsBeforeRewritingOnExhaustionAndNeverRepeatsTheOriginalQuery() {
+        assertThat(recall.gather(state(8, 1), model)).isEqualTo(EntityRecall.Outcome.EMPTY);
+        verifyNoInteractions(model);
+        when(model.call(any(Prompt.class))).thenReturn(
+                new ChatResponse(List.of(new Generation(new AssistantMessage("林舟")))));
+        assertThat(recall.gather(state(9, 2), model)).isEqualTo(EntityRecall.Outcome.EMPTY);
+        verify(rag).findFirstMentions(10L, "林舟", 8, 2, 2);
+        verify(rag).findFirstMentions(10L, "林舟", 9, 2, 2);
+        verifyNoMoreInteractions(rag);
+    }
+
+    @Test
+    void cancellationDuringLookupPreventsFurtherModelCalls() {
+        when(rag.findFirstMentions(10L, "林舟", 8, 2, 2)).thenAnswer(inv -> {
+            cancelled.set(true);
+            return List.of();
+        });
+        assertThatThrownBy(() -> recall.gather(state(8, 2), model)).isInstanceOf(CancellationException.class);
+        verifyNoInteractions(model);
+    }
+
+    @Test
+    void reservesBeforeParallelDispatchAndKeepsOneAnswerCall() {
+        RunBudget budget = new RunBudget(Task.LEGACY, 3, 2, () -> false, System.nanoTime() + 1_000_000_000L);
+        assertThat(budget.reserveTools(5)).isEqualTo(2);
+        assertThat(budget.canDecide()).isFalse();
+        RunBudget direct = new RunBudget(Task.EXPLAIN_SELECTION, 3, 6, () -> false, System.nanoTime() + 1_000_000_000L);
+        assertThat(direct.canDecide()).isFalse();
+        direct.reserveChat();
+        assertThatThrownBy(direct::reserveChat).isInstanceOf(BusinessException.class);
+        var expired = new RunBudget(Task.ENTITY_RECALL, 3, 2, () -> false, System.nanoTime() - 1);
+        assertThatThrownBy(expired::reserveChat).isInstanceOf(BusinessException.class);
+    }
+}

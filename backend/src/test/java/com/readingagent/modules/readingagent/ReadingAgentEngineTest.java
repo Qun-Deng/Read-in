@@ -10,6 +10,8 @@ import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.rag.service.RagRetrievalService;
 import com.readingagent.modules.readingagent.context.GranularContextAssembler;
 import com.readingagent.modules.readingagent.engine.ReadingAgentEngine;
+import com.readingagent.modules.readingagent.engine.EntityRecall;
+import com.readingagent.modules.readingagent.task.TaskRouter;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ReadingScope;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
@@ -293,7 +295,7 @@ class ReadingAgentEngineTest {
                 binder,
                 new GranularContextAssembler(new ObjectMapper()),
                 mock(ReadingPositionResolver.class),
-                jdbc);
+                jdbc, Optional.empty(), Optional.empty(), new TaskRouter(false, false), new EntityRecall(rag), 3, 6);
     }
 
     private static ChatResponse toolCallResponse(List<ToolCall> calls) {
