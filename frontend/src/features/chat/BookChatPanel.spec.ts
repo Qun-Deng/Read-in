@@ -285,6 +285,15 @@ describe('BookChatPanel', () => {
     expect(wrapper.get('[data-testid="book-agent-proposal-confirmed"]').text()).toContain('已保存为划线批注')
   })
 
+  it('warns that the whole-shelf scope can include unread chapters', async () => {
+    vi.mocked(apiRequest).mockResolvedValue([])
+    const wrapper = mountPanel('READY', { spineIndex: 2 })
+    await flushPromises()
+    await wrapper.get('[data-testid="book-scope-switcher"]').findAll('button').find(b => b.text() === '联查全书架')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="book-library-warning"]').text()).toContain('未读')
+  })
+
   it('switches scope to WHOLE_BOOK with spoilerGuard=false', async () => {
     vi.mocked(apiRequest).mockResolvedValue([])
     vi.mocked(http.post).mockResolvedValue({
