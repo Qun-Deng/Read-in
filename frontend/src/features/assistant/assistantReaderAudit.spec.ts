@@ -42,7 +42,7 @@ const mockedStreamAgent = vi.mocked(agentApi.streamReadingAgent)
  * `it.fails(...)` marks contracts the current page does not meet yet.
  */
 
-async function mountPage() {
+async function mountPage(session?: number) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -55,7 +55,7 @@ async function mountPage() {
       { path: '/settings', name: 'settings', component: { template: '<div />' } },
     ],
   })
-  await router.push('/assistant')
+  await router.push(session ? '/assistant?session=' + session : '/assistant')
   await router.isReady()
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -87,6 +87,36 @@ describe('AssistantPage reader audit', () => {
     window.localStorage.clear()
     document.body.innerHTML = ''
     mockEmptySessions()
+  })
+
+  it('restores turn usage and binds a version button to the latest question after reopening', async () => {
+    const time = new Date().toISOString()
+    const message = {
+      role: 'ASSISTANT' as const, status: 'COMPLETED' as const, createdAt: time, actions: [], citations: [],
+    }
+    vi.mocked(assistantApi.getAssistantConversation).mockResolvedValueOnce({
+      id: 99, title: '比较', createdAt: time, updatedAt: time,
+      messages: [
+        { ...message, id: 1, requestId: 'stats', content: '阅读 20 分钟', usage: {
+          model: 'direct-stats', totalTokens: 0, promptTokens: 0, completionTokens: 0, durationMs: 7,
+        } },
+        { ...message, id: 2, requestId: 'compare', content: '请选择版本', choices: ['1. 甲版', '2. 乙版'] },
+      ],
+    })
+    mockedStreamAgent.mockResolvedValueOnce({
+      sessionId: 99, requestId: 'reply', scopeLevel: 'LIBRARY', spoilerGuard: false,
+      content: '比较结果', actions: [], citations: [],
+    })
+    const wrapper = await mountPage(99)
+    expect(wrapper.get('[data-testid="turn-usage-meta"]').text()).toContain('直答 · 0 tok · 7ms')
+    const button = wrapper.findAll('button').find(item => item.text() === '2. 乙版')!
+    await button.trigger('click')
+    await flushPromises()
+    expect(mockedStreamAgent.mock.calls[0]?.[0]).toMatchObject({
+      sessionId: 99, question: '第2个版本', replyTo: 'compare',
+    })
+    expect(button.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
   })
 
   it('answers library questions with LIBRARY scope and no spoiler guard', async () => {

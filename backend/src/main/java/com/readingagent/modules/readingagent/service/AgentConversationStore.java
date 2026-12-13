@@ -8,6 +8,7 @@ import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
 import com.readingagent.modules.readingagent.model.AgentActionProposal;
+import com.readingagent.modules.readingagent.model.ComparisonClarification;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
@@ -32,7 +33,8 @@ public class AgentConversationStore {
             Long questionId,
             Long answerId,
             String sessionScope,
-            ReadingAgentResponseVO replayResponse) {
+            ReadingAgentResponseVO replayResponse,
+            ComparisonClarification.Reply reply) {
     }
 
     private final JdbcTemplate jdbc;
@@ -60,9 +62,11 @@ public class AgentConversationStore {
         // A retry after the meta event can legitimately supply the newly assigned session ID.
         String fingerprintInput = toJson(new Object[] {question, request.intentHint(), request.effectiveScope(),
                 scope.maxChunkIndex(), scope.zoneId().getId()});
+        if (request.replyTo() != null) fingerprintInput += ":" + request.replyTo();
         List<Turn> existing = jdbc.query("""
                 SELECT q.session_id, q.id AS question_id, s.scope AS session_scope,
                        a.id AS answer_id, a.status, a.content, a.actions::text AS actions,
+                       a.agent_usage, a.agent_clarification,
                        q.agent_request_hash = sha256(convert_to(?, 'UTF8')) AS matches_request
                 FROM chat_messages q
                 JOIN chat_sessions s ON s.id = q.session_id AND s.user_id = q.user_id
@@ -77,11 +81,14 @@ public class AgentConversationStore {
             if (!"COMPLETED".equals(rs.getString("status"))) {
                 throw new BusinessException(409, "Request already exists and cannot be replayed");
             }
+            var pending = read(rs.getString("agent_clarification"), ComparisonClarification.class);
             ReadingAgentResponseVO replay = new ReadingAgentResponseVO(
                     existingSession, requestId, scope.level().name(), scope.spoilerGuard(),
-                    rs.getString("content"), loadCitations(userId, answerId), parseActions(rs.getString("actions")));
+                    rs.getString("content"), loadCitations(userId, answerId), parseActions(rs.getString("actions")),
+                    read(rs.getString("agent_usage"), ReadingAgentResponseVO.TurnUsage.class),
+                    pending == null ? List.of() : pending.choices());
             return new Turn(existingSession, requestId, rs.getLong("question_id"), answerId,
-                    rs.getString("session_scope"), replay);
+                    rs.getString("session_scope"), replay, null);
         }, fingerprintInput, userId, requestId);
 
         if (!existing.isEmpty()) {
@@ -115,6 +122,10 @@ public class AgentConversationStore {
             resolvedSession = sessionId;
         }
 
+        var reply = sessionId == null ? null : previousChoice(scope, request, sessionId);
+        if (request.replyTo() != null && reply == null) {
+            throw new BusinessException(409, "版本选择已失效，请重新提出比较问题。");
+        }
         String selectionQuote = scope.selection() == null || scope.selection().quote() == null
                 ? null
                 : truncate(scope.selection().quote().strip(), 2000);
@@ -133,7 +144,30 @@ public class AgentConversationStore {
                 VALUES (?, ?, ?, 'ASSISTANT', 'PENDING') RETURNING id
                 """, Long.class, resolvedSession, userId, requestId);
 
-        return new Turn(resolvedSession, requestId, questionId, answerId, expectedSessionScope, null);
+        return new Turn(resolvedSession, requestId, questionId, answerId, expectedSessionScope, null, reply);
+    }
+
+    // Called under the session row lock. Never skip an intervening question, even a failed one.
+    private ComparisonClarification.Reply previousChoice(ResolvedScope scope, ReadingAgentRequest request, long sessionId) {
+        if (scope.level() != ScopeLevel.LIBRARY || scope.bookId() != null || scope.spoilerGuard()
+                || scope.selection() != null || scope.graphAnchor() != null || request.intentHint() != null) return null;
+        return jdbc.query("""
+                SELECT a.request_id, a.agent_clarification, q.content
+                FROM (SELECT * FROM chat_messages WHERE user_id = ? AND session_id = ?
+                      ORDER BY id DESC LIMIT 1) a
+                JOIN chat_messages q ON q.id = (a.agent_clarification ->> 'questionId')::bigint
+                     AND q.session_id = a.session_id AND q.user_id = a.user_id AND q.role = 'USER'
+                     AND q.status = 'COMPLETED' AND q.scope_level = 'LIBRARY'
+                WHERE a.role = 'ASSISTANT' AND a.status = 'COMPLETED'
+                  AND a.updated_at > now() - interval '15 minutes'
+                """, rs -> {
+            if (!rs.next() || (request.replyTo() != null && !request.replyTo().equals(rs.getObject("request_id")))) {
+                return null;
+            }
+            var pending = read(rs.getString("agent_clarification"), ComparisonClarification.class);
+            return pending != null && pending.external() == scope.allowExternalKnowledge()
+                    ? pending.resolve(rs.getString("content"), request.question()) : null;
+        }, scope.userId(), sessionId);
     }
 
     public List<HistoryMessage> history(ResolvedScope scope, long sessionId, long beforeMessageId, int limit) {
@@ -149,6 +183,7 @@ public class AgentConversationStore {
                     AND a.request_id = q.request_id AND a.role = 'ASSISTANT'
                 WHERE q.user_id = ? AND q.session_id = ? AND q.role = 'USER'
                   AND q.id < ? AND a.id < ? AND q.status = 'COMPLETED' AND a.status = 'COMPLETED'
+                  AND a.agent_clarification IS NULL
                   AND (NOT ? OR (
                     q.spoiler_guard IS TRUE AND q.max_chunk_index <= ?
                     AND EXISTS (
@@ -176,11 +211,20 @@ public class AgentConversationStore {
             String content,
             List<EvidenceItem> cited,
             List<AgentActionProposal> actions) {
+        complete(userId, turn, content, cited, actions, null, null);
+    }
+
+    @Transactional
+    public void complete(long userId, Turn turn, String content, List<EvidenceItem> cited,
+                         List<AgentActionProposal> actions, ReadingAgentResponseVO.TurnUsage usage,
+                         ComparisonClarification pending) {
         int updated = jdbc.update("""
                 UPDATE chat_messages
-                SET status = 'COMPLETED', content = ?, actions = CAST(? AS jsonb), updated_at = now()
+                SET status = 'COMPLETED', content = ?, actions = CAST(? AS jsonb), updated_at = now(),
+                    agent_usage = CAST(? AS jsonb), agent_clarification = CAST(? AS jsonb)
                 WHERE id = ? AND user_id = ? AND status = 'PENDING'
-                """, content, actions == null || actions.isEmpty() ? null : toJson(actions), turn.answerId(), userId);
+                """, content, actions == null || actions.isEmpty() ? null : toJson(actions),
+                usage == null ? null : toJson(usage), pending == null ? null : toJson(pending), turn.answerId(), userId);
         if (updated == 0) {
             throw new BusinessException(409, "Agent turn is no longer pending");
         }
@@ -234,6 +278,14 @@ public class AgentConversationStore {
                     rs.getObject("spine") == null ? null : rs.getInt("spine"));
             return AssistantCitationVO.from(item);
         }, userId, messageId);
+    }
+
+    private <T> T read(String json, Class<T> type) {
+        try {
+            return json == null ? null : objectMapper.readValue(json, type);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException(exception);
+        }
     }
 
     private String toJson(Object value) {

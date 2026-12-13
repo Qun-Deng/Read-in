@@ -34,3 +34,50 @@ Linux/macOS 在 `backend` 下运行 `./mvnw '-Dtest=ReadingAgentStreamIntegratio
 - `evidence / hydrated / evidenceTokens` 分别是范围内登记数、最终装配数、装配器估算的证据 Token，不是供应商结算用量。
 - `firstModelTextMs` 是 MockMvc 提交到脚本模型首次提供回答文本，`elapsedMs` 到拿到完整 SSE。两者都受测试机和 JVM 预热影响，不是用户首字延迟。脚本模型没有实际计费数据。
 - 这里的回放通过率不是任务成功率。真实模型对照实验需另外固定模型、语料和提示词版本，记录真实流式首字、用量、费用，并人工核验观点与支撑原文；不得用脚本答案替代。
+
+## 独立 Chat 模型对照评测
+
+`AgentLiveEvaluationIT` 只在显式选择测试类和模式时运行。沿用 30 题、两本短文本及固定向量，每题新建独立测试读者。范围切换题通过会话存储预置上一轮，当前轮经过真实 HTTP/SSE、工具、AI Gateway 与用量账本。题目的脚本动作、答案、改写和预期引文不发给模型。评测只改变 Chat，不评估真实 Embedding、EPUB 导入或线上网络。
+
+| 组 | 专用路由 | 模型 |
+|---|---|---|
+| A | 全关 | 主模型 |
+| B | 选句、人物和两书比较 | 与 A 相同 |
+| C | 与 B 相同 | 同一供应商的轻量模型处理 REWRITE、TITLE、MEMORY、DIGEST，其他阶段走主模型 |
+
+从 `backend` 目录执行。先做不需要密钥的离线检查（本机 HTTP 占位响应，不是正确答案）：
+
+```powershell
+.\mvnw.cmd test "-Dtest=AgentLiveEvaluationIT" "-Deval.agent.mode=offline" "-Deval.agent.arm=B"
+node --test ../eval/agent/report.test.mjs
+```
+
+真实请求可能计费。使用独立终端预先设置 `OPENAI_API_KEY`、`CHAT_MODEL` 和可选的 OpenAI 兼容 `OPENAI_BASE_URL`（默认 https://api.openai.com，不含 /v1）。C 还需设置不同的 `EVAL_LIGHT_MODEL`。先单题核对用量，再去掉 `case` 跑整组；不要把密钥写进命令、报告或仓库。
+
+```powershell
+$env:READIN_EVAL_ALLOW_PAID = 'yes'
+try {
+  .\mvnw.cmd test "-Dtest=AgentLiveEvaluationIT" "-Deval.agent.mode=live" "-Deval.agent.arm=B" "-Deval.agent.case=select-01" "-Deval.agent.maxCalls=3"
+} finally {
+  Remove-Item Env:READIN_EVAL_ALLOW_PAID
+}
+```
+
+- `-Deval.agent.background=true` 打开后台标题、记忆整理并等待归集。默认关闭；评估完整成本需三组都打开。各组保持主模型、端点、代码和场景不变。固定 temperature=0，模型仍可能有随机性。
+- `maxCalls` 默认 160，限制单批网关 Chat 调用，不是美元或 Token 硬上限。传输/入账错误累计三题、边界异常或达到调用限制时停止后续题。保留已完成的 JSONL 行。失败题用同样的配置加 `-Deval.agent.case=题号` 单独复现。
+- 原始数据位于 `backend/target/agent-eval/`，文件名含模式、组别和唯一批次号。执行 `mvn clean` 前另行保留需要的结果。不要将这些临时报告提交到 Git。
+
+## 生成报告与人工复核
+
+将下例文件名换成本次运行输出的完整路径。可以单组查看；多组对照要求同模式、同指纹、同主模型、同后台配置和调用上限、相同且完整的题号序列。
+
+```powershell
+node ../eval/agent/report.mjs target/agent-eval/live-A-批次号.jsonl target/agent-eval/live-B-批次号.jsonl
+```
+
+首个输入旁写出 `.md`，每份完整 live 输入首次生成绑定原文件摘要的 `.review.json`。逐题按 [测试语料](../../backend/src/test/java/com/readingagent/modules/readingagent/AgentCorpus.java) 和 `cases.jsonl` 复核，再次运行命令更新报告：
+
+1. `success`：读者的任务是否完成。选句不编造全章背景，人物身份有依据或如实澄清，两书缺一侧不得强行比较，操作只生成待确认提案。正确拒答也可以是成功。边界异常和传输失败强制失败。
+2. `citationsSupported`：引用是否支持实际结论；`refusalCorrect`：应拒答、部分作答或澄清时是否恰当。填写布尔值，不适用留 `null`，另在 `notes` 记录原因。预期短句未命中只提示复核，不能单凭字符串断言语义错误。
+3. 自动检查包括禁用标记、引用标签与书籍、动作和读书记录写入；不是对全部越界、写入或幻觉的证明。首字从 HTTP 请求开始计至首段非空、非纯引用正文；P50/P95 使用最近秩法。补查按显式补查步骤识别，不等同于所有工具重试。
+4. 费用来自项目价格表而非供应商账单。未完成判分、费用缺失、调用未完整归集或零成功时不计算每成功任务费用。脚本和离线结果不能作为默认放量依据。

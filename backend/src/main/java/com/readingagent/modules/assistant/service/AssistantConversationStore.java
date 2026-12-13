@@ -13,6 +13,8 @@ import com.readingagent.modules.assistant.model.vo.AssistantMessageVO;
 import com.readingagent.modules.agent.graph.AgentRunVO.AgentRunStepVO;
 import com.readingagent.modules.agent.graph.AgentTraceQueryService;
 import com.readingagent.modules.assistant.model.vo.AssistantSessionVO;
+import com.readingagent.modules.readingagent.model.ComparisonClarification;
+import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO.TurnUsage;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -252,19 +254,32 @@ public class AssistantConversationStore {
         Map<UUID, List<AgentRunStepVO>> steps = traceQueryService == null
                 ? Map.of() : traceQueryService.stepsByRequest(userId, sessionId);
         return jdbc.query("""
-                SELECT id, request_id, role, content, status, created_at, actions::text AS actions
+                SELECT id, request_id, role, content, status, created_at, actions::text AS actions, agent_usage,
+                       CASE WHEN updated_at > now() - interval '15 minutes' AND id = max(id) OVER ()
+                            THEN agent_clarification END AS pending
                 FROM chat_messages
                 WHERE user_id = ? AND session_id = ? AND (CAST(? AS BIGINT) IS NULL OR id = ?)
                 ORDER BY id
                 """, (rs, i) -> {
             String role = rs.getString("role");
             UUID requestId = rs.getObject("request_id", UUID.class);
+            var pending = read(rs.getString("pending"), ComparisonClarification.class);
             return new AssistantMessageVO(rs.getLong("id"), requestId,
                     role, rs.getString("content"), rs.getString("status"),
                     rs.getObject("created_at", OffsetDateTime.class),
                     citations.getOrDefault(rs.getLong("id"), List.of()), actions(rs.getString("actions")),
-                    "ASSISTANT".equals(role) ? steps.getOrDefault(requestId, List.of()) : List.of());
+                    "ASSISTANT".equals(role) ? steps.getOrDefault(requestId, List.of()) : List.of(),
+                    read(rs.getString("agent_usage"), TurnUsage.class),
+                    pending == null ? List.of() : pending.choices());
         }, userId, sessionId, onlyMessageId, onlyMessageId);
+    }
+
+    private <T> T read(String json, Class<T> type) {
+        try {
+            return json == null ? null : objectMapper.readValue(json, type);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException(exception);
+        }
     }
 
     private String json(List<AssistantActionVO> actions) {

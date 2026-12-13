@@ -15,7 +15,12 @@ public record ReadingAgentRequest(
         @NotBlank(message = "question is required")
         @Size(max = 2000, message = "question must not exceed 2000 characters") String question,
         @Size(max = 64) String intentHint,
-        @Valid ReadingScope scope) {
+        @Valid ReadingScope scope,
+        UUID replyTo) {
+
+    public ReadingAgentRequest(Long sessionId, UUID requestId, String question, String intentHint, ReadingScope scope) {
+        this(sessionId, requestId, question, intentHint, scope, null);
+    }
 
     public ReadingScope effectiveScope() {
         return scope != null ? scope : ReadingScope.library();

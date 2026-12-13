@@ -21,7 +21,6 @@ import {
   BOOK_SCOPE_OPTIONS,
   bookQuickPromptsForScope,
   confirmAgentProposal,
-  formatTurnUsage,
   getMcpStatus,
   SCOPE_LEVEL_LABELS,
   streamReadingAgent,
@@ -29,9 +28,9 @@ import {
   type BookDrawerScopeLevel,
   type QuickPromptChip,
   type ReadingAgentRequest,
-  type ReadingAgentTurnUsage,
   type ReadingScope,
 } from '@/features/agent/agentApi'
+import TurnUsageMeta from '@/features/agent/TurnUsageMeta.vue'
 import AgentTraceBar from '@/features/agent/AgentTraceBar.vue'
 import type { AssistantCitation, AssistantStep } from '@/features/assistant/assistantApi'
 import { citationBasisLabel, hasExternalSearchStep, traceStepsToAgentSteps } from '@/features/assistant/assistantApi'
@@ -114,7 +113,6 @@ const scrollArea = ref<HTMLElement | null>(null)
 const messageActions = ref<Record<string, AgentActionProposal[]>>({})
 const messageCitationsMeta = ref<Record<string, CitationDisplay[]>>({})
 const messageTraces = ref<Record<string, { steps: AssistantStep[]; evidenceCount: number }>>({})
-const messageUsage = ref<Record<string, ReadingAgentTurnUsage>>({})
 const deletingSession = ref(false)
 const deleteBusy = ref(false)
 const deleteError = ref('')
@@ -502,12 +500,6 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
         [request.requestId]: resolvedActions,
       }
     }
-    if (done.usage) {
-      messageUsage.value = {
-        ...messageUsage.value,
-        [request.requestId]: done.usage,
-      }
-    }
     const current = queryClient.getQueryData<ChatConversation>([
       'chat-conversation',
       props.bookId,
@@ -528,7 +520,7 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
         messages: [
           ...conversationValue.messages,
           userMessage(request),
-          assistantMessage(request, answerText, toChatCitations(resolvedCitations)),
+          { ...assistantMessage(request, answerText, toChatCitations(resolvedCitations)), usage: done.usage },
         ],
       },
     )
@@ -773,13 +765,7 @@ onBeforeUnmount(() => active.value?.abort())
             <p :data-testid="message.citations.length ? 'answer-basis-cited' : 'answer-basis-general'">
               依据：{{ citationBasisLabel(message.citations, hasExternalSearchStep(traceStepsFor(message))) }}
             </p>
-            <span
-              v-if="messageUsage[message.requestId]"
-              class="tabular-nums"
-              data-testid="turn-usage-meta"
-            >
-              {{ formatTurnUsage(messageUsage[message.requestId]!) }}
-            </span>
+            <TurnUsageMeta v-if="message.usage" :usage="message.usage" />
           </div>
           <div v-if="citationsForMessage(message).length" class="mt-3 space-y-2 text-left">
             <button

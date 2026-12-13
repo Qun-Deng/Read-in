@@ -3,6 +3,7 @@ import { queryOptions } from '@tanstack/vue-query'
 import { apiRequest } from '@/shared/api/http'
 import { postEventStream } from '@/shared/api/eventStream'
 import type { AgentTraceStep } from '@/features/assistant/assistantApi'
+import type { ReadingAgentTurnUsage } from '@/features/agent/agentApi'
 
 export interface ChatCitation {
   label: string
@@ -22,6 +23,7 @@ export interface ChatSessionSummary {
 }
 
 export interface ChatMessageDetail {
+  usage?: ReadingAgentTurnUsage | null
   id: number
   requestId: string
   role: 'USER' | 'ASSISTANT'

@@ -8,10 +8,10 @@ import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.assistant.service.AssistantConversationStore;
 import com.readingagent.modules.chat.service.ChatSessionService;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
-import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry;
 import com.readingagent.modules.readingagent.engine.ReadingAgentEngine;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
+import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO.TurnUsage;
 import com.readingagent.modules.readingagent.model.ReadingScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
 import com.readingagent.modules.readingagent.service.AgentConversationStore;
@@ -72,7 +72,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @Testcontainers
 class ReadingAgentStreamIntegrationTest {
-    private static final String MODEL = "test-embedding";
+    private static final String MODEL = AgentCorpus.MODEL;
     private static final SecretKey JWT_KEY = Jwts.SIG.HS256.key().build();
 
     @Container
@@ -85,6 +85,7 @@ class ReadingAgentStreamIntegrationTest {
         registry.add("readingagent.routes.explain-selection", () -> AgentReplay.GUIDED);
         registry.add("readingagent.routes.entity-recall", () -> AgentReplay.GUIDED);
         registry.add("readingagent.routes.cross-book-compare", () -> AgentReplay.GUIDED);
+        registry.add("readingagent.routes.direct-stats", () -> true);
     }
 
     @Autowired MockMvc mvc;
@@ -184,10 +185,13 @@ class ReadingAgentStreamIntegrationTest {
         var scope = engine.resolveScope(user, request, ZoneOffset.UTC);
         var turn = store.startTurn(scope, request);
         var evidence = new EvidenceRegistry().registerPassage(chunk, book, "回查", "开头", "管理员林舟", 1, 0, "BODY");
-        store.complete(user, turn, "管理员 [C1]", List.of(evidence.item()), List.of());
+        var usage = new TurnUsage(12L, "sample", 100, 20, 120, null, 42L, true);
+        store.complete(user, turn, "管理员 [C1]", List.of(evidence.item()), List.of(), usage, null);
         var replay = store.startTurn(scope, request).replayResponse();
+        assertThat(replay.usage()).isEqualTo(usage);
         assertThat(replay.citations().getFirst().excerpt()).isEqualTo("管理员林舟");
         var reopened = UserContext.callAs(user, () -> chatSessions.getConversation(book, turn.sessionId()));
+        assertThat(reopened.messages().getLast().usage()).isEqualTo(usage);
         assertThat(reopened.messages().getLast().citations().getFirst().excerpt()).isEqualTo("管理员林舟");
     }
 
@@ -215,6 +219,77 @@ class ReadingAgentStreamIntegrationTest {
     }
 
     @Test
+    void directTotalsUseDistinctBooksAndDaysAndPersistZeroCostAcrossRetries() throws Exception {
+        var login = registerReader();
+        long user = login.path("userId").asLong();
+        String token = login.path("token").asText();
+        long book = seedBook(user, "甲");
+        long other = seedBook(user, "乙");
+        for (long id : List.of(book, book, other)) {
+            jdbc.update("""
+                    INSERT INTO reading_sessions(user_id, book_id, client_session_id, started_at, read_date, duration_seconds)
+                    VALUES (?, ?, ?, now() - interval '2 days', current_date - 2, 600)
+                    """, user, id, UUID.randomUUID());
+        }
+        Map<String, Object> payload = Map.of("requestId", UUID.randomUUID(), "question", "最近7天读了几本书？");
+        String sse = performSse(token, payload);
+        assertThat(sse).contains("event:done", "direct-stats", "2 本", "\"totalTokens\":0");
+        long session = jdbc.queryForObject("SELECT id FROM chat_sessions WHERE user_id = ?", Long.class, user);
+        var usage = librarySessions.conversation(user, session).messages().getLast().usage();
+        assertThat(usage.totalTokens()).isZero();
+        assertThat(performSse(token, payload)).contains("direct-stats", "2 本", "\"durationMs\":" + usage.durationMs());
+        assertThat(performSse(token, Map.of("requestId", UUID.randomUUID(), "question", "近7天读了几次"))).contains("3 次");
+        assertThat(performSse(token, Map.of("requestId", UUID.randomUUID(), "question", "累计读了几天"))).contains("1 天");
+        org.mockito.Mockito.verifyNoInteractions(chatModel);
+    }
+
+    @Test
+    void resumesBothAmbiguousTitlesInOrderAndRefusesChangedOrExpiredChoices() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(AgentReplay.GUIDED);
+        var login = registerReader();
+        long user = login.path("userId").asLong();
+        String token = login.path("token").asText();
+        seedBook(user, "甲");
+        long second = seedBook(user, "甲");
+        jdbc.update("UPDATE books SET author = '张三' WHERE id = ?", second);
+        seedBook(user, "乙");
+        long removed = seedBook(user, "乙");
+        var first = UUID.randomUUID();
+        Map<String, Object> payload = Map.of("requestId", first, "question", "比较《甲》和《乙》的离别");
+        assertThat(performSse(token, payload)).contains("CLARIFY", "张三", "\"choices\"").doesNotContain("file_hash");
+        long session = jdbc.queryForObject("SELECT id FROM chat_sessions WHERE user_id = ?", Long.class, user);
+        assertThat(librarySessions.conversation(user, session).messages().getLast().choices().getLast()).contains("张三");
+        assertThat(performSse(token, payload)).contains("\"choices\"");
+        Map<String, Object> choose = Map.of("sessionId", session, "requestId", UUID.randomUUID(),
+                "question", "第二个版本", "replyTo", first);
+        assertThat(performSse(token, choose)).contains("《乙》有多个版本");
+        assertThat(performSse(token, choose)).contains("《乙》有多个版本");
+        assertThat(performSse(token, Map.of("sessionId", session, "requestId", UUID.randomUUID(),
+                "question", "选第一本", "replyTo", first))).contains("event:error", "409");
+        jdbc.update("DELETE FROM books WHERE id = ?", removed);
+        assertThat(performSse(token, Map.of("sessionId", session, "requestId", UUID.randomUUID(),
+                "question", "选第一本"))).contains("版本已变化").doesNotContain("\"choices\"");
+        var last = UUID.randomUUID();
+        assertThat(performSse(token, Map.of("sessionId", session, "requestId", last,
+                "question", "比较《甲》和《乙》的离别"))).contains("CLARIFY");
+        jdbc.update("UPDATE chat_messages SET updated_at = now() - interval '16 minutes' WHERE request_id = ?", last);
+        assertThat(librarySessions.conversation(user, session).messages().getLast().choices()).isEmpty();
+        assertThat(performSse(token, Map.of("sessionId", session, "requestId", UUID.randomUUID(),
+                "question", "第二个", "replyTo", last))).contains("409");
+        var fresh = UUID.randomUUID();
+        assertThat(performSse(token, Map.of("sessionId", session, "requestId", fresh,
+                "question", "比较《甲》和《乙》的离别"))).contains("CLARIFY");
+        assertThat(performSse(token, Map.of("sessionId", session, "requestId", UUID.randomUUID(),
+                "question", "第二个", "replyTo", fresh,
+                "scope", Map.of("level", "LIBRARY", "allowExternalKnowledge", true)))).contains("409");
+        assertThat(performSse(token, Map.of("sessionId", session, "requestId", UUID.randomUUID(),
+                "question", "今天读了多久？"))).contains("direct-stats");
+        assertThat(performSse(token, Map.of("sessionId", session, "requestId", UUID.randomUUID(),
+                "question", "第二个", "replyTo", fresh))).contains("409");
+        org.mockito.Mockito.verifyNoInteractions(chatModel, embeddingClient);
+    }
+
+    @Test
     void replayAgentBaseline() throws Exception {
         float[] vector = new float[1536];
         vector[0] = 1f;
@@ -223,22 +298,9 @@ class ReadingAgentStreamIntegrationTest {
         when(embeddingClient.embed(any())).thenReturn(List.of(vector));
         JsonNode login = registerReader();
         long user = login.path("userId").asLong();
-        long a = seedBook(user, "夜间图书馆");
-        long b = seedBook(user, "慢读");
-        seedChunk(user, a, 0, 1, "夜间的书架", "BODY",
-                "管理员林舟说，书架并不替我们保存答案。人在夜里更容易承认自己不知道。");
-        seedChunk(user, a, 1, 2, "记忆的索引", "BODY",
-                "读者小满在书上写道：笔记的价值不是替记忆归档，而是给未来的自己留下一条可以重新进入的线索。");
-        seedChunk(user, a, 2, 2, "记忆的索引", "BODY", "书页间的暗号是银色钥匙。");
-        seedChunk(user, a, 3, 3, "合上书以后", "BODY", "合上书以后，林舟发现终章密语是紫色邮票。");
-        jdbc.update("UPDATE parse_jobs SET total_chunks = 4 WHERE book_id = ?", a);
-        seedChunk(user, b, 0, 1, "把速度放慢", "BODY", "真正有效的阅读节奏，往往来自重复。");
-        seedChunk(user, b, 1, 2, "页边空白", "BODY", "好的批注不必很长。");
-        seedChunk(user, b, 2, 3, "重复与回声", "BODY", "重读不是回到原点。");
-        jdbc.update("INSERT INTO reading_notes (user_id, book_id, quote, cfi) VALUES (?, ?, ?, ?)",
-                user, a, "我的摘录：笔记是一条线索。", "epubcfi(/6/2!/4/2:0)");
+        var books = new AgentCorpus(jdbc, json).seed(user);
 
-        new AgentReplay(json, chatModel, Map.of("A", a, "B", b))
+        new AgentReplay(json, chatModel, books)
                 .run(payload -> performSse(login.path("token").asText(), payload));
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM chat_message_citations
@@ -352,31 +414,12 @@ class ReadingAgentStreamIntegrationTest {
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
     }
 
-    private Long seedBook(Long ownerId, String title) {
-        String key = UUID.randomUUID().toString().replace("-", "");
-        Long bookId = jdbc.queryForObject("""
-                INSERT INTO books (user_id, title, original_filename, object_key, file_hash, file_size)
-                VALUES (?, ?, ?, ?, ?, 1024) RETURNING id
-                """, Long.class, ownerId, title, title + ".epub", "test/" + key + ".epub", key + key);
-        jdbc.update("""
-                INSERT INTO parse_jobs (user_id, book_id, status, total_chunks, embedding_model, pipeline_version)
-                VALUES (?, ?, 'READY', 3, ?, 'v1')
-                """, ownerId, bookId, MODEL);
-        return bookId;
+    private Long seedBook(Long user, String title) {
+        return new AgentCorpus(jdbc, json).seedBook(user, title);
     }
 
-    private Long seedChunk(Long ownerId, Long bookId, int chunkIndex, int spineIndex,
-                           String chapterTitle, String sectionRole, String content) throws Exception {
-        float[] vec = new float[1536];
-        vec[0] = 1f;
-        SourceAnchor anchor = new SourceAnchor(chapterTitle, spineIndex, chunkIndex,
-                content.substring(0, Math.min(20, content.length())));
-        return jdbc.queryForObject("""
-                INSERT INTO book_chunks
-                    (user_id, book_id, chunk_index, chapter_title, section_role, anchor_json, content, embedding, embedding_model)
-                VALUES (?, ?, ?, ?, ?, CAST(? AS jsonb), ?, CAST(? AS vector), ?)
-                RETURNING id
-                """, Long.class, ownerId, bookId, chunkIndex, chapterTitle, sectionRole,
-                json.writeValueAsString(anchor), content, json.writeValueAsString(vec), MODEL);
+    private Long seedChunk(Long user, Long book, int index, int spine, String title, String role, String text)
+            throws Exception {
+        return new AgentCorpus(jdbc, json).seedChunk(user, book, index, spine, title, role, text);
     }
 }

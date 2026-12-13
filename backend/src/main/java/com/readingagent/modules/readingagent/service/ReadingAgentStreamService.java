@@ -160,6 +160,8 @@ public class ReadingAgentStreamService {
                         turn.sessionId(),
                         request,
                         history,
+                        turn.questionId(),
+                        turn.reply(),
                         step -> {
                             traceRecorder.ifPresent(recorder -> recorder.recordStep(runId, userId, step));
                             if (isUserFacingStep(step.nodeName())) {
@@ -260,10 +262,10 @@ public class ReadingAgentStreamService {
                 throw new BusinessException(502, "The reading agent returned an empty answer");
             }
             var actions = execution.registry().actions();
-            store.complete(userId, turn, filtered.text(), filtered.cited(), actions);
             long durationMs = elapsedMs(runStart);
-            finishTrace(runId, userId, execution, "COMPLETED", durationMs, null);
             ReadingAgentResponseVO.TurnUsage turnUsage = resolveTurnUsage(userId, runId, execution.task(), durationMs);
+            store.complete(userId, turn, filtered.text(), filtered.cited(), actions, turnUsage, execution.pending());
+            finishTrace(runId, userId, execution, "COMPLETED", durationMs, null);
 
             stream.done(new ReadingAgentResponseVO(
                     turn.sessionId(),
@@ -273,13 +275,14 @@ public class ReadingAgentStreamService {
                     filtered.text(),
                     filtered.cited().stream().map(AssistantCitationVO::from).toList(),
                     actions,
-                    turnUsage));
+                    turnUsage, execution.pending() == null ? List.of() : execution.pending().choices()));
 
             if (execution.task() == TaskRouter.Task.DIRECT_STATS) return;
             if (execution.comparisonOutcome() != null && !"COMPLETE".equals(execution.comparisonOutcome())) return;
+            String original = turn.reply() == null ? question : turn.reply().question();
             if ("LIBRARY".equals(turn.sessionScope())) {
                 titleService.ifPresent(service -> service.scheduleAutoTitle(
-                        userId, turn.sessionId(), question, filtered.text()));
+                        userId, turn.sessionId(), original, filtered.text()));
             }
             if (scope.level() != ScopeLevel.SELECTION) {
                 memoryService.ifPresent(service -> {
@@ -294,7 +297,7 @@ public class ReadingAgentStreamService {
                             .distinct()
                             .toList();
                     service.scheduleConsolidation(userId, turn.sessionId(), HISTORY_MESSAGES,
-                            question, filtered.text(), bookIds, bookTitles);
+                            original, filtered.text(), bookIds, bookTitles);
                 });
             }
         } catch (Throwable exception) {

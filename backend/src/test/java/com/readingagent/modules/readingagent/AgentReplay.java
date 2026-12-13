@@ -32,8 +32,8 @@ final class AgentReplay {
     }
 
     private record Call(String tool, String book, String query) {}
-    private record Comparison(String outcome, Map<String, String> quotes, String answer) {}
-    private record Scenario(String id, ScopeLevel level, String hint, ScopeLevel previousLevel,
+    record Comparison(String outcome, Map<String, String> quotes, String answer) {}
+    record Scenario(String id, ScopeLevel level, String hint, ScopeLevel previousLevel,
                             String question, String selection, String history,
                             List<List<Call>> rounds, String answer, List<String> sources,
                             String missingBook, String forbidden, String reject, String action,
@@ -56,35 +56,33 @@ final class AgentReplay {
         this.books = books;
     }
 
+    static final Path INPUT = Path.of("../eval/agent/cases.jsonl");
+
+    static List<Scenario> scenarios(ObjectMapper json) throws Exception {
+        var scenarios = new ArrayList<Scenario>();
+        var reader = json.readerFor(Scenario.class).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        for (String line : Files.readAllLines(INPUT)) scenarios.add(reader.readValue(line));
+        assertThat(scenarios).hasSize(30).extracting(Scenario::id).doesNotHaveDuplicates();
+        return scenarios;
+    }
+
     void run(Exchange exchange) throws Exception {
         List<Result> results = new ArrayList<>();
-        Path input = Path.of("../eval/agent/cases.jsonl");
-        var reader = json.readerFor(Scenario.class).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
-        for (String line : Files.readAllLines(input)) {
-            Scenario scenario = reader.readValue(line);
+        for (var scenario : scenarios(json)) {
             try {
                 results.add(replay(scenario, exchange));
             } catch (Exception | AssertionError e) {
                 throw new AssertionError("Agent replay failed: " + scenario.id, e);
             }
         }
-        assertThat(results).hasSize(30).extracting(Result::id).doesNotHaveDuplicates();
         Path output = Path.of(GUIDED ? "target/agent-replay.json" : "target/agent-replay-legacy.json");
         json.writerWithDefaultPrettyPrinter().writeValue(output.toFile(), results);
     }
 
-    private Result replay(Scenario s, Exchange exchange) throws Exception {
+    static Map<String, Object> request(Scenario s, Map<String, Long> books) {
         Map<String, Object> payload = new HashMap<>();
         payload.put("requestId", UUID.randomUUID());
         payload.put("question", s.question);
-        if (s.history != null) {
-            // A real preceding turn, not a string injected directly into the prompt.
-            doAnswer(inv -> text(s.history)).when(model).call(any(Prompt.class));
-            String previous = exchange.send(Map.of("question", "后面发生了什么？", "requestId", UUID.randomUUID(),
-                    "scope", Map.of("bookId", books.get("A"), "level", s.previousLevel, "spineIndex", 3)));
-            assertThat(event(previous, "done").required("content").asText()).isEqualTo(s.history);
-            payload.put("sessionId", event(previous, "done").required("sessionId").asLong());
-        }
         Map<String, Object> scope = new HashMap<>();
         scope.put("level", s.level);
         if (s.level.requiresBook()) {
@@ -97,6 +95,19 @@ final class AgentReplay {
         }
         payload.put("scope", scope);
         if (s.hint != null) payload.put("intentHint", s.hint);
+        return payload;
+    }
+
+    private Result replay(Scenario s, Exchange exchange) throws Exception {
+        var payload = request(s, books);
+        if (s.history != null) {
+            // A real preceding turn, not a string injected directly into the prompt.
+            doAnswer(inv -> text(s.history)).when(model).call(any(Prompt.class));
+            String previous = exchange.send(Map.of("question", "后面发生了什么？", "requestId", UUID.randomUUID(),
+                    "scope", Map.of("bookId", books.get("A"), "level", s.previousLevel, "spineIndex", 3)));
+            assertThat(event(previous, "done").required("content").asText()).isEqualTo(s.history);
+            payload.put("sessionId", event(previous, "done").required("sessionId").asLong());
+        }
 
         Script script = new Script(s);
         doAnswer(inv -> script.decide(inv.getArgument(0))).when(model).call(any(Prompt.class));

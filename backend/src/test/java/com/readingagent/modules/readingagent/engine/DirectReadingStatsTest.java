@@ -7,8 +7,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.readingagent.modules.reading.model.vo.DailyReadingVO;
-import com.readingagent.modules.reading.model.vo.ReadingStatsVO;
+import com.readingagent.modules.reading.model.vo.ReadingTotalsVO;
+import com.readingagent.modules.readingagent.task.DirectStatsRequest.Metric;
 import com.readingagent.modules.reading.service.ReadingService;
 import com.readingagent.modules.readingagent.context.GranularContextAssembler;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
@@ -33,7 +33,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 class DirectReadingStatsTest {
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
-    private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-13T10:00:00Z"), ZoneOffset.UTC);
+    private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-12T16:01:00Z"), ZoneOffset.UTC);
 
     private ResolvedScope libraryScope() {
         return new ResolvedScope(7L, ScopeLevel.LIBRARY, null, null, null, false, null,
@@ -51,11 +51,17 @@ class DirectReadingStatsTest {
 
     @Test
     void parsesPureStatsQuestionsAndRejectsAdvisoryPlanAndBookQueries() {
-        assertThat(DirectStatsRequest.parse("我今天读了几分钟？")).contains(new DirectStatsRequest(Period.TODAY));
-        assertThat(DirectStatsRequest.parse("今日阅读时长是多少")).contains(new DirectStatsRequest(Period.TODAY));
-        assertThat(DirectStatsRequest.parse("我这周读了多久")).contains(new DirectStatsRequest(Period.WEEK));
-        assertThat(DirectStatsRequest.parse("本月阅读时长")).contains(new DirectStatsRequest(Period.MONTH));
-        assertThat(DirectStatsRequest.parse("我一共读了多少小时")).contains(new DirectStatsRequest(Period.TOTAL));
+        assertThat(DirectStatsRequest.parse("我今天读了几分钟？")).contains(new DirectStatsRequest(Period.TODAY, Metric.DURATION));
+        assertThat(DirectStatsRequest.parse("今日阅读时长是多少")).contains(new DirectStatsRequest(Period.TODAY, Metric.DURATION));
+        assertThat(DirectStatsRequest.parse("我这周读了多久")).contains(new DirectStatsRequest(Period.WEEK, Metric.DURATION));
+        assertThat(DirectStatsRequest.parse("本月阅读时长")).contains(new DirectStatsRequest(Period.MONTH, Metric.DURATION));
+        assertThat(DirectStatsRequest.parse("我一共读了多少小时")).contains(new DirectStatsRequest(Period.TOTAL, Metric.DURATION));
+        assertThat(DirectStatsRequest.parse("昨天读了多少本书？")).contains(new DirectStatsRequest(Period.YESTERDAY, Metric.BOOKS));
+        assertThat(DirectStatsRequest.parse("近30天读了几次")).contains(new DirectStatsRequest(Period.LAST_30, Metric.SESSIONS));
+        assertThat(DirectStatsRequest.parse("最近七天读了几天")).contains(new DirectStatsRequest(Period.LAST_7, Metric.ACTIVE_DAYS));
+        for (String q : List.of("今天读了多少页？", "今天和昨天读了多久？", "本周读了几次，多久？", "今天读了多少字")) {
+            assertThat(DirectStatsRequest.parse(q)).isEmpty();
+        }
 
         // Must never misclassify advice, plans, book names, or reviews as pure stats.
         assertThat(DirectStatsRequest.parse("今天读多久合适？")).isEmpty();
@@ -80,11 +86,7 @@ class DirectReadingStatsTest {
     @Test
     void executesDirectStatsWithZeroLlmCallsInReaderTimeZone() {
         ReadingService readingService = mock(ReadingService.class);
-        when(readingService.getStats(SHANGHAI)).thenReturn(new ReadingStatsVO(4500L, 1500L, 6L));
-        when(readingService.getHeatmap(14, SHANGHAI)).thenReturn(List.of(
-                new DailyReadingVO(LocalDate.of(2026, 12, 6), 3000L), // previous Sunday (excluded)
-                new DailyReadingVO(LocalDate.of(2026, 12, 7), 1800L), // Monday
-                new DailyReadingVO(LocalDate.of(2026, 12, 13), 1500L))); // Sunday (today)
+        when(readingService.getTotals(any(), any())).thenReturn(new ReadingTotalsVO(1500, 6, 2, 3));
 
         DirectReadingStats directStats = new DirectReadingStats(readingService, FIXED_CLOCK);
         ReadingAgentEngine engine = new ReadingAgentEngine(
@@ -107,11 +109,19 @@ class DirectReadingStatsTest {
         assertThat(todayRes.decisionRounds()).isZero();
         assertThat(todayRes.toolCalls()).isOne();
         String todayText = String.join("", todayRes.tokenStream().collectList().block());
-        assertThat(todayText).contains("Asia/Shanghai").contains("25 分钟").contains("1 小时 15 分钟");
-
-        var weekRes = engine.execute(libraryScope(), 1L, req("我这周读了多久"), List.of(), null);
-        String weekText = String.join("", weekRes.tokenStream().collectList().block());
-        assertThat(weekText).contains("55 分钟").contains("活跃 2 天");
-        verify(readingService).getHeatmap(14, SHANGHAI);
+        assertThat(todayText).contains("Asia/Shanghai", "25 分钟");
+        LocalDate today = LocalDate.of(2026, 12, 13);
+        verify(readingService).getTotals(today, today);
+        for (var pair : List.of(List.of("我这周读了几次", "6 次"), List.of("本月阅读了几天", "2 天"),
+                List.of("昨天读了多少本书", "3 本"), List.of("最近7天读了多久", "25 分钟"),
+                List.of("近30天阅读时长", "25 分钟"))) {
+            var result = engine.execute(libraryScope(), 1L, req(pair.getFirst()), List.of(), null);
+            assertThat(result.tokenStream().blockFirst()).contains(pair.getLast());
+        }
+        verify(readingService, org.mockito.Mockito.times(2)).getTotals(today.minusDays(6), today);
+        verify(readingService).getTotals(today.minusDays(29), today);
+        verify(readingService).getTotals(today.withDayOfMonth(1), today);
+        verify(readingService).getTotals(today.minusDays(1), today.minusDays(1));
+        assertThat(Period.WEEK.start(today.plusDays(1))).isEqualTo(today.plusDays(1));
     }
 }
