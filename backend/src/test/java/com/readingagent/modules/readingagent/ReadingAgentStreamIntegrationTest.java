@@ -9,6 +9,7 @@ import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ReadingScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
 import io.jsonwebtoken.Jwts;
+import java.nio.charset.StandardCharsets;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
@@ -55,7 +56,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * live CitationFilter stripping of forged citations, V27 message scope metadata persistence, and
  * idempotent requestId replay.
  */
-@SpringBootTest
+@SpringBootTest(properties = "ai.rate-limit.max-requests-per-minute=50")
 @AutoConfigureMockMvc
 @Testcontainers
 class ReadingAgentStreamIntegrationTest {
@@ -100,8 +101,7 @@ class ReadingAgentStreamIntegrationTest {
         assertThat(engine.resolveScope(userId, mixed, ZoneOffset.UTC).bookNotes()).isNull();
     }
 
-    @Test
-    void streamsSpoilerSafeSelectionAnswerPersistsScopeMetadataAndReplaysIdempotently() throws Exception {
+    private JsonNode registerReader() throws Exception {
         String username = "agent_" + UUID.randomUUID().toString().substring(0, 8);
         mvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -112,7 +112,37 @@ class ReadingAgentStreamIntegrationTest {
                         .content(json.writeValueAsString(Map.of("username", username, "password", "password123"))))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        JsonNode loginData = json.readTree(loginBody).path("data");
+        return json.readTree(loginBody).path("data");
+    }
+
+    @Test
+    void replayAgentBaseline() throws Exception {
+        JsonNode login = registerReader();
+        long user = login.path("userId").asLong();
+        long a = seedBook(user, "夜间图书馆");
+        long b = seedBook(user, "慢读");
+        seedChunk(user, a, 0, 1, "夜间的书架", "BODY",
+                "管理员林舟说，书架并不替我们保存答案。人在夜里更容易承认自己不知道。");
+        seedChunk(user, a, 1, 2, "记忆的索引", "BODY",
+                "读者小满在书上写道：笔记的价值不是替记忆归档，而是给未来的自己留下一条可以重新进入的线索。");
+        seedChunk(user, a, 2, 2, "记忆的索引", "BODY", "书页间的暗号是银色钥匙。");
+        seedChunk(user, a, 3, 3, "合上书以后", "BODY", "合上书以后，林舟发现终章密语是紫色邮票。");
+        jdbc.update("UPDATE parse_jobs SET total_chunks = 4 WHERE book_id = ?", a);
+        seedChunk(user, b, 0, 1, "把速度放慢", "BODY", "真正有效的阅读节奏，往往来自重复。");
+        seedChunk(user, b, 1, 2, "页边空白", "BODY", "好的批注不必很长。");
+        seedChunk(user, b, 2, 3, "重复与回声", "BODY", "重读不是回到原点。");
+        jdbc.update("INSERT INTO reading_notes (user_id, book_id, quote, cfi) VALUES (?, ?, ?, ?)",
+                user, a, "我的摘录：笔记是一条线索。", "epubcfi(/6/2!/4/2:0)");
+
+        new AgentReplay(json, chatModel, Map.of("A", a, "B", b))
+                .run(payload -> performSse(login.path("token").asText(), payload));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM reading_reflections WHERE user_id = ?",
+                Integer.class, user)).isZero();
+    }
+
+    @Test
+    void streamsSpoilerSafeSelectionAnswerPersistsScopeMetadataAndReplaysIdempotently() throws Exception {
+        JsonNode loginData = registerReader();
         long userId = loginData.path("userId").asLong();
         String token = loginData.path("token").asText();
 
@@ -206,7 +236,7 @@ class ReadingAgentStreamIntegrationTest {
         started.getAsyncResult(15000);
         return mvc.perform(asyncDispatch(started))
                 .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
     }
 
     private Long seedBook(Long ownerId, String title) {
