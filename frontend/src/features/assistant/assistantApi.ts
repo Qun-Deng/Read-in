@@ -1,12 +1,8 @@
 import type { RouteLocationRaw } from 'vue-router'
 
 import { apiRequest } from '@/shared/api/http'
-import { postEventStream } from '@/shared/api/eventStream'
-import { readerTimeZone } from '@/features/stats/statsApi'
 
 export type CitationType = 'NOTE' | 'REFLECTION' | 'PASSAGE'
-
-export type AssistantMode = 'AUTO' | 'FACT_QA' | 'IDEA_SYNTHESIS' | 'SOCRATIC_DIALOGUE' | 'PLAN_COACH'
 
 export interface AssistantStep {
   node: string
@@ -30,14 +26,6 @@ export function traceStepsToAgentSteps(steps?: AgentTraceStep[]): AssistantStep[
     summary: step.summary,
     durationMs: step.durationMs,
   }))
-}
-
-export interface AssistantContextEvent {
-  toolCalls: number
-  evidence: number
-  mode?: AssistantMode
-  modeLabel?: string
-  reflectionRounds?: number
 }
 
 export function citationBasisLabel(citations: readonly unknown[], hasExternalSource = false): string {
@@ -112,14 +100,6 @@ export interface AssistantConversation {
   messages: AssistantMessage[]
 }
 
-export interface AssistantAnswer {
-  sessionId: number
-  requestId: string
-  answer: string
-  citations: AssistantCitation[]
-  actions: AssistantAction[]
-}
-
 export function listAssistantSessions(): Promise<AssistantSession[]> {
   return apiRequest({ method: 'GET', url: '/assistant/sessions' })
 }
@@ -148,34 +128,6 @@ export function sessionDisplayTitle(session: Pick<AssistantSession, 'title' | 'p
   if (custom) return custom
   const preview = session.preview?.replace(/\s+/g, ' ').trim()
   return preview || '未命名对话'
-}
-
-export function askAssistant(
-  request: { sessionId?: number; requestId: string; question: string; mode?: AssistantMode },
-  signal: AbortSignal,
-  handlers: {
-    onMeta: (meta: { sessionId: number; requestId: string }) => void
-    onStep?: (step: AssistantStep) => void
-    onContext: (context: AssistantContextEvent) => void
-    onText: (text: string) => void
-  },
-): Promise<AssistantAnswer> {
-  const tz = readerTimeZone()
-  const payload = request.mode && request.mode !== 'AUTO'
-    ? request
-    : { sessionId: request.sessionId, requestId: request.requestId, question: request.question }
-  return postEventStream<AssistantAnswer>(
-    '/assistant/stream',
-    payload,
-    { signal, params: tz ? { tz } : undefined, interruptedMessage: '伴读助手的回答意外中断', timeout: 120_000 },
-    (event, data) => {
-      if (event === 'meta') handlers.onMeta(data)
-      if (event === 'step') handlers.onStep?.(data)
-      if (event === 'context') handlers.onContext(data)
-      if (event === 'token') handlers.onText(data.text)
-      return event === 'done' ? data : undefined
-    },
-  )
 }
 
 export const CITATION_TYPE_LABELS: Record<CitationType, string> = {
