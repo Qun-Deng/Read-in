@@ -78,6 +78,8 @@ class ReadingAgentStreamIntegrationTest {
     @DynamicPropertySource
     static void jwtProperties(DynamicPropertyRegistry registry) {
         registry.add("jwt.secret", () -> Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()));
+        registry.add("readingagent.routes.explain-selection", () -> AgentReplay.GUIDED);
+        registry.add("readingagent.routes.entity-recall", () -> AgentReplay.GUIDED);
     }
 
     @Autowired MockMvc mvc;
@@ -174,6 +176,11 @@ class ReadingAgentStreamIntegrationTest {
 
     @Test
     void replayAgentBaseline() throws Exception {
+        float[] vector = new float[1536];
+        vector[0] = 1f;
+        when(embeddingClient.modelName()).thenReturn(MODEL);
+        when(embeddingClient.dimensions()).thenReturn(vector.length);
+        when(embeddingClient.embed(any())).thenReturn(List.of(vector));
         JsonNode login = registerReader();
         long user = login.path("userId").asLong();
         long a = seedBook(user, "夜间图书馆");
@@ -238,7 +245,7 @@ class ReadingAgentStreamIntegrationTest {
         Map<String, Object> payload = Map.of(
                 "requestId", requestId.toString(),
                 "question", "萨拉玛诺是谁？",
-                "intentHint", "WHO_IS_THIS",
+                "intentHint", "SELECTION_QA",
                 "scope", Map.of(
                         "level", "SELECTION",
                         "bookId", bookId,

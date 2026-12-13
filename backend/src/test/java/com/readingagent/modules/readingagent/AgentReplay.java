@@ -26,6 +26,7 @@ import static org.mockito.Mockito.doAnswer;
 
 /** Script only the model. The HTTP endpoint, SQL tools, scope, hydration and citations are real. */
 final class AgentReplay {
+    static final boolean GUIDED = Boolean.parseBoolean(System.getProperty("eval.agent.guided", "true"));
     interface Exchange {
         String send(Map<String, Object> request) throws Exception;
     }
@@ -34,14 +35,15 @@ final class AgentReplay {
     private record Scenario(String id, ScopeLevel level, String hint, ScopeLevel previousLevel,
                             String question, String selection, String history,
                             List<List<Call>> rounds, String answer, List<String> sources,
-                            String missingBook, String forbidden, String reject, String action) {
+                            String missingBook, String forbidden, String reject, String action,
+                            String task, String rewrite, String template) {
         Scenario {
             rounds = rounds == null ? List.of() : rounds;
             sources = sources == null ? List.of() : sources;
         }
     }
-    private record Result(String id, int calls, int streams, int toolCalls, int evidence,
-                          int hydrated, int evidenceTokens, long firstModelTextMs, long elapsedMs) {}
+    private record Result(String id, String task, int calls, int streams, int toolCalls, int evidence,
+                          int hydrated, int evidenceTokens, Long firstModelTextMs, long elapsedMs) {}
 
     private final ObjectMapper json;
     private final ChatModel model;
@@ -66,7 +68,7 @@ final class AgentReplay {
             }
         }
         assertThat(results).hasSize(30).extracting(Result::id).doesNotHaveDuplicates();
-        Path output = Path.of("target/agent-replay.json");
+        Path output = Path.of(GUIDED ? "target/agent-replay.json" : "target/agent-replay-legacy.json");
         json.writerWithDefaultPrettyPrinter().writeValue(output.toFile(), results);
     }
 
@@ -106,13 +108,26 @@ final class AgentReplay {
         String content = done.required("content").asText();
         assertThat(content).isNotBlank();
         assertThat(event(body, "token").required("text").asText()).isNotEmpty();
-        assertThat(script.firstText.get()).isGreaterThanOrEqualTo(start);
+        String task = GUIDED && s.task != null ? s.task : "LEGACY";
+        assertThat(context.required("task").asText()).isEqualTo(task);
+        if (!task.equals("LEGACY")) {
+            assertThat(script.calls).isEqualTo(s.rewrite == null ? 0 : 1);
+            assertThat(script.streams).isEqualTo(s.template == null ? 1 : 0);
+        }
+        if (GUIDED && s.template != null) {
+            assertThat(content).contains(s.template);
+            assertThat(done.required("citations").size()).isZero();
+        } else {
+            assertThat(script.firstText.get()).isGreaterThanOrEqualTo(start);
+        }
         assertThat(script.calls).isLessThanOrEqualTo(3);
         assertThat(script.streams).isLessThanOrEqualTo(1);
         assertThat(context.required("decisionRounds").asInt()).isEqualTo(script.calls);
         int tools = context.required("toolCalls").asInt();
         assertThat(tools).isEqualTo(s.rounds.stream().mapToInt(List::size).sum());
-        if (s.selection != null) assertThat(script.prompts.toString()).contains(s.selection);
+        if (s.selection != null && script.calls + script.streams > 0) {
+            assertThat(script.prompts.toString()).contains(s.selection);
+        }
         List<String> excerpts = new ArrayList<>();
         for (JsonNode citation : done.required("citations")) {
             excerpts.add(citation.required("excerpt").asText());
@@ -138,9 +153,9 @@ final class AgentReplay {
                 assertThat("[" + citation.required("label").asText() + "]").isNotEqualTo(s.reject);
             }
         }
-        return new Result(s.id, script.calls, script.streams, tools, context.required("evidence").asInt(),
+        return new Result(s.id, task, script.calls, script.streams, tools, context.required("evidence").asInt(),
                 context.required("hydratedEvidence").asInt(), context.required("evidenceTokens").asInt(),
-                (script.firstText.get() - start) / 1_000_000, elapsed);
+                script.firstText.get() == 0 ? null : (script.firstText.get() - start) / 1_000_000, elapsed);
     }
 
     private final class Script {
@@ -157,6 +172,7 @@ final class AgentReplay {
         ChatResponse decide(Prompt prompt) throws Exception {
             prompts.append(prompt.getInstructions());
             int round = calls++;
+            if (GUIDED && scenario.rewrite != null) return text(scenario.rewrite);
             if (round >= scenario.rounds.size()) {
                 if (scenario.rounds.isEmpty()) firstText.compareAndSet(0, System.nanoTime());
                 return text(scenario.rounds.isEmpty() ? scenario.answer : "done");
