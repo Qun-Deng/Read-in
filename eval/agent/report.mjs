@@ -99,12 +99,15 @@ function summarize({ header: h, rows, reviews }) {
   ].filter(Boolean).join(', '))
   if (!all) details.push('- 未执行：' + h.ids.slice(rows.length).join(', '))
   const models = [...new Set(events.map(e => e.phase + ':' + e.provider + '/' + e.model))]
-  const background = new Set(['TITLE', 'MEMORY', 'DIGEST', 'PROFILE', 'GRAPH', 'ECHO'])
+  // The outline tool waits for DIGEST; it is not an async title/memory job in this harness.
+  const background = new Set(['TITLE', 'MEMORY', 'PROFILE', 'GRAPH', 'ECHO'])
+  const digests = events.filter(e => e.phase === 'DIGEST')
   const subtotal = group => group.length + ' 次' + (live && priced
     ? '，' + dollars(group.reduce((n, e) => n + e.usd, 0)) : '')
   const lines = ['### ' + h.arm, '', '实际阶段与模型：' + (models.join('，') || '无'), '',
     '前台：' + subtotal(events.filter(e => !background.has(e.phase))) +
       '；后台：' + subtotal(events.filter(e => background.has(e.phase))) + '。', '',
+    '前台中按需生成章节摘要（DIGEST）：' + subtotal(digests) + '。', '',
     '网关失败或取消：' + count(events, e => e.status !== 'SUCCESS') + '；用量未知：' +
       count(events, e => e.source === 'UNKNOWN') + '。', '',
     '| 题型 | 完成 | 任务成功 | 首字 ms P50/P95 | 工具次数 | 网关调用 |', '|---|---|---|---|---|---|']

@@ -2,6 +2,8 @@
 
 核对日期：2026-12-13，代码基准：`main@bffe00c`（PR #98）。编号对应 [改进路线与验收标准](improvement-roadmap.md)。本文是实现快照，不改变默认配置。**已实现、正在启用、已通过脚本验证、已证明真实效果是四个不同判断。**
 
+**后续进展**：01、02 已有 [真实 A/B 与已读边界修复记录](../eval/results/agent-live-v1.md)。下文保留修复前的开关与缺口，便于对照。
+
 ## 先回答四个容易重复建设的问题
 
 | 能力 | 已经有的实现 | 不应据此推断 |
@@ -94,6 +96,15 @@
 
 - **已有**：[运行轨迹](../backend/src/main/java/com/readingagent/modules/agent/graph/AgentTraceRecorder.java)、[用量账本](../backend/src/main/java/com/readingagent/modules/ai/gateway/AiUsageLedger.java)、[预算检查](../backend/src/main/java/com/readingagent/modules/ai/gateway/AiBudgetGuard.java)、[CI](../.github/workflows/ci.yml) 和 [演示脚本](../infra/demo/seed-demo.ps1)。尚未找到可复现的分档容量报告。
 - **下一步**：在隔离环境用固定延迟模型逐级增加并发，覆盖慢客户端、取消、故障恢复、网关并发预算与连接池回收；另做有费用上限的真实端到端采样。保留原始计数、负载、错误和版本，区分模型耗时、首字与完整响应。演示选 04 的补查、02 的拒答和 05 的断流恢复。
+
+## 01、02 之后哪些实现值得剪枝
+
+| 位置 | 判断 | 处理边界 |
+|---|---|---|
+| 选区尾部与位置解析 | 此轮已收敛：专用和通用都从同一安全范围取值；移除仅专用分支调用的后文清理和前端整章正文兜底 | 保留显式整本阅读；旧 `resolveMaxChunkIndex` 的章内比例算法仅剩测试引用，后续确认无其他消费者再移入进度估算或删除，不能用它替代已读授权 |
+| 模型上下文中的画像 | [画像建议](../backend/src/main/java/com/readingagent/modules/profile/advisor/UserProfileAdvisor.java) 构建并计算完整画像引用的 Token，但当前通用引擎只取固定的 `systemGuidance()` | 优先省掉这次无效的查库和装配；不把整份画像反向塞进受保护请求。画像页面、其他调用方与记忆存储不删 |
+| 旧书架 SSE | [AssistantStreamService](../backend/src/main/java/com/readingagent/modules/assistant/service/AssistantStreamService.java) 保留旧 API 兼容，当前网页使用统一入口 | 先核对外部调用量和兼容承诺，再考虑适配或下线；不要删除统一引擎的通用循环、共享工具或会话查询 |
+| 额外分类模型和跨书评估 | 选区解释可跳过规划；两书缺侧时评估器能避免无依据比较 | 不给所有问题额外增加分类 Chat；保留按需补查、预算、引用核验和用户确认 |
 
 ## 本次验证与复现
 

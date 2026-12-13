@@ -29,6 +29,15 @@ test('uses all case costs, including unsuccessful tasks and background work', ()
   assert.match(report([data]), /\$0\.100000 \| —/)
 })
 
+test('distinguishes synchronous outline work from disabled background jobs', () => {
+  const data = batch()
+  data.header.background = false
+  for (const row of data.rows) row.events[1].phase = 'DIGEST'
+  const md = report([data])
+  assert.match(md, /前台：4 次，\$0\.100000；后台：0 次/)
+  assert.match(md, /DIGEST）：2 次，\$0\.040000/)
+})
+
 test('does not score missing reviews, incomplete usage, offline runs or boundary violations as success', () => {
   const data = batch()
   data.reviews[1].success = null
