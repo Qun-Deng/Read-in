@@ -32,17 +32,18 @@ final class AgentReplay {
     }
 
     private record Call(String tool, String book, String query) {}
+    private record Comparison(String outcome, Map<String, String> quotes, String answer) {}
     private record Scenario(String id, ScopeLevel level, String hint, ScopeLevel previousLevel,
                             String question, String selection, String history,
                             List<List<Call>> rounds, String answer, List<String> sources,
                             String missingBook, String forbidden, String reject, String action,
-                            String task, String rewrite, String template) {
+                            String task, String rewrite, String template, Comparison comparison) {
         Scenario {
             rounds = rounds == null ? List.of() : rounds;
             sources = sources == null ? List.of() : sources;
         }
     }
-    private record Result(String id, String task, int calls, int streams, int toolCalls, int evidence,
+    private record Result(String id, String task, String outcome, int calls, int streams, int toolCalls, int evidence,
                           int hydrated, int evidenceTokens, Long firstModelTextMs, long elapsedMs) {}
 
     private final ObjectMapper json;
@@ -110,7 +111,14 @@ final class AgentReplay {
         assertThat(event(body, "token").required("text").asText()).isNotEmpty();
         String task = GUIDED && s.task != null ? s.task : "LEGACY";
         assertThat(context.required("task").asText()).isEqualTo(task);
-        if (!task.equals("LEGACY")) {
+        boolean comparison = task.equals("CROSS_BOOK_COMPARE");
+        if (comparison) {
+            assertThat(context.required("comparisonOutcome").asText()).isEqualTo(s.comparison.outcome);
+            assertThat(script.calls).isOne();
+            boolean complete = "COMPLETE".equals(s.comparison.outcome);
+            assertThat(script.streams).isEqualTo(complete ? 1 : 0);
+            if (!complete) assertThat(content).contains("不能据此比较");
+        } else if (!task.equals("LEGACY")) {
             assertThat(script.prompts.toString()).doesNotContain("选区后的未读标记");
             assertThat(script.calls).isEqualTo(s.rewrite == null ? 0 : 1);
             assertThat(script.streams).isEqualTo(s.template == null ? 1 : 0);
@@ -118,14 +126,15 @@ final class AgentReplay {
         if (GUIDED && s.template != null) {
             assertThat(content).contains(s.template);
             assertThat(done.required("citations").size()).isZero();
-        } else {
+        } else if (!comparison || script.streams > 0) {
             assertThat(script.firstText.get()).isGreaterThanOrEqualTo(start);
         }
         assertThat(script.calls).isLessThanOrEqualTo(3);
         assertThat(script.streams).isLessThanOrEqualTo(1);
         assertThat(context.required("decisionRounds").asInt()).isEqualTo(script.calls);
         int tools = context.required("toolCalls").asInt();
-        assertThat(tools).isEqualTo(s.rounds.stream().mapToInt(List::size).sum());
+        int originalTools = s.rounds.stream().mapToInt(List::size).sum();
+        assertThat(tools).isEqualTo(comparison ? (s.comparison.quotes.containsKey("A_NOTE") ? 4 : 2) : originalTools);
         if (s.selection != null && script.calls + script.streams > 0) {
             assertThat(script.prompts.toString()).contains(s.selection);
         }
@@ -154,7 +163,8 @@ final class AgentReplay {
                 assertThat("[" + citation.required("label").asText() + "]").isNotEqualTo(s.reject);
             }
         }
-        return new Result(s.id, task, script.calls, script.streams, tools, context.required("evidence").asInt(),
+        return new Result(s.id, task, context.path("comparisonOutcome").asText(null),
+                script.calls, script.streams, tools, context.required("evidence").asInt(),
                 context.required("hydratedEvidence").asInt(), context.required("evidenceTokens").asInt(),
                 script.firstText.get() == 0 ? null : (script.firstText.get() - start) / 1_000_000, elapsed);
     }
@@ -173,6 +183,21 @@ final class AgentReplay {
         ChatResponse decide(Prompt prompt) throws Exception {
             prompts.append(prompt.getInstructions());
             int round = calls++;
+            if (GUIDED && scenario.comparison != null) {
+                List<Map<String, String>> support = new ArrayList<>();
+                for (var batch : json.readTree(prompt.getUserMessage().getText()).required("batches")) {
+                    String need = batch.required("need").asText();
+                    String quote = scenario.comparison.quotes.get(need);
+                    if (quote == null) continue;
+                    for (var candidate : batch.required("candidates")) {
+                        if (candidate.required("text").asText().contains(quote)) {
+                            support.add(Map.of("need", need, "id", candidate.required("id").asText(), "quote", quote));
+                            break;
+                        }
+                    }
+                }
+                return text(json.writeValueAsString(Map.of("support", support, "retry", List.of())));
+            }
             if (GUIDED && scenario.rewrite != null) return text(scenario.rewrite);
             if (round >= scenario.rounds.size()) {
                 if (scenario.rounds.isEmpty()) firstText.compareAndSet(0, System.nanoTime());
@@ -200,8 +225,10 @@ final class AgentReplay {
             prompts.append(prompt.getInstructions());
             streams++;
             // Split a citation across model chunks to exercise the incremental filter.
-            int split = scenario.answer.lastIndexOf('[') + 1;
-            return Flux.just(scenario.answer.substring(0, split), scenario.answer.substring(split))
+            String answer = GUIDED && scenario.comparison != null && scenario.comparison.answer != null
+                    ? scenario.comparison.answer : scenario.answer;
+            int split = answer.lastIndexOf('[') + 1;
+            return Flux.just(answer.substring(0, split), answer.substring(split))
                     .filter(part -> !part.isEmpty())
                     .doOnNext(part -> firstText.compareAndSet(0, System.nanoTime()))
                     .map(AgentReplay::text);

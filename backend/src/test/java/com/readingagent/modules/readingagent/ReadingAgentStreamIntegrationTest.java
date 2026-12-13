@@ -83,6 +83,7 @@ class ReadingAgentStreamIntegrationTest {
         registry.add("jwt.secret", () -> Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()));
         registry.add("readingagent.routes.explain-selection", () -> AgentReplay.GUIDED);
         registry.add("readingagent.routes.entity-recall", () -> AgentReplay.GUIDED);
+        registry.add("readingagent.routes.cross-book-compare", () -> AgentReplay.GUIDED);
     }
 
     @Autowired MockMvc mvc;
