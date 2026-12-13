@@ -17,11 +17,13 @@ final class RunBudget {
         this.deadline = deadline;
         remainingTools = switch (task) {
             case EXPLAIN_SELECTION -> 0;
+            case DIRECT_STATS -> 1;
             case ENTITY_RECALL -> Math.min(2, tools);
             case CROSS_BOOK_COMPARE -> Math.min(6, tools);
             case LEGACY -> tools;
         };
         remainingChat = switch (task) {
+            case DIRECT_STATS -> 0;
             case EXPLAIN_SELECTION -> 1;
             case ENTITY_RECALL -> 2;
             case CROSS_BOOK_COMPARE -> Math.min(2, decisions) + 1;

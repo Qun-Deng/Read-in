@@ -115,6 +115,24 @@ public class ReadingAgentEngine {
     private final TaskRouter router;
     private final EntityRecall entityRecall;
     private final CrossBookComparison comparison;
+    private final DirectReadingStats directStats;
+
+    public ReadingAgentEngine(
+            Optional<ChatModel> chatModel,
+            ScopeAwareToolBinder toolBinder,
+            GranularContextAssembler contextAssembler,
+            ReadingPositionResolver positionResolver,
+            JdbcTemplate jdbc,
+            Optional<UserProfileAdvisor> profileAdvisor,
+            Optional<MemoryService> memoryService,
+            TaskRouter router,
+            EntityRecall entityRecall,
+            CrossBookComparison comparison,
+            int maxDecisionRounds,
+            int maxToolCalls) {
+        this(chatModel, toolBinder, contextAssembler, positionResolver, jdbc, profileAdvisor, memoryService,
+                router, entityRecall, comparison, Optional.empty(), maxDecisionRounds, maxToolCalls);
+    }
 
     @Autowired
     public ReadingAgentEngine(
@@ -128,6 +146,7 @@ public class ReadingAgentEngine {
             TaskRouter router,
             EntityRecall entityRecall,
             CrossBookComparison comparison,
+            Optional<DirectReadingStats> directStats,
             @Value("${readingagent.max-decision-rounds:3}") int maxDecisionRounds,
             @Value("${readingagent.max-tool-calls:6}") int maxToolCalls) {
         this.chatModel = chatModel == null ? Optional.empty() : chatModel;
@@ -142,6 +161,7 @@ public class ReadingAgentEngine {
         this.router = router;
         this.entityRecall = entityRecall;
         this.comparison = comparison;
+        this.directStats = directStats == null ? null : directStats.orElse(null);
     }
 
     public ResolvedScope resolveScope(long userId, ReadingAgentRequest request, ZoneId zoneId) {
@@ -210,13 +230,27 @@ public class ReadingAgentEngine {
         RunBudget budget = new RunBudget(task, maxDecisionRounds, maxToolCalls, cancelled, deadline);
         budget.checkActive();
         RunState run = new RunState(scope, task, budget, listener);
+        if (task == Task.DIRECT_STATS && directStats != null && directStats.isAvailable()) {
+            return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()),
+                    () -> executeDirectStats(run, request));
+        }
         ChatModel model = chatModel
                 .orElseThrow(() -> new BusinessException(503, "Language model is not configured"));
         return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()), () -> switch (task) {
             case CROSS_BOOK_COMPARE -> executeComparison(run, request, model);
-            case LEGACY -> executeLegacy(run, sessionId, request, history, model);
+            case LEGACY, DIRECT_STATS -> executeLegacy(run, sessionId, request, history, model);
             case ENTITY_RECALL, EXPLAIN_SELECTION -> executeSelection(run, request, model);
         });
+    }
+
+    private ExecutionResult executeDirectStats(RunState run, ReadingAgentRequest request) {
+        run.step(NODE_RESOLVE_SCOPE, "阅读统计直答", 0);
+        String reply = directStats.answer(run, request.question());
+        PromptEnvelope envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
+                List.of(), run.registry, null, null, null, List.of());
+        run.step(NODE_HYDRATE_CONTEXT, "统计结果直出（0 次模型调用）", 0);
+        run.budget.checkActive();
+        return result(run, envelope, Flux.just(reply));
     }
 
     private ExecutionResult executeComparison(RunState run, ReadingAgentRequest request, ChatModel model) {
