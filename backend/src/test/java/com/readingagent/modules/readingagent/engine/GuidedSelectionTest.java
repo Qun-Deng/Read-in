@@ -36,7 +36,7 @@ class GuidedSelectionTest {
     private final ChatModel model = mock(ChatModel.class);
     private final EntityRecall recall = new EntityRecall(rag);
     private final AtomicBoolean cancelled = new AtomicBoolean();
-    private final TaskRouter router = new TaskRouter(true, true);
+    private final TaskRouter router = new TaskRouter(true, true, true);
 
     private ResolvedScope scope(String name, Integer max) {
         return new ResolvedScope(1L, ScopeLevel.SELECTION, 10L, "测试", 3, true, max,
@@ -59,8 +59,8 @@ class GuidedSelectionTest {
         var explain = request("请结合前后文，解释「林舟」这段话的含义及其在当前章节中的作用。", "EXPLAIN_SELECTION");
         assertThat(router.route(scope, who)).isEqualTo(Task.ENTITY_RECALL);
         assertThat(router.route(scope, explain)).isEqualTo(Task.EXPLAIN_SELECTION);
-        assertThat(new TaskRouter(false, true).route(scope, explain)).isEqualTo(Task.LEGACY);
-        assertThat(new TaskRouter(true, false).route(scope, who)).isEqualTo(Task.LEGACY);
+        assertThat(new TaskRouter(false, true, false).route(scope, explain)).isEqualTo(Task.LEGACY);
+        assertThat(new TaskRouter(true, false, false).route(scope, who)).isEqualTo(Task.LEGACY);
         assertThat(router.route(scope, request("林舟是谁？结合我的笔记", "WHO_IS_THIS"))).isEqualTo(Task.LEGACY);
         assertThat(router.route(scope, request("林舟是谁？", "SELECTION_QA"))).isEqualTo(Task.LEGACY);
         assertThat(router.route(scope("小满", 8), who)).isEqualTo(Task.LEGACY);

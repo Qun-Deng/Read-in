@@ -96,6 +96,7 @@ public class ReadingAgentEngine {
             int decisionRounds,
             int toolCalls,
             Task task,
+            String comparisonOutcome,
             List<StepTrace> steps) {
     }
 
@@ -111,6 +112,7 @@ public class ReadingAgentEngine {
 
     private final TaskRouter router;
     private final EntityRecall entityRecall;
+    private final CrossBookComparison comparison;
 
     @Autowired
     public ReadingAgentEngine(
@@ -123,6 +125,7 @@ public class ReadingAgentEngine {
             Optional<MemoryService> memoryService,
             TaskRouter router,
             EntityRecall entityRecall,
+            CrossBookComparison comparison,
             @Value("${readingagent.max-decision-rounds:3}") int maxDecisionRounds,
             @Value("${readingagent.max-tool-calls:6}") int maxToolCalls) {
         this.chatModel = chatModel == null ? Optional.empty() : chatModel;
@@ -136,6 +139,7 @@ public class ReadingAgentEngine {
         this.maxToolCalls = Math.max(1, maxToolCalls);
         this.router = router;
         this.entityRecall = entityRecall;
+        this.comparison = comparison;
     }
 
     public ResolvedScope resolveScope(long userId, ReadingAgentRequest request, ZoneId zoneId) {
@@ -206,10 +210,31 @@ public class ReadingAgentEngine {
         RunState run = new RunState(scope, task, budget, listener);
         ChatModel model = chatModel
                 .orElseThrow(() -> new BusinessException(503, "Language model is not configured"));
-        if (task != Task.LEGACY) {
-            return executeSelection(run, request, model);
+        return switch (task) {
+            case CROSS_BOOK_COMPARE -> executeComparison(run, request, model);
+            case LEGACY -> executeLegacy(run, sessionId, request, history, model);
+            case ENTITY_RECALL, EXPLAIN_SELECTION -> executeSelection(run, request, model);
+        };
+    }
+
+    private ExecutionResult executeComparison(RunState run, ReadingAgentRequest request, ChatModel model) {
+        run.step(NODE_RESOLVE_SCOPE, "核对比较书目与资料范围", 0);
+        var plan = comparison.gather(run, request.question(), model);
+        long start = System.nanoTime();
+        var envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
+                List.of(), run.registry, null, null, null, List.of());
+        var answer = comparison.answer(plan, envelope.hydratedEvidence());
+        run.step(NODE_HYDRATE_CONTEXT, "两书比较：" + answer.outcome(), elapsedMs(start));
+        run.budget.checkActive();
+        Flux<String> output = answer.message().isEmpty() ? Flux.empty() : Flux.just(answer.message());
+        if (answer.synthesize()) {
+            String instruction = "只根据两本书的已核验短引文回答。逐书说明观点并分别标注原文标签，"
+                    + "再说明异同。材料冲突时并列呈现，区分解释和原文，不作超出片段的全书断言。"
+                    + "个人记录只代表读者，单独引用；没有个人记录时不推断读者观点。";
+            output = output.concatWith(streamAnswer(run, model, envelope, instruction));
         }
-        return executeLegacy(run, sessionId, request, history, model);
+        return new ExecutionResult(run.scope, run.registry, envelope, output, run.decisions, run.toolCalls,
+                run.task, answer.outcome(), List.copyOf(run.steps));
     }
 
     private ExecutionResult executeSelection(RunState run, ReadingAgentRequest request, ChatModel model) {
@@ -376,7 +401,7 @@ public class ReadingAgentEngine {
 
     private static ExecutionResult result(RunState run, PromptEnvelope envelope, Flux<String> stream) {
         return new ExecutionResult(run.scope, run.registry, envelope, stream, run.decisions, run.toolCalls,
-                run.task, List.copyOf(run.steps));
+                run.task, null, List.copyOf(run.steps));
     }
 
     private List<ToolResponse> executeToolRoundParallel(

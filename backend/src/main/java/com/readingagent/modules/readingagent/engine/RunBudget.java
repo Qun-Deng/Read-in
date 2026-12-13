@@ -18,11 +18,13 @@ final class RunBudget {
         remainingTools = switch (task) {
             case EXPLAIN_SELECTION -> 0;
             case ENTITY_RECALL -> Math.min(2, tools);
+            case CROSS_BOOK_COMPARE -> Math.min(6, tools);
             case LEGACY -> tools;
         };
         remainingChat = switch (task) {
             case EXPLAIN_SELECTION -> 1;
             case ENTITY_RECALL -> 2;
+            case CROSS_BOOK_COMPARE -> Math.min(2, decisions) + 1;
             case LEGACY -> decisions + 1;
         };
     }
@@ -38,6 +40,11 @@ final class RunBudget {
 
     boolean canDecide() {
         return remainingChat > 1 && remainingTools > 0;
+    }
+
+    long remainingNanos() {
+        checkActive();
+        return Math.max(1, deadline - System.nanoTime());
     }
 
     int reserveTools(int requested) {

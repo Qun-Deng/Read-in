@@ -172,6 +172,7 @@ readingagent:
   routes:
     explain-selection: ${READING_AGENT_EXPLAIN_SELECTION:false}
     entity-recall: ${READING_AGENT_ENTITY_RECALL:false}
+    cross-book-compare: ${READING_AGENT_CROSS_BOOK_COMPARE:false}
   max-decision-rounds: ${READING_AGENT_MAX_DECISION_ROUNDS:3}
   max-tool-calls: ${READING_AGENT_MAX_TOOL_CALLS:6}
   mcp:

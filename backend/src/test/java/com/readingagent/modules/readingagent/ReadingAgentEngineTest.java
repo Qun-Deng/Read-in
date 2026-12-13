@@ -295,7 +295,7 @@ class ReadingAgentEngineTest {
                 binder,
                 new GranularContextAssembler(new ObjectMapper()),
                 mock(ReadingPositionResolver.class),
-                jdbc, Optional.empty(), Optional.empty(), new TaskRouter(false, false), new EntityRecall(rag), 3, 6);
+                jdbc, Optional.empty(), Optional.empty(), new TaskRouter(false, false, false), new EntityRecall(rag), null, 3, 6);
     }
 
     private static ChatResponse toolCallResponse(List<ToolCall> calls) {

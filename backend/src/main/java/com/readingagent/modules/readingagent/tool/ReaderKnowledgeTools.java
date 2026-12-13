@@ -181,6 +181,10 @@ public class ReaderKnowledgeTools {
         });
     }
 
+    public List<EvidenceItem> comparisonNotes(long userId, long bookId, String query) {
+        return queryBookScopedNotesAndReflections(userId, bookId, query, null, null, 6);
+    }
+
     private List<EvidenceItem> queryBookScopedNotesAndReflections(
             long userId,
             Long bookId,
