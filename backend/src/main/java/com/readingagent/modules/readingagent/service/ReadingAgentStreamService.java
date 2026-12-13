@@ -18,6 +18,7 @@ import com.readingagent.modules.readingagent.model.ScopeLevel;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.ZoneId;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -154,7 +155,7 @@ public class ReadingAgentStreamService {
             List<EvidenceItem> allowedEvidence = execution.envelope().hydratedEvidence().stream()
                     .filter(item -> SpoilerBoundary.allows(scope, item))
                     .toList();
-            Map<String, Object> context = new java.util.LinkedHashMap<>(Map.of(
+            Map<String, Object> context = new LinkedHashMap<>(Map.of(
                     "task", execution.task().name(),
                     "scopeLevel", scope.level().name(),
                     "spoilerGuard", scope.spoilerGuard(),

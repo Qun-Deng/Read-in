@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -51,9 +52,9 @@ final class ComparisonJudge {
 
     Assessment assess(RunState run, ChatModel model, String question, Map<Need, List<EvidenceItem>> hits,
                       List<String> titles) {
-        var candidates = new java.util.ArrayList<Batch>();
+        var candidates = new ArrayList<Batch>();
         for (var entry : hits.entrySet()) {
-            var windows = new java.util.ArrayList<Candidate>();
+            var windows = new ArrayList<Candidate>();
             for (var item : entry.getValue()) {
                 windows.add(new Candidate(entry.getKey() + "_" + (windows.size() + 1), item.text()));
             }
@@ -88,13 +89,15 @@ final class ComparisonJudge {
         for (var entry : hits.entrySet()) {
             Need need = entry.getKey();
             for (var match : root.path("support")) {
+                if (verified.containsKey(need)) break;
                 if (!need.name().equals(match.path("need").textValue())) continue;
                 String quote = match.path("quote").textValue();
                 if (quote == null || quote.strip().length() < 2 || quote.length() > 150) continue;
                 for (int i = 0; i < entry.getValue().size(); i++) {
                     if (!(need + "_" + (i + 1)).equals(match.path("id").textValue())) continue;
                     var source = entry.getValue().get(i);
-                    if (need.personal == (source.type() == EvidenceType.PASSAGE) || !source.text().contains(quote)) continue;
+                    boolean personal = source.type() != EvidenceType.PASSAGE;
+                    if (need.personal != personal || !source.text().contains(quote)) continue;
                     verified.putIfAbsent(need, new EvidenceItem(null, source.type(), source.noteId(),
                             source.reflectionId(), source.chunkId(), source.bookId(), source.bookTitle(),
                             source.chapterTitle(), quote, source.cfi(), source.spineIndex()));

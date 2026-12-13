@@ -227,7 +227,8 @@ public class AssistantConversationStore {
                             ELSE 'PASSAGE' END AS type,
                        COALESCE(c.note_id, c.reflection_id, c.chunk_id) AS ref_id,
                        COALESCE(n.chapter_title, r.chapter_title, k.anchor_json ->> 'chapterTitle', k.chapter_title) AS chapter,
-                       COALESCE(concat_ws(E'\\n', n.quote, n.content), r.content, k.content) AS text,
+                       CASE WHEN c.note_id IS NOT NULL THEN concat_ws(E'\\n', n.quote, n.content)
+                            ELSE COALESCE(r.content, c.agent_excerpt, k.content) END AS text,
                        n.cfi, COALESCE(r.spine_index, CAST(k.anchor_json ->> 'spineIndex' AS INTEGER)) AS spine
                 FROM chat_message_citations c
                 JOIN chat_messages m ON m.id = c.message_id

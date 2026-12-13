@@ -79,7 +79,9 @@ final class CrossBookComparison {
                 return new Plan(books, request, unavailable, "书架中有多本《" + title.name() + "》。" + hint
                         + "请用《书名》（作者：姓名）重新提问；同作者版本请先在书架修改书名以区分。");
             }
-            books.add(matches.getFirst());
+            Book found = matches.getFirst();
+            books.add(title.author() == null ? found : new Book(found.id,
+                    found.title + "（作者：" + found.author + "）", found.author));
         }
         if (books.getFirst().id == books.getLast().id) {
             return new Plan(books, request, unavailable, "两处书名指向同一本书，请指定两本不同的书。");
@@ -171,7 +173,7 @@ final class CrossBookComparison {
         if (search.need.personal) {
             for (var item : knowledge.comparisonNotes(userId, book.id, search.query)) {
                 if (Long.valueOf(book.id).equals(item.bookId()) && item.type() != EvidenceType.PASSAGE) {
-                    items.add(window(item, search.query));
+                    items.add(window(item, search.query, book.title));
                 }
             }
         } else {
@@ -180,22 +182,24 @@ final class CrossBookComparison {
                 var anchor = chunk.anchor();
                 items.add(window(new EvidenceItem(null, EvidenceType.PASSAGE, null, null, chunk.chunkId(),
                         book.id, book.title, anchor == null ? null : anchor.chapterTitle(), chunk.content(),
-                        null, anchor == null ? null : anchor.spineIndex()), search.query));
+                        null, anchor == null ? null : anchor.spineIndex()), search.query, book.title));
                 if (items.size() == 6) break;
             }
         }
         return new Result(items, (System.nanoTime() - start) / 1_000_000);
     }
 
-    private static EvidenceItem window(EvidenceItem item, String query) {
+    private static EvidenceItem window(EvidenceItem item, String query, String title) {
         String text = item.text();
-        if (text.length() <= 600) return item;
-        int start = Math.max(0, Math.min(text.indexOf(query) - 200, text.length() - 600));
-        if (Character.isLowSurrogate(text.charAt(start))) start--;
-        int end = start + 600;
-        if (Character.isHighSurrogate(text.charAt(end - 1))) end--;
+        if (text.length() > 600) {
+            int start = Math.max(0, Math.min(text.indexOf(query) - 200, text.length() - 600));
+            if (start > 0 && Character.isLowSurrogate(text.charAt(start))) start--;
+            int end = start + 600;
+            if (Character.isHighSurrogate(text.charAt(end - 1))) end--;
+            text = text.substring(start, end);
+        }
         return new EvidenceItem(null, item.type(), item.noteId(), item.reflectionId(), item.chunkId(), item.bookId(),
-                item.bookTitle(), item.chapterTitle(), text.substring(start, end), item.cfi(), item.spineIndex());
+                title, item.chapterTitle(), text, item.cfi(), item.spineIndex());
     }
 
     /** Re-evaluate the actual prompt after hydration, never just the number of hits. */

@@ -182,6 +182,37 @@ class CrossBookComparisonTest {
     }
 
     @Test
+    void noNotesKeepsTheTextComparisonButDisclosesTheMissingPersonalSource() {
+        RunState run = run(6, false);
+        when(rag.retrieve(eq(10L), anyString(), eq(4), isNull())).thenReturn(List.of(passage(10)));
+        when(rag.retrieve(eq(20L), anyString(), eq(4), isNull())).thenReturn(List.of(passage(20)));
+        when(model.call(any(Prompt.class))).thenReturn(reply(BOTH));
+        var plan = comparison.gather(run, "结合我的笔记，" + QUESTION, model);
+        var answer = comparison.answer(plan, run.registry.allEvidence());
+        assertThat(answer.synthesize()).isTrue();
+        assertThat(answer.outcome()).isEqualTo("PARTIAL");
+        assertThat(answer.message()).contains("未找到相关个人记录");
+        verify(notes).comparisonNotes(7, 10, "");
+        verify(notes).comparisonNotes(7, 20, "");
+    }
+
+    @Test
+    void duplicateEvidenceAfterRewriteDoesNotTriggerAnotherJudgment() {
+        RunState run = run(6, false);
+        when(rag.retrieve(eq(10L), anyString(), eq(4), isNull())).thenReturn(List.of(passage(10)));
+        when(rag.retrieve(20L, "离别", 4, null)).thenReturn(List.of(passage(20)));
+        when(rag.retrieve(20L, "告别", 6, null)).thenReturn(List.of(passage(20)));
+        when(model.call(any(Prompt.class))).thenReturn(reply("""
+                {"support":[{"need":"A_TEXT","id":"A_TEXT_1","quote":"站台挥手"}],
+                 "retry":[{"need":"B_TEXT","query":"告别"}]}
+                """));
+        var plan = comparison.gather(run, QUESTION, model);
+        assertThat(comparison.answer(plan, run.registry.allEvidence()).outcome()).isEqualTo("PARTIAL");
+        assertThat(run.toolCalls).isEqualTo(3);
+        verify(model).call(any(Prompt.class));
+    }
+
+    @Test
     void malformedAssessmentFailsClosedAndToolBudgetCapsTheFirstBatch() {
         var run = run(1, false);
         when(model.call(any(Prompt.class))).thenReturn(reply("not JSON"));

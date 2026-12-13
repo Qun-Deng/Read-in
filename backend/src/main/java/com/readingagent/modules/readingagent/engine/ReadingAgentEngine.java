@@ -223,7 +223,8 @@ public class ReadingAgentEngine {
         long start = System.nanoTime();
         var envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
                 List.of(), run.registry, null, null, null, List.of());
-        var answer = comparison.answer(plan, envelope.hydratedEvidence());
+        var verified = run.registry.allEvidence();
+        var answer = comparison.answer(plan, envelope.hydratedEvidence().stream().filter(verified::contains).toList());
         run.step(NODE_HYDRATE_CONTEXT, "两书比较：" + answer.outcome(), elapsedMs(start));
         run.budget.checkActive();
         Flux<String> output = answer.message().isEmpty() ? Flux.empty() : Flux.just(answer.message());
