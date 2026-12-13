@@ -277,7 +277,7 @@ public class ReadingAgentStreamService {
                     actions,
                     turnUsage, execution.pending() == null ? List.of() : execution.pending().choices()));
 
-            if (execution.task() == TaskRouter.Task.DIRECT_STATS) return;
+            if (execution.task() == TaskRouter.Task.DIRECT_STATS || execution.task() == TaskRouter.Task.HISTORY_UNAVAILABLE) return;
             if (execution.comparisonOutcome() != null && !"COMPLETE".equals(execution.comparisonOutcome())) return;
             String original = turn.reply() == null ? question : turn.reply().question();
             if ("LIBRARY".equals(turn.sessionScope())) {

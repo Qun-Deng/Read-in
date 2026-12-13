@@ -238,7 +238,8 @@ public class ReadingAgentEngine {
             StepListener listener, BooleanSupplier cancelled, long deadline) {
         var effective = reply == null ? request : new ReadingAgentRequest(sessionId, request.requestId(),
                 reply.question(), null, request.scope());
-        Task routed = router.route(scope, effective);
+        var decision = router.route(scope, effective, history != null && !history.isEmpty());
+        Task routed = decision.task();
         Task task = routed == Task.DIRECT_STATS && (directStats == null || !directStats.isAvailable())
                 ? Task.LEGACY : routed;
         if (reply != null && task != Task.CROSS_BOOK_COMPARE) {
@@ -247,6 +248,13 @@ public class ReadingAgentEngine {
         RunBudget budget = new RunBudget(task, maxDecisionRounds, maxToolCalls, cancelled, deadline);
         budget.checkActive();
         RunState run = new RunState(scope, task, budget, listener);
+        if (task == Task.HISTORY_UNAVAILABLE) {
+            run.step(NODE_RESOLVE_SCOPE, "当前范围没有可用的对话历史", 0);
+            var envelope = contextAssembler.assemble(scope, request.question(), request.intentHint(),
+                    List.of(), run.registry, null, null, List.of());
+            return result(run, envelope, Flux.just("在当前阅读范围内，我看不到之前的对话，无法确认上次聊到哪里。"
+                    + "你可以提示我一个关键词，或者让我回顾已读原文。"));
+        }
         if (task == Task.DIRECT_STATS) {
             return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()),
                     () -> executeDirectStats(run, request));
@@ -255,8 +263,9 @@ public class ReadingAgentEngine {
                 .orElseThrow(() -> new BusinessException(503, "Language model is not configured"));
         return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()), () -> switch (task) {
             case CROSS_BOOK_COMPARE -> executeComparison(run, effective, model, questionId, reply);
-            case LEGACY, DIRECT_STATS -> executeLegacy(run, sessionId, request, history, model);
-            case ENTITY_RECALL, EXPLAIN_SELECTION -> executeSelection(run, request, model);
+            case LEGACY -> executeLegacy(run, sessionId, request, history, model);
+            case ENTITY_RECALL, EXPLAIN_SELECTION -> executeReadingTask(run, request, decision.subject(), model);
+            case DIRECT_STATS, HISTORY_UNAVAILABLE -> throw new IllegalStateException("Direct task already handled");
         });
     }
 
@@ -292,14 +301,14 @@ public class ReadingAgentEngine {
                 run.task, answer.outcome(), plan.pending(), List.copyOf(run.steps));
     }
 
-    private ExecutionResult executeSelection(RunState run, ReadingAgentRequest request, ChatModel model) {
-        run.step(NODE_RESOLVE_SCOPE, "选区伴读：" + run.task, 0);
+    private ExecutionResult executeReadingTask(RunState run, ReadingAgentRequest request, String subject, ChatModel model) {
+        run.step(NODE_RESOLVE_SCOPE, run.task == Task.ENTITY_RECALL ? "核对人物与已读范围" : "核对选区内容", 0);
         EntityRecall.Outcome outcome = null;
         if (run.task == Task.ENTITY_RECALL) {
             if (!toolBinder.bindMap(run.scope.level()).containsKey("search_passages")) {
                 throw new BusinessException(403, "Passage lookup not allowed");
             }
-            outcome = entityRecall.gather(run, model);
+            outcome = entityRecall.gather(run, subject, model);
         }
         long start = System.nanoTime();
         PromptEnvelope envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
@@ -313,7 +322,7 @@ public class ReadingAgentEngine {
             return result(run, envelope, Flux.just(outcome.reply));
         }
         String instruction = outcome == null
-                ? "仅解释眼前选句，区分字面意思和推断。不知道全章时不要断言它在全章中的作用。"
+                ? "仅解释眼前选句，用两三句话说清字面意思与可能的含义。不要猜测全章作用或后续内容。"
                 : "只根据所给正文说明身份并引用标签。仅出现名字不等于已确认身份；同名或身份不明时展示原文并请读者澄清。";
         if (outcome == EntityRecall.Outcome.CANDIDATE) {
             instruction += "原名未命中，补查结果只是候选，必须明确提示可能不是同一个人，不能直接认定。";

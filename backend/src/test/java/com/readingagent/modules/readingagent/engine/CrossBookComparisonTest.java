@@ -93,8 +93,8 @@ class CrossBookComparisonTest {
     void routesOnlyExplicitTwoTitleComparisonsAndDoesNotInferPermissionToReadNotes() {
         var router = new TaskRouter(false, false, true);
         var request = new ReadingAgentRequest(null, UUID.randomUUID(), QUESTION, null, null);
-        assertThat(router.route(run(6, false).scope, request)).isEqualTo(Task.CROSS_BOOK_COMPARE);
-        assertThat(new TaskRouter(true, true, false).route(run(6, false).scope, request)).isEqualTo(Task.LEGACY);
+        assertThat(router.route(run(6, false).scope, request, false).task()).isEqualTo(Task.CROSS_BOOK_COMPARE);
+        assertThat(new TaskRouter(true, true, false).route(run(6, false).scope, request, false).task()).isEqualTo(Task.LEGACY);
         assertThat(ComparisonRequest.parse("对照《甲》和《乙》如何写笔记。").orElseThrow().notes()).isFalse();
         assertThat(ComparisonRequest.parse("比较《甲》和《乙》，不要结合我的笔记。").orElseThrow().notes()).isFalse();
         for (String q : List.of("我读过《甲》和《乙》吗？", "比较《甲》《乙》《丙》", "联网对比《甲》和《乙》", "比较这些书")) {

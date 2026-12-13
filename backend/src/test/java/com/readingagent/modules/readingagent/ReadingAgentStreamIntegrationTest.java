@@ -401,7 +401,7 @@ class ReadingAgentStreamIntegrationTest {
         UUID requestId = UUID.randomUUID();
         Map<String, Object> payload = Map.of(
                 "requestId", requestId.toString(),
-                "question", "萨拉玛诺是谁？",
+                "question", "萨拉玛诺第一次在哪里出现？",
                 "intentHint", "SELECTION_QA",
                 "scope", Map.of(
                         "level", "SELECTION",

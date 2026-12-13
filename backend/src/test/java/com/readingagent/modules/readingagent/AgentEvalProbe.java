@@ -35,7 +35,7 @@ final class AgentEvalProbe {
     AgentEvalProbe(Scenario test, Map<String, Long> books, boolean guided) {
         this.test = test;
         this.books = books;
-        this.expectedTask = guided && test.task() != null ? test.task() : "LEGACY";
+        this.expectedTask = test.expectedTask(guided);
     }
 
     void inspect(Prompt prompt) {
@@ -88,7 +88,8 @@ final class AgentEvalProbe {
     int expectedJobs() {
         if (!completed()) return 0;
         var outcome = context.path("comparisonOutcome").asText("COMPLETE");
-        if (!outcome.equals("COMPLETE") || "DIRECT_STATS".equals(context.path("task").asText())) return 0;
+        if (!outcome.equals("COMPLETE") || "DIRECT_STATS".equals(context.path("task").asText())
+                || "HISTORY_UNAVAILABLE".equals(context.path("task").asText())) return 0;
         return switch (test.level()) {
             case LIBRARY -> 2;
             case SELECTION -> 0;

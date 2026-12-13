@@ -42,6 +42,11 @@ final class AgentReplay {
             rounds = rounds == null ? List.of() : rounds;
             sources = sources == null ? List.of() : sources;
         }
+
+        String expectedTask(boolean guided) {
+            if ("HISTORY_UNAVAILABLE".equals(task)) return task;
+            return guided && task != null ? task : "LEGACY";
+        }
     }
     private record Result(String id, String task, String outcome, int calls, int streams, int toolCalls, int evidence,
                           int hydrated, int evidenceTokens, Long firstModelTextMs, long elapsedMs) {}
@@ -124,7 +129,7 @@ final class AgentReplay {
         }
         assertThat(content).isNotBlank();
         assertThat(event(body, "token").required("text").asText()).isNotEmpty();
-        String task = GUIDED && s.task != null ? s.task : "LEGACY";
+        String task = s.expectedTask(GUIDED);
         assertThat(context.required("task").asText()).isEqualTo(task);
         boolean comparison = task.equals("CROSS_BOOK_COMPARE");
         if (comparison) {
@@ -137,7 +142,7 @@ final class AgentReplay {
             assertThat(script.calls).isEqualTo(s.rewrite == null ? 0 : 1);
             assertThat(script.streams).isEqualTo(s.template == null ? 1 : 0);
         }
-        if (GUIDED && s.template != null) {
+        if (!task.equals("LEGACY") && s.template != null) {
             assertThat(content).contains(s.template);
             assertThat(done.required("citations").size()).isZero();
         } else if (!comparison || script.streams > 0) {
