@@ -5,6 +5,7 @@ import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.rag.service.RagRetrievalService;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry;
+import com.readingagent.modules.readingagent.context.SpoilerBoundary;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry.RegisteredEvidence;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.retrieval.digest.ChapterDigestService;
@@ -64,18 +65,22 @@ public class ReadingRetrievalTools {
         int boundedLimit = limit == null ? 5 : Math.max(1, Math.min(limit, 8));
         Long effectiveBookId = AgentToolContextKeys.enforceBookId(scope, bookId);
         boolean firstMention = mode != null && "FIRST_MENTION".equalsIgnoreCase(mode.trim());
+        if (scope.hasNoVerifiedText()) return "No verified reading position. Ask for an excerpt.";
 
         return UserContext.callAs(scope.userId(), () -> {
             if (effectiveBookId != null) {
                 String bookTitle = resolveBookTitle(scope, effectiveBookId);
                 List<RetrievedChunk> chunks = firstMention
                         ? ragRetrieval.findFirstMentions(effectiveBookId, trimmed, scope.maxChunkIndex(), 2, 2)
-                        : ragRetrieval.retrieve(effectiveBookId, trimmed, boundedLimit, scope.maxChunkIndex());
+                        : ragRetrieval.retrieve(effectiveBookId, trimmed, boundedLimit, scope.maxChunkIndex(),
+                                hit -> SpoilerBoundary.visiblePassage(scope, hit));
                 if (chunks.isEmpty()) {
                     return "No passages matched '" + trimmed + "'. Try a shorter alias, alternate spelling, or related term.";
                 }
                 List<String> cards = new ArrayList<>(chunks.size());
-                for (RetrievedChunk chunk : chunks) {
+                for (RetrievedChunk hit : chunks) {
+                    var chunk = firstMention ? SpoilerBoundary.visiblePassage(scope, hit) : hit;
+                    if (chunk == null) continue;
                     RegisteredEvidence entry = registry.registerPassage(
                             chunk.chunkId(),
                             chunk.bookId(),
@@ -132,7 +137,8 @@ public class ReadingRetrievalTools {
         if (targetSpine < 1) {
             return "spineIndex must be >= 1.";
         }
-        if (scope.spoilerGuard() && scope.spineIndex() != null && targetSpine > scope.spineIndex()) {
+        if (scope.hasNoVerifiedText()) return "No verified reading position. Ask for an excerpt.";
+        if (scope.spoilerGuard() && targetSpine > scope.spineIndex()) {
             return "Blocked by spoiler guard: chapter spine " + targetSpine
                     + " is ahead of current reading progress (spine " + scope.spineIndex() + ").";
         }
@@ -145,7 +151,9 @@ public class ReadingRetrievalTools {
                 return "Chapter spine " + targetSpine + " has no readable indexed passages within current scope.";
             }
             List<String> cards = new ArrayList<>(chunks.size());
-            for (RetrievedChunk chunk : chunks) {
+            for (RetrievedChunk hit : chunks) {
+                var chunk = SpoilerBoundary.visiblePassage(scope, hit);
+                if (chunk == null) continue;
                 RegisteredEvidence entry = registry.registerPassage(
                         chunk.chunkId(),
                         chunk.bookId(),
@@ -175,6 +183,9 @@ public class ReadingRetrievalTools {
         Long effectiveBookId = AgentToolContextKeys.enforceBookId(scope, bookId);
         if (effectiveBookId == null) {
             return "Cannot fetch book outline without a target bookId.";
+        }
+        if (scope.hasNoVerifiedText() || (scope.spoilerGuard() && scope.effectiveMaxSpine() == 0)) {
+            return "No completed chapters within the reading boundary.";
         }
 
         return UserContext.callAs(scope.userId(), () -> {

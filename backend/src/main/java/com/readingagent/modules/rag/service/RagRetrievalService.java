@@ -24,6 +24,7 @@ import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
 import com.readingagent.modules.retrieval.service.PgroongaQuerySanitizer;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -173,6 +174,11 @@ public class RagRetrievalService {
      * maxChunkIndex is an inclusive reading boundary; null permits the whole book.
      */
     public List<RetrievedChunk> retrieve(Long bookId, String query, int limit, Integer maxChunkIndex) {
+        return retrieve(bookId, query, limit, maxChunkIndex, UnaryOperator.identity());
+    }
+
+    public List<RetrievedChunk> retrieve(Long bookId, String query, int limit, Integer maxChunkIndex,
+                                          UnaryOperator<RetrievedChunk> visible) {
         Long userId = currentUserId();
         if (query == null || query.isBlank()) {
             throw new BusinessException("Query must not be blank");
@@ -187,10 +193,7 @@ public class RagRetrievalService {
         if (ChunkIndexWriter.LEXICAL_ONLY_MODEL.equals(readyJob.getEmbeddingModel())) {
             List<BookChunk> rawChunks = retrieveLexicalChunks(
                     userId, bookId, normalizedQuery, limit, maxChunkIndex, usePgroonga);
-            List<RetrievedChunk> candidates = rawChunks.stream()
-                    .map(this::toRetrievedChunk)
-                    .toList();
-            return reranker.rerank(normalizedQuery, candidates, candidates.size());
+            return rankVisible(normalizedQuery, rawChunks, visible);
         }
 
         EmbeddingClient modelClient = embeddingClient
@@ -213,10 +216,7 @@ public class RagRetrievalService {
                     bookId, exception.getClass().getSimpleName());
             List<BookChunk> lexicalChunks = retrieveLexicalChunks(
                     userId, bookId, normalizedQuery, limit, maxChunkIndex, usePgroonga);
-            List<RetrievedChunk> candidates = lexicalChunks.stream()
-                    .map(this::toRetrievedChunk)
-                    .toList();
-            return reranker.rerank(normalizedQuery, candidates, candidates.size());
+            return rankVisible(normalizedQuery, lexicalChunks, visible);
         }
         String pgroongaQuery = usePgroonga ? PgroongaQuerySanitizer.toQuery(normalizedQuery) : "";
         List<BookChunk> rawChunks = usePgroonga && !pgroongaQuery.isEmpty()
@@ -224,9 +224,14 @@ public class RagRetrievalService {
                         userId, bookId, normalizedQuery, pgroongaQuery, vectorJson, model, limit, maxChunkIndex)
                 : chunkMapper.retrieve(
                         userId, bookId, normalizedQuery, vectorJson, model, limit, maxChunkIndex);
-        List<RetrievedChunk> candidates = rawChunks.stream()
-                .map(this::toRetrievedChunk)
-                .toList();
+        return rankVisible(normalizedQuery, rawChunks, visible);
+    }
+
+    private List<RetrievedChunk> rankVisible(String normalizedQuery, List<BookChunk> rawChunks,
+                                             UnaryOperator<RetrievedChunk> visible) {
+        List<RetrievedChunk> candidates = rawChunks.stream().map(this::toRetrievedChunk)
+                .map(visible).filter(java.util.Objects::nonNull).toList();
+        if (candidates.isEmpty()) return List.of();
         return reranker.rerank(normalizedQuery, candidates, candidates.size());
     }
 

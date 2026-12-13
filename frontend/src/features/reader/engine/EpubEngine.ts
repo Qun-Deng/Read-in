@@ -510,7 +510,8 @@ export class EpubEngine {
     }
     if (!sameSpine) this.progressSuppressed = false
     this.cancelReflow()
-    const pageAnchorExcerpt = this.extractPageAnchorExcerpt(cfi)
+    const end = location.end?.index === location.start.index ? location.end.cfi : undefined
+    const pageAnchorExcerpt = this.extractPageAnchorExcerpt(end || cfi, location.start.index)
     this.publishLocation({
       cfi,
       spineIndex: location.start.index + 1,
@@ -549,28 +550,27 @@ export class EpubEngine {
     for (const callback of this.selectCallbacks) callback(event)
   }
 
-  private extractPageAnchorExcerpt(startCfi: string): string | undefined {
+  private extractPageAnchorExcerpt(endCfi: string, index: number): string | undefined {
     try {
       const contentsList = (this.rendition?.getContents() as unknown as Contents[] | undefined) ?? []
       if (!Array.isArray(contentsList) || contentsList.length === 0) return undefined
       for (const contents of contentsList) {
         try {
           const doc = contents.document
-          if (!doc?.body) continue
-          const range = contents.range(startCfi)
+          if (!doc?.body || contents.sectionIndex !== index) continue
+          const range = contents.range(endCfi)
           if (range) {
-            const after = doc.createRange()
-            after.selectNodeContents(doc.body)
-            after.setStart(range.startContainer, range.startOffset)
-            const normalized = normalizeExcerpt(after.toString(), 220)
+            const prefix = doc.createRange()
+            prefix.selectNodeContents(doc.body)
+            prefix.setEnd(range.endContainer, range.endOffset)
+            const normalized = prefix.toString().replace(/\s+/g, ' ').trim().slice(-220)
             if (normalized) return normalized
           }
         } catch {
-          // Fall back to visible body excerpt below.
+          // Never substitute unpaginated chapter text for an unresolved page.
         }
       }
-      const fallbackText = contentsList[0]?.document?.body?.textContent ?? ''
-      return normalizeExcerpt(fallbackText, 220)
+      return undefined
     } catch {
       return undefined
     }
@@ -945,12 +945,6 @@ function displayWithGuard(rendition: Rendition, target: string | undefined, time
     )
   })
   return withTimeout(guarded, timeoutMs, '渲染书页超时，请重试')
-}
-
-function normalizeExcerpt(text: string, maxLength: number): string | undefined {
-  const collapsed = text.replace(/\s+/g, ' ').trim()
-  if (!collapsed) return undefined
-  return collapsed.length > maxLength ? collapsed.slice(0, maxLength) : collapsed
 }
 
 function extractSurroundingContext(

@@ -82,17 +82,37 @@ public class ReadingPositionResolver {
         return spineChunks.getLast().chunkIndex();
     }
 
-    /** Guided lookups cannot treat a missing page anchor as permission to read to chapter end. */
-    public Integer resolveAnchoredPrefix(long userId, ReadingPositionQuery query) {
-        Integer spine = query.spineIndex();
-        if (spine == null || spine < 1) return null;
-        var rows = positions(userId, query.bookId(), spine);
-        Integer bound = rows == null ? null : matchByAnchorExcerpt(rows, query.anchorExcerpt());
-        if (bound == null && spine > 1) {
-            bound = chunkMapper.findMaxChunkIndexUpToSpine(userId, query.bookId(), spine - 1);
+    /** A null chunk means no verified text. A null character limit means a completed chunk. */
+    public record GuardedPosition(Integer spine, Integer chunk, Integer visibleChars) {}
+
+    public GuardedPosition resolveGuarded(long userId, ReadingPositionQuery query) {
+        Integer spine = resolveSpineIndex(userId, query);
+        if (spine == null || spine < 1) return new GuardedPosition(null, null, null);
+        Integer cap = query.explicitMaxChunkIndex();
+        String anchor = query.anchorExcerpt();
+        if (anchor != null) {
+            // Match the end of the visible prefix, never a later duplicate. Preserve raw offsets
+            // even when EPUB whitespace differs from the text in the index.
+            String compact = WHITESPACE.matcher(anchor).replaceAll("");
+            if (compact.length() >= MIN_ANCHOR_CHARS) {
+                String tail = compact.substring(Math.max(0, compact.length() - BOUNDARY_PROBE_CHARS));
+                var end = Pattern.compile(tail.codePoints().mapToObj(Character::toString)
+                        .map(Pattern::quote).collect(java.util.stream.Collectors.joining("\\s*")));
+                for (var row : positions(userId, query.bookId(), spine)) {
+                    var match = end.matcher(row.content());
+                    if (match.find()) {
+                        if (cap != null && cap < row.chunkIndex()) {
+                            return new GuardedPosition(spine, cap < 0 ? null : cap, null);
+                        }
+                        return new GuardedPosition(spine, row.chunkIndex(), match.end());
+                    }
+                }
+            }
         }
-        if (bound == null || query.explicitMaxChunkIndex() == null) return bound;
-        return Math.min(bound, Math.max(0, query.explicitMaxChunkIndex()));
+        // A chapter fraction is an estimate, not permission to read the rest of the chapter.
+        Integer prior = spine > 1 ? chunkMapper.findMaxChunkIndexUpToSpine(userId, query.bookId(), spine - 1) : null;
+        if (prior != null && cap != null) prior = Math.min(prior, cap);
+        return new GuardedPosition(spine, prior != null && prior < 0 ? null : prior, null);
     }
 
     private List<SpineChunkPositionRow> positions(long userId, Long bookId, int spine) {

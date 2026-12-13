@@ -26,14 +26,24 @@ class ReadingPositionResolverTest {
                 new SpineChunkPositionRow(6, "同章后文")));
         when(chunkMapper.findMaxChunkIndexUpToSpine(1L, 10L, 1)).thenReturn(4);
 
-        assertThat(resolver.resolveAnchoredPrefix(1L,
-                new ReadingPositionQuery(10L, 100, 2, "当前可见", 1.0, true))).isEqualTo(5);
-        assertThat(resolver.resolveAnchoredPrefix(1L,
-                new ReadingPositionQuery(10L, 3, 2, "当前可见", 1.0, true))).isEqualTo(3);
-        assertThat(resolver.resolveAnchoredPrefix(1L,
-                new ReadingPositionQuery(10L, 100, 2, "无法匹配", 1.0, true))).isEqualTo(4);
-        assertThat(resolver.resolveAnchoredPrefix(1L,
-                new ReadingPositionQuery(10L, 100, 1, null, 1.0, true))).isNull();
+        assertThat(resolver.resolveGuarded(1L,
+                new ReadingPositionQuery(10L, 100, 2, "当前可见", 1.0, true)))
+                .isEqualTo(new ReadingPositionResolver.GuardedPosition(2, 5, 4));
+        assertThat(resolver.resolveGuarded(1L,
+                new ReadingPositionQuery(10L, 3, 2, "当前可见", 1.0, true)).chunk()).isEqualTo(3);
+        assertThat(resolver.resolveGuarded(1L,
+                new ReadingPositionQuery(10L, 100, 2, "无法匹配", 1.0, true)).chunk()).isEqualTo(4);
+        assertThat(resolver.resolveGuarded(1L,
+                new ReadingPositionQuery(10L, 100, 1, null, 1.0, true)).chunk()).isNull();
+    }
+
+    @Test
+    void guardedReadingUsesEarliestMatchAndRawOffsetRatherThanTheNormalizedLength() {
+        when(chunkMapper.findSpineChunksForPosition(1L, 10L, 1)).thenReturn(List.of(
+                new SpineChunkPositionRow(0, "前文 当前\n可见未读"),
+                new SpineChunkPositionRow(1, "后文当前可见")));
+        assertThat(resolver.resolveGuarded(1L, ReadingPositionQuery.of(10L, 1, "当前可见", 1.0, true)))
+                .isEqualTo(new ReadingPositionResolver.GuardedPosition(1, 0, "前文 当前\n可见".length()));
     }
 
     @Test

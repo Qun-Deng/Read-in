@@ -320,12 +320,12 @@ function buildScope(
       spineIndex: wholeBookSelection ? null : (props.spineIndex ?? null),
       spoilerGuard: !wholeBookSelection,
       chapterFraction: wholeBookSelection ? null : (props.chapterFraction ?? null),
-      pageAnchorExcerpt: wholeBookSelection ? null : (props.pageAnchorExcerpt ?? null),
+      pageAnchorExcerpt: wholeBookSelection ? null : ((selection.beforeContext ?? '') + selection.quoteText).slice(-220),
       selection: {
         quote: selection.quoteText,
         cfi: selection.cfiRange,
         beforeContext: selection.beforeContext ?? null,
-        afterContext: selection.afterContext ?? null,
+        ...(wholeBookSelection ? { afterContext: selection.afterContext ?? null } : {}),
       },
       ...(allowExternalKnowledge.value ? { allowExternalKnowledge: true } : {}),
     }

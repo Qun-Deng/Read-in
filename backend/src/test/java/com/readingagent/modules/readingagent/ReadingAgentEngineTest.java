@@ -183,7 +183,7 @@ class ReadingAgentEngineTest {
         when(rag.findFirstMentions(eq(10L), eq("萨拉玛诺"), eq(20), anyInt(), anyInt()))
                 .thenReturn(List.of(new RetrievedChunk(
                         701L, 10L, "萨拉玛诺老头养了一条患皮肤病的老狗，每天早晚牵它散步。",
-                        new SourceAnchor("第三章", 3, 12, "萨拉玛诺老头"))));
+                        new SourceAnchor("第三章", 3, 12, "萨拉玛诺老头"), "BODY")));
 
         ChatResponse round1 = toolCallResponse(List.of(new ToolCall(
                 "call-1", "function", "search_passages",

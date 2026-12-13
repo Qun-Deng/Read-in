@@ -6,6 +6,8 @@ Read-in pairs a paginated EPUB reader with a scope-aware reading agent. The read
 boundary: **已读防剧透** (read so far), **当前章**, **整本书**, or **联查全书架**. The book companion and the
 library assistant share the same streaming agent, evidence registry, citation filter and durable trace.
 
+Planning (中文): [改进路线与验收标准](docs/improvement-roadmap.md) · [十项优先工作的实现盘点](docs/implementation-audit.md)
+
 ## Reader Features
 
 - **EPUB reader**: paginated layout, virtual page numbers, progress restoration and chapter navigation.

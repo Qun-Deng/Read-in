@@ -25,6 +25,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -105,7 +106,7 @@ class GuidedSelectionTest {
     void doesNotTreatVectorNeighboursWithoutTheProposedNameAsConfirmation() {
         when(model.call(any(Prompt.class))).thenReturn(
                 new ChatResponse(List.of(new Generation(new AssistantMessage("林州")))));
-        when(rag.retrieve(10L, "林州", 3, 8)).thenReturn(List.of(hit(10L, 1, "BODY"),
+        when(rag.retrieve(eq(10L), eq("林州"), eq(3), eq(8), any())).thenReturn(List.of(hit(10L, 1, "BODY"),
                 new RetrievedChunk(2L, 10L, "林州在下一页", new SourceAnchor("第三章", 3, 8, ""), "BODY")));
         var run = state(8, 2);
         assertThat(recall.gather(run, model)).isEqualTo(EntityRecall.Outcome.EMPTY);

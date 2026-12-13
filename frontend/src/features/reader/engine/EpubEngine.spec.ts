@@ -80,6 +80,28 @@ beforeEach(() => {
 })
 
 describe('EpubEngine.open', () => {
+  it('ends the reading anchor at the visible CFI and never falls back to the chapter body', async () => {
+    const { book, rendition, listeners } = createMockBook()
+    epubFactory.mockReturnValue(book)
+    const doc = document.implementation.createHTMLDocument()
+    doc.body.textContent = '已经读完这里。下一页的秘密'
+    const range = doc.createRange()
+    range.setStart(doc.body.firstChild!, '已经读完这里。'.length)
+    range.collapse(true)
+    const contents = { document: doc, sectionIndex: 1, range: (cfi: string) => cfi === 'end' ? range : null }
+    rendition.getContents.mockReturnValue([contents])
+    const engine = new EpubEngine()
+    const events: RelocateEvent[] = []
+    engine.onRelocate(event => events.push(event))
+    await engine.open(new ArrayBuffer(8), document.createElement('div'))
+    const start = { cfi: 'start', index: 1, href: 'chapter-2.xhtml', displayed: { page: 1, total: 2 } }
+    listeners.get('relocated')?.({ start, end: { cfi: 'end', index: 1 } })
+    expect(events.at(-1)?.pageAnchorExcerpt).toBe('已经读完这里。')
+    listeners.get('relocated')?.({ start, end: { cfi: 'missing', index: 1 } })
+    expect(events.at(-1)?.pageAnchorExcerpt).toBeUndefined()
+    engine.destroy()
+  })
+
   it('resolves immediately without waiting for background locations generation and jumps directly to initialSpine', async () => {
     const neverResolves = new Promise<string[]>(() => undefined)
     const { book, rendition } = createMockBook({ generateLocations: () => neverResolves })

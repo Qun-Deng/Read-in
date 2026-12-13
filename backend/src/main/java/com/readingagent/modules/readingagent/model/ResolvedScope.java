@@ -20,7 +20,21 @@ public record ResolvedScope(
         ZoneId zoneId,
         UUID requestId,
         boolean allowExternalKnowledge,
-        Long bookNotes) {
+        Long bookNotes,
+        Integer visibleChars) {
+
+    public ResolvedScope {
+        if (spoilerGuard && selection != null && selection.afterContext() != null) {
+            selection = new SelectionAnchor(selection.quote(), selection.cfi(), selection.beforeContext(), null);
+        }
+    }
+
+    public ResolvedScope(long userId, ScopeLevel level, Long bookId, String bookTitle, Integer spineIndex,
+                         boolean spoilerGuard, Integer maxChunkIndex, SelectionAnchor selection, GraphAnchor graphAnchor,
+                         ZoneId zoneId, UUID requestId, boolean allowExternalKnowledge, Long bookNotes) {
+        this(userId, level, bookId, bookTitle, spineIndex, spoilerGuard, maxChunkIndex, selection, graphAnchor,
+                zoneId, requestId, allowExternalKnowledge, bookNotes, null);
+    }
 
     public ResolvedScope(
             long userId,
@@ -59,17 +73,8 @@ public record ResolvedScope(
         return level != ScopeLevel.LIBRARY && bookId != null;
     }
 
-    public ResolvedScope withMaxChunkIndex(Integer upperBound) {
-        return new ResolvedScope(userId, level, bookId, bookTitle, spineIndex, spoilerGuard, upperBound,
-                selection, graphAnchor, zoneId, requestId, allowExternalKnowledge, bookNotes);
-    }
-
-    public ResolvedScope withoutSelectionTail() {
-        if (selection == null || selection.afterContext() == null) return this;
-        // The reader extracts the tail from the entire chapter, not just the visible page.
-        var focus = new SelectionAnchor(selection.quote(), selection.cfi(), selection.beforeContext(), null);
-        return new ResolvedScope(userId, level, bookId, bookTitle, spineIndex, spoilerGuard, maxChunkIndex,
-                focus, graphAnchor, zoneId, requestId, allowExternalKnowledge, bookNotes);
+    public boolean hasNoVerifiedText() {
+        return spoilerGuard && (spineIndex == null || maxChunkIndex == null);
     }
 
     public boolean hasNoBookNotes() {
@@ -77,6 +82,7 @@ public record ResolvedScope(
     }
 
     public Integer effectiveMaxSpine() {
-        return spoilerGuard ? spineIndex : null;
+        if (!spoilerGuard) return null;
+        return spineIndex == null ? 0 : Math.max(0, spineIndex - 1);
     }
 }

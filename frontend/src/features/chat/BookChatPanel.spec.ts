@@ -270,11 +270,12 @@ describe('BookChatPanel', () => {
           level: 'SELECTION',
           bookId: 7,
           spoilerGuard: true,
-          selection: expect.objectContaining({
+          pageAnchorExcerpt: '上文内容丹尼斯',
+          selection: {
+            cfi: 'epubcfi(/6/8!/4/2:0,/6/8!/4/2:6)',
             quote: '丹尼斯',
             beforeContext: '上文内容',
-            afterContext: '下文内容',
-          }),
+          },
         }),
       }),
       expect.anything(),

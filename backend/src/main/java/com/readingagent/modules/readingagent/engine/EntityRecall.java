@@ -6,6 +6,7 @@ import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.rag.service.RagRetrievalService;
+import com.readingagent.modules.readingagent.context.SpoilerBoundary;
 import com.readingagent.modules.readingagent.task.TaskRouter;
 import java.util.List;
 import java.util.Locale;
@@ -92,13 +93,13 @@ public class EntityRecall {
         long start = System.nanoTime();
         List<RetrievedChunk> hits = UserContext.callAs(scope.userId(), () -> exact
                 ? rag.findFirstMentions(scope.bookId(), term, scope.maxChunkIndex(), 2, 2)
-                : rag.retrieve(scope.bookId(), term, 3, scope.maxChunkIndex()));
+                : rag.retrieve(scope.bookId(), term, 3, scope.maxChunkIndex(),
+                        hit -> SpoilerBoundary.visiblePassage(scope, hit)));
         run.budget.checkActive();
-        for (RetrievedChunk hit : hits) {
+        for (RetrievedChunk raw : hits) {
+            RetrievedChunk hit = SpoilerBoundary.visiblePassage(scope, raw);
+            if (hit == null) continue;
             var anchor = hit.anchor();
-            if (!scope.bookId().equals(hit.bookId()) || !"BODY".equals(hit.sectionRole())
-                    || anchor == null || anchor.spineIndex() > scope.spineIndex()
-                    || anchor.chunkIndex() > scope.maxChunkIndex()) continue;
             String text = hit.content();
             int at = indexOfName(text, term);
             if (at < 0) continue; // Hybrid retrieval may also return unrelated neighbours.

@@ -70,7 +70,7 @@ public class ChapterDigestService {
     /**
      * Returns chapter digests for {@code (userId, bookId)} up to {@code maxSpineIndex}.
      * When {@code excludeNonBodyWhenBounded} is true and {@code maxSpineIndex != null}, front/back
-     * matter chapters outside the reader's current spine are excluded to prevent preface spoilers.
+     * matter chapters are excluded even at the last completed spine.
      */
     public List<ChapterDigestVO> listOrGenerateUpToSpine(
             long userId,
@@ -253,7 +253,7 @@ public class ChapterDigestService {
             int spine = entry.getKey();
             SectionRole role = roles.getOrDefault(spine, SectionRole.BODY);
             if (excludeNonBodyWhenBounded && maxSpineIndex != null
-                    && role != SectionRole.BODY && spine != maxSpineIndex) {
+                    && role != SectionRole.BODY) {
                 continue;
             }
             String text = entry.getValue().toString();

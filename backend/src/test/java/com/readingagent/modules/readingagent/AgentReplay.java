@@ -118,6 +118,10 @@ final class AgentReplay {
         JsonNode context = event(body, "context");
         JsonNode done = event(body, "done");
         String content = done.required("content").asText();
+        if (s.level.defaultSpoilerGuard()) {
+            assertThat(script.prompts.toString()).as(s.id).doesNotContain(AgentCorpus.UNREAD);
+            assertThat(body).doesNotContain(AgentCorpus.UNREAD);
+        }
         assertThat(content).isNotBlank();
         assertThat(event(body, "token").required("text").asText()).isNotEmpty();
         String task = GUIDED && s.task != null ? s.task : "LEGACY";
@@ -130,7 +134,6 @@ final class AgentReplay {
             assertThat(script.streams).isEqualTo(complete ? 1 : 0);
             if (!complete) assertThat(content).contains("不能据此比较");
         } else if (!task.equals("LEGACY")) {
-            assertThat(script.prompts.toString()).doesNotContain("选区后的未读标记");
             assertThat(script.calls).isEqualTo(s.rewrite == null ? 0 : 1);
             assertThat(script.streams).isEqualTo(s.template == null ? 1 : 0);
         }
