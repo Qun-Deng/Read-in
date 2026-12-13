@@ -50,6 +50,8 @@ jobs:
       - run: npm ci
       - name: Unit tests
         run: npm test
+      - name: Agent evaluation report tests
+        run: node --test ../eval/agent/report.test.mjs
       - name: Type check and build
         run: npm run build
 

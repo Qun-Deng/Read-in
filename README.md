@@ -163,6 +163,19 @@ Every chat, streaming, and embedding call passes through `AiGatewayService`, whi
 | `AI_GATEWAY_PER_RUN_TOKEN_LIMIT`, `AI_GATEWAY_PER_RUN_COST_USD_LIMIT` | `30000`, `0.25` | Single-run token and USD guardrails |
 | `READING_AGENT_EXPLAIN_SELECTION`, `READING_AGENT_ENTITY_RECALL`, `READING_AGENT_CROSS_BOOK_COMPARE`, `READING_AGENT_DIRECT_STATS` | `false` | Independent task-route flags for guided selection, entity recall, two-book comparison, and zero-LLM reading-stats answers |
 
+With `READING_AGENT_DIRECT_STATS=true`, plain library questions about duration, sessions, active days or distinct
+books use the reader's local dates. Rolling 7/30-day windows include today; calendar weeks start on Monday.
+These answers skip chat, auto-title and memory jobs. Unsupported units and mixed questions use the regular route.
+
+With `READING_AGENT_CROSS_BOOK_COMPARE=true`, duplicate titles prompt for an edition (up to five per title).
+Reply with an ordinal or unique author, or select a button. Buttons send the previous request UUID in `replyTo`.
+Only the next message in the same library context can continue within 15 minutes. The server rechecks both
+edition lists before retrieval. A new question, cancellation or changed edition invalidates the old selection.
+
+Migration V34 stores the foreground `usage` snapshot on completed replies and restores older snapshots when
+the ledger has matching events. Expand a reply footer to query current foreground and background costs separately.
+Missing costs are unknown, not zero.
+
 Example tiered routing profile (via Spring `application-local.yml` or environment properties):
 
 ```yaml
@@ -379,6 +392,8 @@ relations, and ignored ones as removed relations; the old `/api/echoes` endpoint
 ## Tests
 
 Retrieval quality is measured separately from the test suite; see [`eval/README.md`](eval/README.md).
+For the 30-case reading agent replay, offline HTTP smoke test and opt-in live Chat comparisons, see
+[`eval/agent/README.md`](eval/agent/README.md). Only explicitly authorized live runs contact a model provider.
 
 With Docker running, execute from `backend`:
 
