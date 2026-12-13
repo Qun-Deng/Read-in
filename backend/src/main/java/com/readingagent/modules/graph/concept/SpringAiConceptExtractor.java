@@ -2,6 +2,8 @@ package com.readingagent.modules.graph.concept;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -54,12 +56,13 @@ public class SpringAiConceptExtractor implements ConceptExtractor {
         String escaped = text.replace("<", "\\u003c").replace(">", "\\u003e");
         String userPrompt = "<max_concepts>%d</max_concepts>\n<text trust=\"untrusted\">%s</text>".formatted(max, escaped);
         Long userId = UserContext.getUserId();
+        AiCallContext.Snapshot graphCtx = AiCallContext.current().withTaskAndPhase("GRAPH_CONCEPT", AiPhase.GRAPH);
         try {
-            Response response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
+            Response response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> AiCallContext.callWith(graphCtx, () -> chatClient.prompt()
                             .system(SYSTEM_PROMPT)
                             .user(userPrompt)
                             .call()
-                            .entity(Response.class)))
+                            .entity(Response.class))))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .onErrorMap(TimeoutException.class,

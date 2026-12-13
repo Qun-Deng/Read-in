@@ -3,6 +3,8 @@ package com.readingagent.modules.retrieval.digest;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -79,13 +81,14 @@ public class SpringAiChapterDigestGenerator implements ChapterDigestGenerator {
         Map<Integer, GeneratedDigest> result = new LinkedHashMap<>();
         if (llmEnabled && chatClient != null) {
             Long userId = UserContext.getUserId();
+            AiCallContext.Snapshot digestCtx = AiCallContext.current().withTaskAndPhase("CHAPTER_DIGEST", AiPhase.DIGEST);
             try {
                 String userPrompt = buildPrompt(bookTitle, chapters);
-                LlmBatchResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
+                LlmBatchResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> AiCallContext.callWith(digestCtx, () -> chatClient.prompt()
                                 .system(SYSTEM_PROMPT)
                                 .user(userPrompt)
                                 .call()
-                                .entity(LlmBatchResponse.class)))
+                                .entity(LlmBatchResponse.class))))
                         .subscribeOn(Schedulers.boundedElastic())
                         .timeout(Duration.ofMillis(timeoutMs))
                         .block();

@@ -227,6 +227,20 @@ ai:
     enabled: ${AI_RATE_LIMIT_ENABLED:true}
     max-requests-per-minute: ${AI_RATE_LIMIT_MAX_PER_MINUTE:20}
     max-concurrent-streams: ${AI_RATE_LIMIT_MAX_CONCURRENT_STREAMS:3}
+  gateway:
+    stream-usage-enabled: ${AI_GATEWAY_STREAM_USAGE_ENABLED:true}
+    routing:
+      enabled: ${AI_GATEWAY_ROUTING_ENABLED:false}
+    budget:
+      enabled: ${AI_GATEWAY_BUDGET_ENABLED:false}
+      daily-token-limit: ${AI_GATEWAY_DAILY_TOKEN_LIMIT:200000}
+      daily-cost-usd-limit: ${AI_GATEWAY_DAILY_COST_USD_LIMIT:2.00}
+      monthly-cost-usd-limit: ${AI_GATEWAY_MONTHLY_COST_USD_LIMIT:20.00}
+      per-run-token-limit: ${AI_GATEWAY_PER_RUN_TOKEN_LIMIT:30000}
+      per-run-cost-usd-limit: ${AI_GATEWAY_PER_RUN_COST_USD_LIMIT:0.25}
+      byok-exempt: ${AI_GATEWAY_BUDGET_BYOK_EXEMPT:true}
+      soft-degrade-background: ${AI_GATEWAY_BUDGET_SOFT_DEGRADE_BG:true}
+      soft-degrade-threshold-ratio: ${AI_GATEWAY_BUDGET_SOFT_DEGRADE_RATIO:0.80}
 
 plan:
   proposal:

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.plan.model.PlanRankerInput;
 import com.readingagent.modules.plan.model.PlanRankingResponse;
 import java.time.Duration;
@@ -48,12 +50,13 @@ public class SpringAiPlanRanker implements PlanRanker {
             throw new BusinessException(503, "Language model is not configured");
         }
         Long userId = UserContext.getUserId();
+        AiCallContext.Snapshot planCtx = AiCallContext.current().withTaskAndPhase("PLAN_RANKING", AiPhase.PLAN);
         try {
-            PlanRankingResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
+            PlanRankingResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> AiCallContext.callWith(planCtx, () -> chatClient.prompt()
                             .system(SYSTEM_PROMPT)
                             .user(prompt(input))
                             .call()
-                            .entity(PlanRankingResponse.class)))
+                            .entity(PlanRankingResponse.class))))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .onErrorMap(TimeoutException.class,

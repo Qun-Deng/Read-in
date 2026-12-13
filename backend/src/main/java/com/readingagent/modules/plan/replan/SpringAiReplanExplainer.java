@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.plan.model.ReplanExplanationResponse;
 import com.readingagent.modules.plan.model.ReplanExplainerInput;
 import java.time.Duration;
@@ -47,12 +49,13 @@ public class SpringAiReplanExplainer implements ReplanExplainer {
             throw new BusinessException(503, "Language model is not configured");
         }
         Long userId = UserContext.getUserId();
+        AiCallContext.Snapshot replanCtx = AiCallContext.current().withTaskAndPhase("PLAN_REPLAN", AiPhase.PLAN);
         try {
-            ReplanExplanationResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
+            ReplanExplanationResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> AiCallContext.callWith(replanCtx, () -> chatClient.prompt()
                             .system(SYSTEM_PROMPT)
                             .user(prompt(input))
                             .call()
-                            .entity(ReplanExplanationResponse.class)))
+                            .entity(ReplanExplanationResponse.class))))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .onErrorMap(TimeoutException.class,

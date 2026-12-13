@@ -3,6 +3,8 @@ package com.readingagent.modules.graph.community;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -63,12 +65,13 @@ public class SpringAiCommunitySummarizer implements CommunitySummarizer {
         }
         String userPrompt = buildPrompt(input);
         Long userId = UserContext.getUserId();
+        AiCallContext.Snapshot graphCtx = AiCallContext.current().withTaskAndPhase("GRAPH_COMMUNITY", AiPhase.GRAPH);
         try {
-            LlmResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
+            LlmResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> AiCallContext.callWith(graphCtx, () -> chatClient.prompt()
                             .system(SYSTEM_PROMPT)
                             .user(userPrompt)
                             .call()
-                            .entity(LlmResponse.class)))
+                            .entity(LlmResponse.class))))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .block();

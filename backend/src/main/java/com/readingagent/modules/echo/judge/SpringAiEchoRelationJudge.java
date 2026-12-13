@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.echo.model.EchoCandidate;
 import com.readingagent.modules.echo.model.EchoJudgeResponse;
 import com.readingagent.modules.echo.model.EchoJudgement;
@@ -69,12 +71,13 @@ public class SpringAiEchoRelationJudge implements EchoRelationJudge {
         }
         String userPrompt = prompt(source, candidates, maxSuggestions);
         Long userId = UserContext.getUserId();
+        AiCallContext.Snapshot echoCtx = AiCallContext.current().withTaskAndPhase("ECHO_JUDGE", AiPhase.ECHO);
         try {
-            EchoJudgeResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> chatClient.prompt()
+            EchoJudgeResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> AiCallContext.callWith(echoCtx, () -> chatClient.prompt()
                             .system(SYSTEM_PROMPT)
                             .user(userPrompt)
                             .call()
-                            .entity(EchoJudgeResponse.class)))
+                            .entity(EchoJudgeResponse.class))))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .onErrorMap(TimeoutException.class,

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import java.util.ArrayList;
@@ -64,7 +66,8 @@ final class ComparisonJudge {
         run.decisions++;
         try {
             String input = json.writeValueAsString(Map.of("question", question, "batches", candidates));
-            var response = model.call(new Prompt(List.of(new SystemMessage(SYSTEM), new UserMessage(input))));
+            var response = AiCallContext.callInPhase(AiPhase.ASSESS,
+                    () -> model.call(new Prompt(List.of(new SystemMessage(SYSTEM), new UserMessage(input)))));
             if (response != null && !response.hasToolCalls() && response.getResult() != null
                     && response.getResult().getOutput() != null) {
                 String raw = response.getResult().getOutput().getText();

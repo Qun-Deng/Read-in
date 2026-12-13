@@ -2,6 +2,8 @@ package com.readingagent.modules.memory.service;
 
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.cache.QueryEmbeddingCache;
 import com.readingagent.modules.memory.model.ReaderMemoryVO;
 import com.readingagent.modules.memory.repository.ReaderMemoryRepository;
@@ -116,16 +118,14 @@ public class MemoryService {
         if (!consolidationEnabled) {
             return;
         }
-        executor.execute(() -> {
-            UserContext.setUserId(userId);
+        AiCallContext.Snapshot asyncContext = AiCallContext.current().withPhase(AiPhase.MEMORY);
+        executor.execute(() -> UserContext.runAs(userId, () -> AiCallContext.runWith(asyncContext, () -> {
             try {
                 consolidateNow(userId, sessionId, keepRecentMessages, question, answer, bookIds, bookTitles);
             } catch (RuntimeException exception) {
                 log.warn("Async memory consolidation failed for session {}: {}", sessionId, exception.getMessage());
-            } finally {
-                UserContext.clear();
             }
-        });
+        })));
     }
 
     public void consolidateNow(
