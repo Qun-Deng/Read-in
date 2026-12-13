@@ -8,11 +8,11 @@ import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
 import com.readingagent.modules.readingagent.model.AgentActionProposal;
+import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -32,7 +32,6 @@ public class AgentConversationStore {
             Long questionId,
             Long answerId,
             String sessionScope,
-            String answerStatus,
             ReadingAgentResponseVO replayResponse) {
     }
 
@@ -45,39 +44,45 @@ public class AgentConversationStore {
     }
 
     @Transactional
-    public Turn startTurn(ResolvedScope scope, Long sessionId, String question) {
+    public Turn startTurn(ResolvedScope scope, ReadingAgentRequest request) {
         long userId = scope.userId();
         UUID requestId = scope.requestId();
+        Long sessionId = request.sessionId();
+        String question = request.question().strip();
         String expectedSessionScope = scope.level() == ScopeLevel.LIBRARY ? "LIBRARY" : "BOOK";
 
+        // Serialize only the short create-or-replay transaction, never a model invocation.
+        Boolean claimed = jdbc.queryForObject("SELECT pg_try_advisory_xact_lock(hashtextextended(?, ?))",
+                Boolean.class, requestId.toString(), userId);
+        if (!Boolean.TRUE.equals(claimed)) {
+            throw new BusinessException(409, "This question is already being answered");
+        }
+        // A retry after the meta event can legitimately supply the newly assigned session ID.
+        String fingerprintInput = toJson(new Object[] {question, request.intentHint(), request.effectiveScope(),
+                scope.maxChunkIndex(), scope.zoneId().getId()});
         List<Turn> existing = jdbc.query("""
                 SELECT q.session_id, q.id AS question_id, s.scope AS session_scope,
                        a.id AS answer_id, a.status, a.content, a.actions::text AS actions,
-                       q.scope_level, q.spoiler_guard
+                       q.agent_request_hash = sha256(convert_to(?, 'UTF8')) AS matches_request
                 FROM chat_messages q
                 JOIN chat_sessions s ON s.id = q.session_id AND s.user_id = q.user_id
                 LEFT JOIN chat_messages a ON a.user_id = q.user_id AND a.request_id = q.request_id AND a.role = 'ASSISTANT'
                 WHERE q.user_id = ? AND q.request_id = ? AND q.role = 'USER'
                 """, (rs, i) -> {
             long existingSession = rs.getLong("session_id");
-            long answerId = rs.getLong("answer_id");
-            String status = rs.getString("status");
-            String recordedScope = rs.getString("scope_level");
-            Boolean recordedSpoiler = (Boolean) rs.getObject("spoiler_guard");
-            ReadingAgentResponseVO replay = null;
-            if ("COMPLETED".equals(status)) {
-                replay = new ReadingAgentResponseVO(
-                        existingSession,
-                        requestId,
-                        recordedScope != null ? recordedScope : scope.level().name(),
-                        recordedSpoiler != null ? recordedSpoiler : scope.spoilerGuard(),
-                        rs.getString("content"),
-                        loadCitations(userId, answerId),
-                        parseActions(rs.getString("actions")));
+            if (!rs.getBoolean("matches_request") || (sessionId != null && sessionId != existingSession)) {
+                throw new BusinessException(409, "Request ID belongs to a different reading context");
             }
+            long answerId = rs.getLong("answer_id");
+            if (!"COMPLETED".equals(rs.getString("status"))) {
+                throw new BusinessException(409, "Request already exists and cannot be replayed");
+            }
+            ReadingAgentResponseVO replay = new ReadingAgentResponseVO(
+                    existingSession, requestId, scope.level().name(), scope.spoilerGuard(),
+                    rs.getString("content"), loadCitations(userId, answerId), parseActions(rs.getString("actions")));
             return new Turn(existingSession, requestId, rs.getLong("question_id"), answerId,
-                    rs.getString("session_scope"), status, replay);
-        }, userId, requestId);
+                    rs.getString("session_scope"), replay);
+        }, fingerprintInput, userId, requestId);
 
         if (!existing.isEmpty()) {
             return existing.getFirst();
@@ -117,30 +122,51 @@ public class AgentConversationStore {
         long questionId = jdbc.queryForObject("""
                 INSERT INTO chat_messages (
                     session_id, user_id, request_id, role, content, status,
-                    scope_level, spoiler_guard, selection_quote
-                ) VALUES (?, ?, ?, 'USER', ?, 'COMPLETED', ?, ?, ?) RETURNING id
+                    scope_level, spoiler_guard, selection_quote, max_chunk_index, agent_request_hash
+                ) VALUES (?, ?, ?, 'USER', ?, 'COMPLETED', ?, ?, ?, ?, sha256(convert_to(?, 'UTF8'))) RETURNING id
                 """, Long.class,
-                resolvedSession, userId, requestId, question.strip(),
-                scope.level().name(), scope.spoilerGuard(), selectionQuote);
+                resolvedSession, userId, requestId, question,
+                scope.level().name(), scope.spoilerGuard(), selectionQuote, scope.maxChunkIndex(), fingerprintInput);
 
         long answerId = jdbc.queryForObject("""
                 INSERT INTO chat_messages (session_id, user_id, request_id, role, status)
                 VALUES (?, ?, ?, 'ASSISTANT', 'PENDING') RETURNING id
                 """, Long.class, resolvedSession, userId, requestId);
 
-        return new Turn(resolvedSession, requestId, questionId, answerId, expectedSessionScope, "PENDING", null);
+        return new Turn(resolvedSession, requestId, questionId, answerId, expectedSessionScope, null);
     }
 
-    public List<HistoryMessage> history(long userId, long sessionId, long beforeMessageId, int limit) {
-        List<HistoryMessage> latest = jdbc.query("""
-                SELECT role, content FROM chat_messages
-                WHERE user_id = ? AND session_id = ? AND id < ? AND status = 'COMPLETED'
-                ORDER BY id DESC LIMIT ?
-                """, (rs, i) -> new HistoryMessage(rs.getString("role"), rs.getString("content")),
-                userId, sessionId, beforeMessageId, limit);
-        List<HistoryMessage> ordered = new ArrayList<>(latest);
-        Collections.reverse(ordered);
-        return ordered;
+    public List<HistoryMessage> history(ResolvedScope scope, long sessionId, long beforeMessageId, int limit) {
+        if (scope.spoilerGuard() && scope.maxChunkIndex() == null) {
+            return List.of();
+        }
+        // Scope belongs to the question. Keep or drop the entire pair, including after a rewind.
+        // An index rebuilt since the question was asked cannot establish the old reading boundary.
+        return jdbc.query("""
+                SELECT q.content AS question, a.content AS answer
+                FROM chat_messages q
+                JOIN chat_messages a ON a.user_id = q.user_id AND a.session_id = q.session_id
+                    AND a.request_id = q.request_id AND a.role = 'ASSISTANT'
+                WHERE q.user_id = ? AND q.session_id = ? AND q.role = 'USER'
+                  AND q.id < ? AND a.id < ? AND q.status = 'COMPLETED' AND a.status = 'COMPLETED'
+                  AND (NOT ? OR (
+                    q.spoiler_guard IS TRUE AND q.max_chunk_index <= ?
+                    AND EXISTS (
+                      SELECT 1 FROM book_chunks c
+                      WHERE c.user_id = q.user_id AND c.book_id = ? AND c.chunk_index = q.max_chunk_index
+                        AND c.created_at <= q.created_at
+                    )
+                  ))
+                ORDER BY q.id DESC LIMIT ?
+                """, rs -> {
+            List<HistoryMessage> messages = new ArrayList<>();
+            while (rs.next()) {
+                messages.addFirst(new HistoryMessage("ASSISTANT", rs.getString("answer")));
+                messages.addFirst(new HistoryMessage("USER", rs.getString("question")));
+            }
+            return messages;
+        }, scope.userId(), sessionId, beforeMessageId, beforeMessageId, scope.spoilerGuard(),
+                scope.maxChunkIndex(), scope.bookId(), limit / 2);
     }
 
     @Transactional
@@ -154,7 +180,7 @@ public class AgentConversationStore {
                 UPDATE chat_messages
                 SET status = 'COMPLETED', content = ?, actions = CAST(? AS jsonb), updated_at = now()
                 WHERE id = ? AND user_id = ? AND status = 'PENDING'
-                """, content, toJson(actions), turn.answerId(), userId);
+                """, content, actions == null || actions.isEmpty() ? null : toJson(actions), turn.answerId(), userId);
         if (updated == 0) {
             throw new BusinessException(409, "Agent turn is no longer pending");
         }
@@ -184,7 +210,8 @@ public class AgentConversationStore {
                             ELSE 'PASSAGE' END AS type,
                        COALESCE(c.note_id, c.reflection_id, c.chunk_id) AS ref_id,
                        COALESCE(n.chapter_title, r.chapter_title, k.anchor_json ->> 'chapterTitle', k.chapter_title) AS chapter,
-                       COALESCE(concat_ws(E'\\n', n.quote, n.content), r.content, k.content) AS text,
+                       CASE WHEN c.note_id IS NOT NULL THEN concat_ws(E'\\n', n.quote, n.content)
+                            ELSE COALESCE(r.content, k.content) END AS text,
                        n.cfi, COALESCE(r.spine_index, CAST(k.anchor_json ->> 'spineIndex' AS INTEGER)) AS spine
                 FROM chat_message_citations c
                 LEFT JOIN reading_notes n ON n.id = c.note_id
@@ -208,14 +235,11 @@ public class AgentConversationStore {
         }, userId, messageId);
     }
 
-    private String toJson(List<AgentActionProposal> actions) {
-        if (actions == null || actions.isEmpty()) {
-            return null;
-        }
+    private String toJson(Object value) {
         try {
-            return objectMapper.writeValueAsString(actions);
+            return objectMapper.writeValueAsString(value);
         } catch (JsonProcessingException exception) {
-            throw new IllegalStateException("Unable to serialize agent actions", exception);
+            throw new IllegalStateException("Unable to serialize agent data", exception);
         }
     }
 

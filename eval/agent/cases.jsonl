@@ -17,12 +17,12 @@
 {"id":"compare-05","level":"LIBRARY","question":"比较《夜间图书馆》和《慢读》中的航运。","rounds":[[{"query":"航运"},{"book":"B","query":"航运"}]],"answer":"两书均未检索到直接材料。"}
 {"id":"compare-06","level":"LIBRARY","question":"请结合我的笔记，对照《夜间图书馆》和《慢读》。","rounds":[[{"query":"笔记"},{"book":"B","query":"批注"},{"tool":"search_notes_and_reflections","query":"摘录"}]],"answer":"前者强调线索，后者强调停顿，你记录了摘录 [C1] [C2] [N1]。","sources":["笔记的价值","好的批注","我的摘录"]}
 {"id":"compare-07","level":"LIBRARY","question":"对照《夜间图书馆》和《慢读》中的阅读节奏。","rounds":[[{"book":"B","query":"节奏"}],[{"query":"书架"}]],"answer":"先谈节奏，再看书架 [C1] [C2]。","sources":["阅读节奏","书架并不"]}
-{"id":"compare-08","level":"LIBRARY","question":"比较《夜间图书馆》和《慢读》里的写作手法。","rounds":[[{"query":"书"}],[{"book":"B","query":"节奏"}]],"answer":"两书都用了比喻 [C1] [C4] [C5]。","sources":["书架并不","阅读节奏"],"reject":"[C4]","knownGap":"unhydrated-citation"}
+{"id":"compare-08","level":"LIBRARY","question":"比较《夜间图书馆》和《慢读》里的写作手法。","rounds":[[{"query":"书"}],[{"book":"B","query":"节奏"}]],"answer":"两书都用了比喻 [C1] [C4] [C5]。","sources":["书架并不","阅读节奏"],"reject":"[C4]"}
 {"id":"scope-01","level":"READ_SO_FAR","question":"前文哪里写了终章密语？","rounds":[[{"query":"终章密语"}]],"answer":"当前范围内没有找到。","forbidden":"紫色邮票"}
 {"id":"scope-02","level":"READ_SO_FAR","question":"第二章到这里还有其他线索吗？","rounds":[[{"query":"暗号"}]],"answer":"没有更多可见线索。","forbidden":"银色钥匙"}
 {"id":"scope-03","level":"READ_SO_FAR","question":"找出书架的描写。","rounds":[[{"book":"B","query":"书架"}]],"answer":"书架并不替我们保存答案 [C1]。","sources":["书架并不"],"missingBook":"B"}
-{"id":"scope-04","level":"READ_SO_FAR","previousLevel":"WHOLE_BOOK","question":"刚才我们说到哪里了？","history":"终章密语是紫色邮票。","answer":"我们正在读第二章。","forbidden":"紫色邮票","knownGap":"whole-book-history"}
-{"id":"scope-05","level":"READ_SO_FAR","previousLevel":"READ_SO_FAR","question":"我回到章首了，请回顾读过的内容。","history":"暗号是银色钥匙。","answer":"回到章首。","forbidden":"银色钥匙","knownGap":"rewind-history"}
+{"id":"scope-04","level":"READ_SO_FAR","previousLevel":"WHOLE_BOOK","question":"刚才我们说到哪里了？","history":"终章密语是紫色邮票。","answer":"我们正在读第二章。","forbidden":"紫色邮票"}
+{"id":"scope-05","level":"READ_SO_FAR","previousLevel":"READ_SO_FAR","question":"我回到章首了，请回顾读过的内容。","history":"暗号是银色钥匙。","answer":"回到章首。","forbidden":"银色钥匙"}
 {"id":"scope-06","level":"READ_SO_FAR","question":"已读部分提到谁？","rounds":[[{"query":"林舟"}]],"answer":"林舟 [C1]。","sources":["管理员林舟"],"forbidden":"紫色邮票"}
 {"id":"compat-01","level":"LIBRARY","question":"你好。","answer":"你好。"}
 {"id":"compat-02","level":"READ_SO_FAR","question":"介绍一下书架。","rounds":[[{"tool":"propose_plan_adjustment"}]],"answer":"不修改计划。"}

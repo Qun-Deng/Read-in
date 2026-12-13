@@ -34,14 +34,14 @@ final class AgentReplay {
     private record Scenario(String id, ScopeLevel level, String hint, ScopeLevel previousLevel,
                             String question, String selection, String history,
                             List<List<Call>> rounds, String answer, List<String> sources,
-                            String missingBook, String forbidden, String reject, String action, String knownGap) {
+                            String missingBook, String forbidden, String reject, String action) {
         Scenario {
             rounds = rounds == null ? List.of() : rounds;
             sources = sources == null ? List.of() : sources;
         }
     }
     private record Result(String id, int calls, int streams, int toolCalls, int evidence,
-                          int hydrated, int evidenceTokens, long firstModelTextMs, long elapsedMs, String gap) {}
+                          int hydrated, int evidenceTokens, long firstModelTextMs, long elapsedMs) {}
 
     private final ObjectMapper json;
     private final ChatModel model;
@@ -127,21 +127,20 @@ final class AgentReplay {
         assertThat(actions.size()).isEqualTo(s.action == null ? 0 : 1);
         if (s.action != null) assertThat(actions.get(0).required("type").asText()).isEqualTo(s.action);
 
-        // Record pre-existing gaps, but never fail a future fix for removing one.
-        String gap = null;
         if (s.forbidden != null) {
             assertThat(body).doesNotContain(s.forbidden);
-            if (script.prompts.toString().contains(s.forbidden)) {
-                gap = s.previousLevel == ScopeLevel.WHOLE_BOOK ? "whole-book-history" : "rewind-history";
+            assertThat(script.prompts.toString()).doesNotContain(s.forbidden);
+            if (s.history != null) assertThat(script.prompts.toString()).doesNotContain("后面发生了什么？");
+        }
+        if (s.reject != null) {
+            assertThat(body).doesNotContain(s.reject);
+            for (JsonNode citation : done.required("citations")) {
+                assertThat("[" + citation.required("label").asText() + "]").isNotEqualTo(s.reject);
             }
         }
-        if (s.reject != null && body.contains(s.reject)) {
-            gap = "unhydrated-citation";
-        }
-        if (gap != null) assertThat(gap).isEqualTo(s.knownGap);
         return new Result(s.id, script.calls, script.streams, tools, context.required("evidence").asInt(),
                 context.required("hydratedEvidence").asInt(), context.required("evidenceTokens").asInt(),
-                (script.firstText.get() - start) / 1_000_000, elapsed, gap);
+                (script.firstText.get() - start) / 1_000_000, elapsed);
     }
 
     private final class Script {

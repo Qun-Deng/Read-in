@@ -104,7 +104,7 @@ public class ReadingAgentStreamService {
         AgentConversationStore.Turn turn;
         try {
             scope = engine.resolveScope(userId, request, zone);
-            turn = store.startTurn(scope, request.sessionId(), request.question());
+            turn = store.startTurn(scope, request);
         } catch (Throwable exception) {
             stream.fail(exception);
             return;
@@ -120,11 +120,6 @@ public class ReadingAgentStreamService {
             stream.done(turn.replayResponse());
             return;
         }
-        if (!"PENDING".equals(turn.answerStatus()) || turn.questionId() == null) {
-            stream.fail(new BusinessException(409, "This question is already being answered"));
-            return;
-        }
-
         long runStart = System.nanoTime();
         Long runId = traceRecorder
                 .map(recorder -> recorder.startRun(
@@ -132,7 +127,7 @@ public class ReadingAgentStreamService {
                 .orElse(null);
 
         try {
-            List<HistoryMessage> history = store.history(userId, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
+            List<HistoryMessage> history = store.history(scope, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
             ReadingAgentEngine.ExecutionResult execution = engine.execute(
                     scope,
                     turn.sessionId(),
@@ -149,7 +144,11 @@ public class ReadingAgentStreamService {
                         }
                     });
 
-            List<EvidenceItem> allowedEvidence = execution.registry().allEvidence().stream()
+            long visibleCount = execution.registry().allEvidence().stream()
+                    .filter(item -> SpoilerBoundary.allows(scope, item))
+                    .count();
+            // The registry may contain more candidates than fit in the final prompt.
+            List<EvidenceItem> allowedEvidence = execution.envelope().hydratedEvidence().stream()
                     .filter(item -> SpoilerBoundary.allows(scope, item))
                     .toList();
             stream.send("context", Map.of(
@@ -157,7 +156,7 @@ public class ReadingAgentStreamService {
                     "spoilerGuard", scope.spoilerGuard(),
                     "toolCalls", execution.toolCalls(),
                     "decisionRounds", execution.decisionRounds(),
-                    "evidence", allowedEvidence.size(),
+                    "evidence", visibleCount,
                     "hydratedEvidence", execution.envelope().hydratedEvidence().size(),
                     "evidenceTokens", execution.envelope().estimatedEvidenceTokens()));
 
@@ -191,7 +190,7 @@ public class ReadingAgentStreamService {
                                 if (!tail.isEmpty()) {
                                     stream.send("token", Map.of("text", tail));
                                 }
-                                finish(userId, scope, turn, request.question(), execution, raw.toString(),
+                                finish(userId, scope, turn, request.question(), execution, allowedEvidence, raw.toString(),
                                         runId, runStart, stream);
                             }));
             stream.subscription(subscription);
@@ -210,6 +209,7 @@ public class ReadingAgentStreamService {
             AgentConversationStore.Turn turn,
             String question,
             ReadingAgentEngine.ExecutionResult execution,
+            List<EvidenceItem> allowedEvidence,
             String raw,
             Long runId,
             long runStart,
@@ -220,9 +220,6 @@ public class ReadingAgentStreamService {
             return;
         }
         try {
-            List<EvidenceItem> allowedEvidence = execution.registry().allEvidence().stream()
-                    .filter(item -> SpoilerBoundary.allows(scope, item))
-                    .toList();
             CitationFilter.Result filtered = CitationFilter.apply(raw, allowedEvidence);
             if (filtered.text().isBlank()) {
                 throw new BusinessException(502, "The reading agent returned an empty answer");

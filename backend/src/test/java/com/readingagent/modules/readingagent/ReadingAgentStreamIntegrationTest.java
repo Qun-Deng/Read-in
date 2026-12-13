@@ -2,19 +2,27 @@ package com.readingagent.modules.readingagent;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import com.readingagent.modules.readingagent.engine.ReadingAgentEngine;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ReadingScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
+import com.readingagent.modules.readingagent.service.AgentConversationStore;
 import io.jsonwebtoken.Jwts;
 import java.nio.charset.StandardCharsets;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -76,6 +84,7 @@ class ReadingAgentStreamIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @Autowired ReadingAgentEngine engine;
+    @Autowired AgentConversationStore store;
     @MockitoBean(name = "userScopedChatModel") ChatModel chatModel;
     @MockitoBean EmbeddingClient embeddingClient;
 
@@ -116,6 +125,54 @@ class ReadingAgentStreamIntegrationTest {
     }
 
     @Test
+    void onlyOneConcurrentRequestCanStartThePendingTurn() throws Exception {
+        long user = jdbc.queryForObject("INSERT INTO users (username, password_hash) VALUES (?, 'unused') RETURNING id",
+                Long.class, "reader_" + UUID.randomUUID());
+        var request = new ReadingAgentRequest(null, UUID.randomUUID(), "你好", null, ReadingScope.library());
+        var scope = engine.resolveScope(user, request, ZoneOffset.UTC);
+        var barrier = new CyclicBarrier(2);
+        Callable<Integer> start = () -> {
+            barrier.await(5, TimeUnit.SECONDS);
+            try {
+                store.startTurn(scope, request);
+                return 200;
+            } catch (BusinessException error) {
+                return error.getCode();
+            }
+        };
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = executor.submit(start);
+            var second = executor.submit(start);
+            assertThat(List.of(first.get(), second.get())).containsExactlyInAnyOrder(200, 409);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_sessions WHERE user_id = ?", Integer.class, user))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void guardedHistoryRetainsCompletedPairsOnlyWhileTheirIndexedBoundaryIsValid() throws Exception {
+        long user = jdbc.queryForObject("INSERT INTO users (username, password_hash) VALUES (?, 'unused') RETURNING id",
+                Long.class, "reader_" + UUID.randomUUID());
+        long book = seedBook(user, "回翻");
+        long chunk = seedChunk(user, book, 0, 1, "开头", "BODY", "第一段包含一个已知人物。");
+        var input = new ReadingScope(ScopeLevel.READ_SO_FAR, book, 1, true, null, null, 0, null, null);
+        var request = new ReadingAgentRequest(null, UUID.randomUUID(), "人物", null, input);
+        var scope = engine.resolveScope(user, request, ZoneOffset.UTC);
+        var turn = store.startTurn(scope, request);
+        assertThat(store.history(scope, turn.sessionId(), Long.MAX_VALUE, 6)).isEmpty();
+        store.complete(user, turn, "前文", List.of(), List.of());
+        var expected = List.of(new HistoryMessage("USER", "人物"), new HistoryMessage("ASSISTANT", "前文"));
+        assertThat(store.history(scope, turn.sessionId(), Long.MAX_VALUE, 6)).isEqualTo(expected);
+        jdbc.update("DELETE FROM book_chunks WHERE id = ?", chunk);
+        seedChunk(user, book, 0, 1, "开头", "BODY", "重建索引后的位置可能已改变。");
+        assertThat(store.history(scope, turn.sessionId(), Long.MAX_VALUE, 6)).isEmpty();
+        var whole = engine.resolveScope(user, new ReadingAgentRequest(null, UUID.randomUUID(), "回顾", null,
+                new ReadingScope(ScopeLevel.WHOLE_BOOK, book, null, false, null, null, null, null, null)),
+                ZoneOffset.UTC);
+        assertThat(store.history(whole, turn.sessionId(), Long.MAX_VALUE, 6)).isEqualTo(expected);
+    }
+
+    @Test
     void replayAgentBaseline() throws Exception {
         JsonNode login = registerReader();
         long user = login.path("userId").asLong();
@@ -136,6 +193,10 @@ class ReadingAgentStreamIntegrationTest {
 
         new AgentReplay(json, chatModel, Map.of("A", a, "B", b))
                 .run(payload -> performSse(login.path("token").asText(), payload));
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM chat_message_citations
+                WHERE user_id = ? AND citation_label IN ('C4', 'C99')
+                """, Integer.class, user)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM reading_reflections WHERE user_id = ?",
                 Integer.class, user)).isZero();
     }
@@ -201,7 +262,7 @@ class ReadingAgentStreamIntegrationTest {
 
         // Verify V27 scope columns persisted cleanly on USER message
         Map<String, Object> msgRow = jdbc.queryForMap("""
-                SELECT scope_level, spoiler_guard, selection_quote
+                SELECT session_id, scope_level, spoiler_guard, selection_quote
                 FROM chat_messages
                 WHERE user_id = ? AND request_id = ? AND role = 'USER'
                 """, userId, requestId);
@@ -220,7 +281,12 @@ class ReadingAgentStreamIntegrationTest {
 
         // Idempotent replay with same requestId does NOT invoke ChatModel again
         String replayBody = performSse(token, payload);
-        assertThat(replayBody).contains("event:done").contains("[C1]");
+        assertThat(replayBody).contains("event:done", "[C1]", "萨拉玛诺老头住在同层");
+        var retry = new HashMap<>(payload);
+        retry.put("sessionId", msgRow.get("session_id"));
+        assertThat(performSse(token, retry)).contains("event:done");
+        retry.put("scope", Map.of("level", "WHOLE_BOOK", "bookId", bookId));
+        assertThat(performSse(token, retry)).contains("event:error", "409").doesNotContain("event:done");
         verify(chatModel, times(2)).call(any(Prompt.class));
         verify(chatModel, times(1)).stream(any(Prompt.class));
     }
