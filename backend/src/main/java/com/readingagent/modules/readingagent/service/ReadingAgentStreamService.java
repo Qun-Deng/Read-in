@@ -104,7 +104,7 @@ public class ReadingAgentStreamService {
         AgentConversationStore.Turn turn;
         try {
             scope = engine.resolveScope(userId, request, zone);
-            turn = store.startTurn(scope, request.sessionId(), request.question());
+            turn = store.startTurn(scope, request);
         } catch (Throwable exception) {
             stream.fail(exception);
             return;
@@ -120,11 +120,6 @@ public class ReadingAgentStreamService {
             stream.done(turn.replayResponse());
             return;
         }
-        if (!"PENDING".equals(turn.answerStatus()) || turn.questionId() == null) {
-            stream.fail(new BusinessException(409, "This question is already being answered"));
-            return;
-        }
-
         long runStart = System.nanoTime();
         Long runId = traceRecorder
                 .map(recorder -> recorder.startRun(
