@@ -34,7 +34,7 @@ public class EntityRecall {
         CLARIFY("这个称呼可能指不同的人。能选中具体名字，或补充一句前文吗？"),
         NO_POSITION("暂时无法确认已读位置。请补充一段前文，我会只根据这段内容判断。"),
         EMPTY("在已读正文里没找到足够的直接依据。能提供另一个称呼或一段上下文吗？"),
-        UNAVAILABLE("暂时无法查询本书的原文索引，请稍后重试。");
+        UNAVAILABLE("暂时无法完成原文回查，请稍后重试。");
 
         final String reply;
         Outcome(String reply) {
@@ -60,7 +60,8 @@ public class EntityRecall {
             throw ex;
         } catch (RuntimeException ex) {
             run.budget.checkActive();
-            if (ex instanceof BusinessException business && business.getCode() == 403) throw business;
+            if (ex instanceof BusinessException business && (business.getCode() == 401
+                    || business.getCode() == 403 || business.getCode() == 404)) throw business;
             log.warn("Entity recall unavailable: {}", ex.getClass().getSimpleName());
             return Outcome.UNAVAILABLE;
         }
@@ -76,7 +77,8 @@ public class EntityRecall {
         run.budget.reserveChat();
         run.decisions++;
         var response = model.call(prompt);
-        if (response == null || response.getResult() == null || response.hasToolCalls()) return "";
+        if (response == null || response.getResult() == null || response.getResult().getOutput() == null
+                || response.hasToolCalls()) return "";
         String text = response.getResult().getOutput().getText();
         return text == null ? "" : text.strip();
     }
@@ -96,9 +98,9 @@ public class EntityRecall {
                     || anchor == null || anchor.spineIndex() > scope.spineIndex()
                     || anchor.chunkIndex() > scope.maxChunkIndex()) continue;
             String text = hit.content();
-            int at = text.toLowerCase(Locale.ROOT).indexOf(term.toLowerCase(Locale.ROOT));
+            int at = indexOfName(text, term);
             if (at < 0) continue; // Hybrid retrieval may also return unrelated neighbours.
-            if (anchor.chunkIndex() == scope.maxChunkIndex()) {
+            if (anchor.spineIndex() == scope.spineIndex() && anchor.chunkIndex() == scope.maxChunkIndex()) {
                 // The current chunk can straddle the visible page. Never expose the tail.
                 if (!exact) continue;
                 text = text.substring(0, at + term.length());
@@ -111,5 +113,13 @@ public class EntityRecall {
         run.step("tool:search_passages", (exact ? "查找已读正文中的提及" : "按候选称呼补查原文")
                 + (found ? "，找到相关片段" : "，未找到可用片段"), (System.nanoTime() - start) / 1_000_000);
         return found;
+    }
+
+    private static int indexOfName(String text, String term) {
+        // Case folding the entire string can move the offset used to clip the visible prefix.
+        for (int i = 0; i <= text.length() - term.length(); i++) {
+            if (text.regionMatches(true, i, term, 0, term.length())) return i;
+        }
+        return -1;
     }
 }

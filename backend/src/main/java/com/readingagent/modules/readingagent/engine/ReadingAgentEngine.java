@@ -165,32 +165,26 @@ public class ReadingAgentEngine {
             bookNotes = books.getFirst().notes();
         }
         boolean spoilerGuard = raw.effectiveSpoilerGuard();
-        Integer maxChunkIndex = null;
-        if (spoilerGuard && bookId != null) {
-            maxChunkIndex = positionResolver.resolveMaxChunkIndex(
-                    userId,
-                    new ReadingPositionQuery(
-                            bookId,
-                            raw.maxChunkIndex(),
-                            raw.spineIndex(),
-                            raw.pageAnchorExcerpt(),
-                            raw.chapterFraction(),
-                            true));
-        }
-        return new ResolvedScope(
+        var scope = new ResolvedScope(
                 userId,
                 level,
                 bookId,
                 bookTitle,
                 raw.spineIndex(),
                 spoilerGuard,
-                maxChunkIndex,
+                null,
                 raw.selection(),
                 raw.graphAnchor(),
                 zoneId,
                 request.requestId(),
                 raw.effectiveAllowExternalKnowledge(),
                 bookNotes);
+        if (!spoilerGuard || bookId == null) return scope;
+        var position = new ReadingPositionQuery(bookId, raw.maxChunkIndex(), raw.spineIndex(),
+                raw.pageAnchorExcerpt(), raw.chapterFraction(), true);
+        return scope.withMaxChunkIndex(router.route(scope, request) == Task.ENTITY_RECALL
+                ? positionResolver.resolveAnchoredPrefix(userId, position)
+                : positionResolver.resolveMaxChunkIndex(userId, position));
     }
 
     public ExecutionResult execute(
@@ -228,7 +222,7 @@ public class ReadingAgentEngine {
             outcome = entityRecall.gather(run, model);
         }
         long start = System.nanoTime();
-        PromptEnvelope envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
+        PromptEnvelope envelope = contextAssembler.assemble(run.scope.withoutSelectionTail(), request.question(), request.intentHint(),
                 List.of(), run.registry, null, null, null, List.of());
         if (outcome != null && outcome.reply == null && envelope.hydratedEvidence().isEmpty()) {
             outcome = EntityRecall.Outcome.EMPTY;
@@ -371,14 +365,13 @@ public class ReadingAgentEngine {
         Prompt finalPrompt = new Prompt(List.of(new SystemMessage(system), new UserMessage(envelope.dynamicUserPrompt())));
         run.budget.reserveChat();
         return model.stream(finalPrompt)
-                    .mapNotNull(chatResponse -> {
-                        if (chatResponse == null || chatResponse.getResult() == null
-                                || chatResponse.getResult().getOutput() == null) {
-                            return null;
-                        }
-                        return chatResponse.getResult().getOutput().getText();
-                    })
-                    .filter(text -> text != null && !text.isEmpty());
+                .mapNotNull(chatResponse -> {
+                    if (chatResponse.getResult() == null || chatResponse.getResult().getOutput() == null) {
+                        return null;
+                    }
+                    return chatResponse.getResult().getOutput().getText();
+                })
+                .filter(text -> !text.isEmpty());
     }
 
     private static ExecutionResult result(RunState run, PromptEnvelope envelope, Flux<String> stream) {

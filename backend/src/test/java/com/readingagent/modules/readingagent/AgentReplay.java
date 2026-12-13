@@ -91,7 +91,7 @@ final class AgentReplay {
             scope.put("spineIndex", 2);
             scope.put("pageAnchorExcerpt", "读者小满在书上写道：笔记的价值不是替记忆归档");
             if (s.selection != null) {
-                scope.put("selection", Map.of("quote", s.selection));
+                scope.put("selection", Map.of("quote", s.selection, "afterContext", "选区后的未读标记"));
             }
         }
         payload.put("scope", scope);
@@ -111,6 +111,7 @@ final class AgentReplay {
         String task = GUIDED && s.task != null ? s.task : "LEGACY";
         assertThat(context.required("task").asText()).isEqualTo(task);
         if (!task.equals("LEGACY")) {
+            assertThat(script.prompts.toString()).doesNotContain("选区后的未读标记");
             assertThat(script.calls).isEqualTo(s.rewrite == null ? 0 : 1);
             assertThat(script.streams).isEqualTo(s.template == null ? 1 : 0);
         }

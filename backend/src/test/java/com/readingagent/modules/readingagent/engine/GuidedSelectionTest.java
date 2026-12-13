@@ -102,6 +102,19 @@ class GuidedSelectionTest {
     }
 
     @Test
+    void doesNotTreatVectorNeighboursWithoutTheProposedNameAsConfirmation() {
+        when(model.call(any(Prompt.class))).thenReturn(
+                new ChatResponse(List.of(new Generation(new AssistantMessage("林州")))));
+        when(rag.retrieve(10L, "林州", 3, 8)).thenReturn(List.of(hit(10L, 1, "BODY"),
+                new RetrievedChunk(2L, 10L, "林州在下一页", new SourceAnchor("第三章", 3, 8, ""), "BODY")));
+        var run = state(8, 2);
+        assertThat(recall.gather(run, model)).isEqualTo(EntityRecall.Outcome.EMPTY);
+        assertThat(run.registry.allEvidence()).isEmpty();
+        assertThat(run.decisions).isOne();
+        assertThat(run.toolCalls).isEqualTo(2);
+    }
+
+    @Test
     void cancellationDuringLookupPreventsFurtherModelCalls() {
         when(rag.findFirstMentions(10L, "林舟", 8, 2, 2)).thenAnswer(inv -> {
             cancelled.set(true);

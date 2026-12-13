@@ -64,10 +64,7 @@ public class ReadingPositionResolver {
             return null;
         }
 
-        List<SpineChunkPositionRow> spineChunks = chapterChunkCache != null
-                ? chapterChunkCache.getSpinePositionRows(userId, query.bookId(), resolvedSpine,
-                        () -> chunkMapper.findChapterChunks(userId, query.bookId(), resolvedSpine, null))
-                : chunkMapper.findSpineChunksForPosition(userId, query.bookId(), resolvedSpine);
+        List<SpineChunkPositionRow> spineChunks = positions(userId, query.bookId(), resolvedSpine);
         if (spineChunks == null || spineChunks.isEmpty()) {
             return chunkMapper.findMaxChunkIndexUpToSpine(userId, query.bookId(), resolvedSpine);
         }
@@ -83,6 +80,26 @@ public class ReadingPositionResolver {
         }
 
         return spineChunks.getLast().chunkIndex();
+    }
+
+    /** Guided lookups cannot treat a missing page anchor as permission to read to chapter end. */
+    public Integer resolveAnchoredPrefix(long userId, ReadingPositionQuery query) {
+        Integer spine = query.spineIndex();
+        if (spine == null || spine < 1) return null;
+        var rows = positions(userId, query.bookId(), spine);
+        Integer bound = rows == null ? null : matchByAnchorExcerpt(rows, query.anchorExcerpt());
+        if (bound == null && spine > 1) {
+            bound = chunkMapper.findMaxChunkIndexUpToSpine(userId, query.bookId(), spine - 1);
+        }
+        if (bound == null || query.explicitMaxChunkIndex() == null) return bound;
+        return Math.min(bound, Math.max(0, query.explicitMaxChunkIndex()));
+    }
+
+    private List<SpineChunkPositionRow> positions(long userId, Long bookId, int spine) {
+        return chapterChunkCache != null
+                ? chapterChunkCache.getSpinePositionRows(userId, bookId, spine,
+                        () -> chunkMapper.findChapterChunks(userId, bookId, spine, null))
+                : chunkMapper.findSpineChunksForPosition(userId, bookId, spine);
     }
 
     private Integer resolveSpineIndex(long userId, ReadingPositionQuery query) {
