@@ -38,7 +38,7 @@ import static org.mockito.Mockito.when;
 class ScopeAwareToolBinderAndSecurityTest {
 
     @Test
-    void bindsAtMostSixToolsPerScopeInDeterministicAlphabeticalOrder() {
+    void bindsAtMostTheScopeToolBudgetInDeterministicAlphabeticalOrder() {
         ScopeAwareToolBinder binder = new ScopeAwareToolBinder(
                 new ReadingRetrievalTools(mock(RagRetrievalService.class), mock(LibraryPassageRetrievalService.class),
                         mock(ChapterDigestService.class), mock(JdbcTemplate.class)),
@@ -51,7 +51,7 @@ class ScopeAwareToolBinderAndSecurityTest {
         for (ScopeLevel level : ScopeLevel.values()) {
             List<ToolCallback> bound = binder.bind(level);
             List<String> names = bound.stream().map(cb -> cb.getToolDefinition().name()).toList();
-            assertThat(bound).hasSizeLessThanOrEqualTo(ScopeAwareToolBinder.MAX_TOOLS_PER_SCOPE);
+            assertThat(bound).hasSizeLessThanOrEqualTo(ScopeAwareToolBinder.maxToolsForScope(level));
             assertThat(names).isSorted();
         }
 
@@ -63,6 +63,12 @@ class ScopeAwareToolBinderAndSecurityTest {
         assertThat(binder.bindMap(ScopeLevel.WHOLE_BOOK).keySet())
                 .contains("read_chapter", "get_book_outline", "search_passages")
                 .doesNotContain("propose_graph_link");
+
+        // LIBRARY can now inspect a named book's outline/chapters as well as cross-book evidence
+        assertThat(binder.bindMap(ScopeLevel.LIBRARY).keySet())
+                .contains("read_chapter", "get_book_outline", "search_passages",
+                        "search_notes_and_reflections", "get_reading_state")
+                .hasSize(ScopeAwareToolBinder.MAX_LIBRARY_TOOLS);
     }
 
     @Test
