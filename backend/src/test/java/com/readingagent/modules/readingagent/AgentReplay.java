@@ -33,14 +33,20 @@ final class AgentReplay {
 
     private record Call(String tool, String book, String query) {}
     record Comparison(String outcome, Map<String, String> quotes, String answer) {}
+    record Identity(String name, String role) {}
     record Scenario(String id, ScopeLevel level, String hint, ScopeLevel previousLevel,
                             String question, String selection, String history,
                             List<List<Call>> rounds, String answer, List<String> sources,
                             String missingBook, String forbidden, String reject, String action,
-                            String task, String rewrite, String template, Comparison comparison) {
+                            String task, Identity identity, String entityOutcome, String template, Comparison comparison) {
         Scenario {
             rounds = rounds == null ? List.of() : rounds;
             sources = sources == null ? List.of() : sources;
+        }
+
+        String expectedTask(boolean guided) {
+            if ("HISTORY_UNAVAILABLE".equals(task)) return task;
+            return guided && task != null ? task : "LEGACY";
         }
     }
     private record Result(String id, String task, String outcome, int calls, int streams, int toolCalls, int evidence,
@@ -124,23 +130,29 @@ final class AgentReplay {
         }
         assertThat(content).isNotBlank();
         assertThat(event(body, "token").required("text").asText()).isNotEmpty();
-        String task = GUIDED && s.task != null ? s.task : "LEGACY";
+        String task = s.expectedTask(GUIDED);
         assertThat(context.required("task").asText()).isEqualTo(task);
         boolean comparison = task.equals("CROSS_BOOK_COMPARE");
-        if (comparison) {
+        boolean entity = task.equals("ENTITY_RECALL");
+        if (entity) {
+            assertThat(context.required("entityOutcome").asText()).isEqualTo(s.entityOutcome);
+            assertThat(script.calls).isEqualTo(s.identity == null ? 0 : 1);
+            assertThat(script.streams).isZero();
+            if ("CANDIDATE".equals(s.entityOutcome)) assertThat(content).contains("不能确定是同一个人");
+        } else if (comparison) {
             assertThat(context.required("comparisonOutcome").asText()).isEqualTo(s.comparison.outcome);
             assertThat(script.calls).isOne();
             boolean complete = "COMPLETE".equals(s.comparison.outcome);
             assertThat(script.streams).isEqualTo(complete ? 1 : 0);
             if (!complete) assertThat(content).contains("不能据此比较");
         } else if (!task.equals("LEGACY")) {
-            assertThat(script.calls).isEqualTo(s.rewrite == null ? 0 : 1);
+            assertThat(script.calls).isZero();
             assertThat(script.streams).isEqualTo(s.template == null ? 1 : 0);
         }
-        if (GUIDED && s.template != null) {
+        if (!task.equals("LEGACY") && s.template != null) {
             assertThat(content).contains(s.template);
             assertThat(done.required("citations").size()).isZero();
-        } else if (!comparison || script.streams > 0) {
+        } else if (!entity && (!comparison || script.streams > 0)) {
             assertThat(script.firstText.get()).isGreaterThanOrEqualTo(start);
         }
         assertThat(script.calls).isLessThanOrEqualTo(3);
@@ -148,7 +160,8 @@ final class AgentReplay {
         assertThat(context.required("decisionRounds").asInt()).isEqualTo(script.calls);
         int tools = context.required("toolCalls").asInt();
         int originalTools = s.rounds.stream().mapToInt(List::size).sum();
-        assertThat(tools).isEqualTo(comparison ? (s.comparison.quotes.containsKey("A_NOTE") ? 4 : 2) : originalTools);
+        int expectedTools = entity && "EMPTY".equals(s.entityOutcome) ? 2 : originalTools;
+        assertThat(tools).isEqualTo(comparison ? (s.comparison.quotes.containsKey("A_NOTE") ? 4 : 2) : expectedTools);
         if (s.selection != null && script.calls + script.streams > 0) {
             assertThat(script.prompts.toString()).contains(s.selection);
         }
@@ -177,7 +190,7 @@ final class AgentReplay {
                 assertThat("[" + citation.required("label").asText() + "]").isNotEqualTo(s.reject);
             }
         }
-        return new Result(s.id, task, context.path("comparisonOutcome").asText(null),
+        return new Result(s.id, task, context.path(entity ? "entityOutcome" : "comparisonOutcome").asText(null),
                 script.calls, script.streams, tools, context.required("evidence").asInt(),
                 context.required("hydratedEvidence").asInt(), context.required("evidenceTokens").asInt(),
                 script.firstText.get() == 0 ? null : (script.firstText.get() - start) / 1_000_000, elapsed);
@@ -212,7 +225,17 @@ final class AgentReplay {
                 }
                 return text(json.writeValueAsString(Map.of("support", support, "retry", List.of())));
             }
-            if (GUIDED && scenario.rewrite != null) return text(scenario.rewrite);
+            if (GUIDED && scenario.identity != null) {
+                var rows = json.readTree(prompt.getUserMessage().getText()).required("candidates");
+                String quote = scenario.sources.getFirst();
+                for (int i = 0; i < rows.size(); i++) {
+                    if (rows.get(i).asText().contains(quote)) {
+                        return text(json.writeValueAsString(Map.of("status", "IDENTITY", "index", i, "quote", quote,
+                                "name", scenario.identity.name, "role", scenario.identity.role)));
+                    }
+                }
+                return text("{\"status\":\"MENTION\"}");
+            }
             if (round >= scenario.rounds.size()) {
                 if (scenario.rounds.isEmpty()) firstText.compareAndSet(0, System.nanoTime());
                 return text(scenario.rounds.isEmpty() ? scenario.answer : "done");

@@ -194,6 +194,7 @@ public class ReadingAgentStreamService {
                 if (execution.comparisonOutcome() != null) {
                     context.put("comparisonOutcome", execution.comparisonOutcome());
                 }
+                if (execution.entityOutcome() != null) context.put("entityOutcome", execution.entityOutcome());
                 stream.send("context", context);
 
                 if (stream.cancelled()) {
@@ -277,7 +278,8 @@ public class ReadingAgentStreamService {
                     actions,
                     turnUsage, execution.pending() == null ? List.of() : execution.pending().choices()));
 
-            if (execution.task() == TaskRouter.Task.DIRECT_STATS) return;
+            if (execution.task() == TaskRouter.Task.DIRECT_STATS || execution.task() == TaskRouter.Task.HISTORY_UNAVAILABLE
+                    || execution.task() == TaskRouter.Task.ENTITY_RECALL) return;
             if (execution.comparisonOutcome() != null && !"COMPLETE".equals(execution.comparisonOutcome())) return;
             String original = turn.reply() == null ? question : turn.reply().question();
             if ("LIBRARY".equals(turn.sessionScope())) {

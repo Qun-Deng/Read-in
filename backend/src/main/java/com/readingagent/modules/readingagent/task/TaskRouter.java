@@ -11,12 +11,25 @@ import org.springframework.stereotype.Component;
 /** High-confidence shortcuts only. A hint never changes the server-resolved scope. */
 @Component
 public class TaskRouter {
-    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL, CROSS_BOOK_COMPARE, DIRECT_STATS }
+    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL, CROSS_BOOK_COMPARE, DIRECT_STATS, HISTORY_UNAVAILABLE }
+
+    public record Decision(Task task, String subject) {
+        Decision(Task task) { this(task, null); }
+    }
 
     private static final Pattern NAME = Pattern.compile("[\\p{IsHan}\\p{IsLatin}]+(?:[ ·・'-][\\p{IsHan}\\p{IsLatin}]+)*");
     private static final Pattern EXPLANATION = Pattern.compile(
             "(?:请?(?:解释(?:一下)?|如何理解)这(?:句话?|段话?|个比喻)|这里的(?:线索|比喻|指代)指什么"
                     + "|这(?:句话?|段话?)(?:是什么意思|表达了什么(?:态度|含义|意思)?))[。？?]?");
+    private static final Pattern IDENTITY = Pattern.compile(
+            "(?:请问|请告诉我|我想知道)?\\s*(?:「([^」]+)」|“([^”]+)”|([^「」“”]+?))\\s*"
+                    + "(?:是谁|指谁|是何人|是什么人|有何身份|是什么身份|的身份是什么)(?:啊|呀|呢|来着)?[。？?]?");
+    private static final Pattern POINTING = Pattern.compile(
+            "(?:请问)?(?:这|这个人|这个名字|这位|这里)(?:是谁|指谁|指的是谁|是什么人)[。？?]?");
+    private static final Pattern HISTORY = Pattern.compile(
+            "(?:我们)?(?:刚才|刚刚|上次|之前)(?:我们)?(?:聊到哪(?:里|儿)?了|说到哪(?:里|儿)?了|聊了什么|说了什么)[。？?]?");
+    private static final Pattern FREE_NAME = Pattern.compile("[\\p{IsHan}]{2,5}|[\\p{IsLatin}]+(?:[ '-][\\p{IsLatin}]+){0,2}");
+    private static final Pattern MIXED = Pattern.compile("和|与|及|还有|笔记|批注|作者|书中|里面|主角|第.章|的|这个|那个|谁|关系|解释|根据|结合|查查|分析|前面|刚才|之前|上次");
     private final boolean explain;
     private final boolean recall;
     private final boolean compare;
@@ -37,40 +50,59 @@ public class TaskRouter {
         this.directStats = directStats;
     }
 
-    public Task route(ResolvedScope scope, ReadingAgentRequest request) {
+    public Decision route(ResolvedScope scope, ReadingAgentRequest request, boolean hasHistory) {
+        String question = request.question().strip();
+        String hint = request.intentHint() == null ? "" : request.intentHint().strip();
+        boolean plain = hint.isEmpty() || "SELECTION_QA".equals(hint);
         if (directStats && scope.level() == ScopeLevel.LIBRARY && scope.bookId() == null
                 && scope.graphAnchor() == null && scope.selection() == null
                 && !scope.allowExternalKnowledge()
-                && (request.intentHint() == null || request.intentHint().isBlank())
+                && hint.isEmpty()
                 && DirectStatsRequest.parse(request.question()).isPresent()) {
-            return Task.DIRECT_STATS;
+            return new Decision(Task.DIRECT_STATS);
         }
         if (compare && scope.graphAnchor() == null && scope.selection() == null
-                && (request.intentHint() == null || "IDEA_SYNTHESIS".equals(request.intentHint()))
+                && (hint.isEmpty() || "IDEA_SYNTHESIS".equals(hint))
                 && ComparisonRequest.parse(request.question()).isPresent()) {
-            return Task.CROSS_BOOK_COMPARE;
+            return new Decision(Task.CROSS_BOOK_COMPARE);
         }
-        if (scope.level() != ScopeLevel.SELECTION || !scope.isBookLocked() || !scope.spoilerGuard()
-                || scope.selection() == null || scope.selection().quote() == null
-                || scope.selection().quote().isBlank() || scope.graphAnchor() != null
-                || scope.allowExternalKnowledge()) {
-            return Task.LEGACY;
+        if (!scope.isBookLocked() || !scope.spoilerGuard() || scope.graphAnchor() != null
+                || scope.allowExternalKnowledge()) return new Decision(Task.LEGACY);
+        if (!hasHistory && hint.isEmpty() && scope.selection() == null && HISTORY.matcher(question).matches()) {
+            return new Decision(Task.HISTORY_UNAVAILABLE);
         }
-        String question = request.question().strip();
-        String quote = scope.selection().quote().strip().replaceAll("\\s+", " ");
-        if (explain && "EXPLAIN_SELECTION".equals(request.intentHint())) {
+
+        String quote = scope.selection() == null ? null : scope.selection().quote();
+        boolean selected = scope.level() == ScopeLevel.SELECTION && quote != null && !quote.isBlank();
+        if (selected) {
+            quote = quote.strip().replaceAll("\\s+", " ");
             String label = quote.length() > 24 ? quote.substring(0, 24) + "…" : quote;
-            if (EXPLANATION.matcher(question).matches()
-                    || question.equals("请结合前后文，解释「" + label + "」这段话的含义及其在当前章节中的作用。")) {
-                return Task.EXPLAIN_SELECTION;
+            if (explain && (plain || "EXPLAIN_SELECTION".equals(hint))
+                    && (EXPLANATION.matcher(question).matches()
+                    || question.equals("请解释「" + label + "」这段话的含义。")
+                    || question.equals("请结合前后文，解释「" + label + "」这段话的含义及其在当前章节中的作用。"))) {
+                return new Decision(Task.EXPLAIN_SELECTION);
             }
         }
-        if (recall && "WHO_IS_THIS".equals(request.intentHint()) && isNameCandidate(quote)
-                && (question.equals("「" + quote + "」是谁（或指什么）？请结合上下文解释。")
-                    || question.matches("「?" + Pattern.quote(quote) + "」?(?:是谁|指谁|有何身份)[？?]?"))) {
-            return Task.ENTITY_RECALL;
+        if (!recall || !(plain || "WHO_IS_THIS".equals(hint))) return new Decision(Task.LEGACY);
+        if (selected && quote.matches(".{2,}[和与及].{2,}")) return new Decision(Task.LEGACY);
+        if (selected && isNameCandidate(quote) && (POINTING.matcher(question).matches()
+                || question.equals("「" + quote + "」是谁（或指什么）？请结合上下文解释。"))) {
+            return new Decision(Task.ENTITY_RECALL, quote);
         }
-        return Task.LEGACY;
+        var match = IDENTITY.matcher(question);
+        if (!match.matches()) return new Decision(Task.LEGACY);
+        String name = match.group(1) != null ? match.group(1) : match.group(2) != null ? match.group(2) : match.group(3);
+        name = name.strip().replaceAll("\\s+", " ");
+        if (selected && name.equals(quote) && isNameCandidate(name)) {
+            return new Decision(Task.ENTITY_RECALL, name);
+        }
+        // Without a selection, only a short, explicit name in the guarded book drawer is unambiguous.
+        if (scope.level() == ScopeLevel.READ_SO_FAR && scope.selection() == null && hint.isEmpty()
+                && isNameCandidate(name) && FREE_NAME.matcher(name).matches() && !MIXED.matcher(name).find()) {
+            return new Decision(Task.ENTITY_RECALL, name);
+        }
+        return new Decision(Task.LEGACY);
     }
 
     public static boolean isNameCandidate(String term) {

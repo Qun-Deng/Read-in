@@ -137,8 +137,8 @@ class CacheAndDigestIntegrationTest {
         long chHitsBefore = chapterChunkCache.chapterStats().hitCount();
         long fmHitsBefore = chapterChunkCache.firstMentionStats().hitCount();
 
-        Integer resolved = positionResolver.resolveMaxChunkIndex(
-                ReadingPositionQuery.of(bookId, 1, "汪淼见到了史强警官", null, true));
+        Integer resolved = positionResolver.resolveGuarded(userId,
+                new ReadingPositionQuery(bookId, null, 1, "汪淼见到了史强警官")).chunk();
         assertThat(resolved).isEqualTo(0);
 
         var full = ragRetrieval.retrieveChapterForLongContext(bookId, 1, 1, 6000);

@@ -165,6 +165,14 @@ Every chat, streaming, and embedding call passes through `AiGatewayService`, whi
 | `AI_GATEWAY_PER_RUN_TOKEN_LIMIT`, `AI_GATEWAY_PER_RUN_COST_USD_LIMIT` | `30000`, `0.25` | Single-run token and USD guardrails |
 | `READING_AGENT_EXPLAIN_SELECTION`, `READING_AGENT_ENTITY_RECALL`, `READING_AGENT_CROSS_BOOK_COMPARE`, `READING_AGENT_DIRECT_STATS` | `false` | Independent task-route flags for guided selection, entity recall, two-book comparison, and zero-LLM reading-stats answers |
 
+With `READING_AGENT_ENTITY_RECALL=true`, a guarded single-book selection (button or free question) and
+short, explicit name questions in READ_SO_FAR share a two-lookup limit. The server checks the proposed
+name, role and quote against visible text and renders the source directly. SSE `context.entityOutcome`
+distinguishes EXACT, CANDIDATE, MENTION, CLARIFY, NO_POSITION, EMPTY and UNAVAILABLE. A similar name is
+never presented as a confirmed alias. Mixed questions and relationship requests use general tools.
+When no visible history exists, a direct question about a previous conversation can return
+`HISTORY_UNAVAILABLE` without calling a model; reading progress is not conversation history.
+
 With `READING_AGENT_DIRECT_STATS=true`, plain library questions about duration, sessions, active days or distinct
 books use the reader's local dates. Rolling 7/30-day windows include today; calendar weeks start on Monday.
 These answers skip chat, auto-title and memory jobs. Unsupported units and mixed questions use the regular route.

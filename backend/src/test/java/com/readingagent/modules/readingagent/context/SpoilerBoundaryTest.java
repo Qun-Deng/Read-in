@@ -75,7 +75,7 @@ class SpoilerBoundaryTest {
         GranularContextAssembler assembler = new GranularContextAssembler(new ObjectMapper());
 
         PromptEnvelope envelope = assembler.assemble(
-                scope, "这个人是谁？", null, List.of(), registry, null, null, null, List.of());
+                scope, "这个人是谁？", null, List.of(), registry, null, null, List.of());
 
         assertThat(envelope.dynamicUserPrompt()).contains("before the reader")
                 .doesNotContain("a later reveal");

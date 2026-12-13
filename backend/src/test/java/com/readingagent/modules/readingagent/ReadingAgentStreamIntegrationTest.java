@@ -366,6 +366,42 @@ class ReadingAgentStreamIntegrationTest {
     }
 
     @Test
+    void typedAndSelectedNamesUseTheSameGuardedEvidenceAndReplayWithoutGeneration() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(AgentReplay.GUIDED);
+        var login = registerReader();
+        String token = login.path("token").asText();
+        long book = new AgentCorpus(jdbc, json).seed(login.path("userId").asLong()).get("A");
+        when(chatModel.call(any(Prompt.class))).thenAnswer(inv -> {
+            String input = inv.<Prompt>getArgument(0).getUserMessage().getText();
+            assertThat(input).contains("管理员林舟").doesNotContain(AgentCorpus.UNREAD);
+            return new ChatResponse(List.of(new Generation(new AssistantMessage("""
+                    {"status":"IDENTITY","index":0,"name":"林舟","role":"管理员","quote":"管理员林舟"}
+                    """))));
+        });
+        for (String mode : List.of("typed", "SELECTION_QA", "WHO_IS_THIS")) {
+            var payload = new HashMap<String, Object>();
+            payload.put("requestId", UUID.randomUUID());
+            payload.put("question", "typed".equals(mode) ? "请问林舟是谁来着？" : "「林舟」是谁？");
+            var scope = new HashMap<String, Object>();
+            scope.put("level", "typed".equals(mode) ? "READ_SO_FAR" : "SELECTION");
+            scope.put("bookId", book);
+            scope.put("spineIndex", 2);
+            scope.put("pageAnchorExcerpt", "读者小满在书上写道");
+            if (!"typed".equals(mode)) {
+                scope.put("selection", Map.of("quote", "林舟", "afterContext", "选区后的未读标记"));
+                payload.put("intentHint", mode);
+            }
+            payload.put("scope", scope);
+            assertThat(performSse(token, payload)).contains("ENTITY_RECALL", "EXACT", "管理员林舟", "[C1]")
+                    .doesNotContain(AgentCorpus.UNREAD);
+            assertThat(performSse(token, payload)).contains("event:done", "管理员林舟", "[C1]")
+                    .doesNotContain(AgentCorpus.UNREAD);
+        }
+        verify(chatModel, times(3)).call(any(Prompt.class));
+        verify(chatModel, times(0)).stream(any(Prompt.class));
+    }
+
+    @Test
     void streamsSpoilerSafeSelectionAnswerPersistsScopeMetadataAndReplaysIdempotently() throws Exception {
         JsonNode loginData = registerReader();
         long userId = loginData.path("userId").asLong();
@@ -401,7 +437,7 @@ class ReadingAgentStreamIntegrationTest {
         UUID requestId = UUID.randomUUID();
         Map<String, Object> payload = Map.of(
                 "requestId", requestId.toString(),
-                "question", "萨拉玛诺是谁？",
+                "question", "萨拉玛诺第一次在哪里出现？",
                 "intentHint", "SELECTION_QA",
                 "scope", Map.of(
                         "level", "SELECTION",

@@ -10,8 +10,6 @@ import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.memory.service.MemoryService;
-import com.readingagent.modules.profile.advisor.UserProfileAdvisor;
-import com.readingagent.modules.profile.advisor.UserProfileContext;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry;
 import com.readingagent.modules.readingagent.context.GranularContextAssembler;
 import com.readingagent.modules.readingagent.context.PromptEnvelope;
@@ -100,6 +98,7 @@ public class ReadingAgentEngine {
             int toolCalls,
             Task task,
             String comparisonOutcome,
+            String entityOutcome,
             ComparisonClarification pending,
             List<StepTrace> steps) {
     }
@@ -109,7 +108,6 @@ public class ReadingAgentEngine {
     private final GranularContextAssembler contextAssembler;
     private final ReadingPositionResolver positionResolver;
     private final JdbcTemplate jdbc;
-    private final Optional<UserProfileAdvisor> profileAdvisor;
     private final Optional<MemoryService> memoryService;
     private final int maxDecisionRounds;
     private final int maxToolCalls;
@@ -125,14 +123,13 @@ public class ReadingAgentEngine {
             GranularContextAssembler contextAssembler,
             ReadingPositionResolver positionResolver,
             JdbcTemplate jdbc,
-            Optional<UserProfileAdvisor> profileAdvisor,
             Optional<MemoryService> memoryService,
             TaskRouter router,
             EntityRecall entityRecall,
             CrossBookComparison comparison,
             int maxDecisionRounds,
             int maxToolCalls) {
-        this(chatModel, toolBinder, contextAssembler, positionResolver, jdbc, profileAdvisor, memoryService,
+        this(chatModel, toolBinder, contextAssembler, positionResolver, jdbc, memoryService,
                 router, entityRecall, comparison, Optional.empty(), maxDecisionRounds, maxToolCalls);
     }
 
@@ -143,7 +140,6 @@ public class ReadingAgentEngine {
             GranularContextAssembler contextAssembler,
             ReadingPositionResolver positionResolver,
             JdbcTemplate jdbc,
-            Optional<UserProfileAdvisor> profileAdvisor,
             Optional<MemoryService> memoryService,
             TaskRouter router,
             EntityRecall entityRecall,
@@ -156,7 +152,6 @@ public class ReadingAgentEngine {
         this.contextAssembler = contextAssembler;
         this.positionResolver = positionResolver;
         this.jdbc = jdbc;
-        this.profileAdvisor = profileAdvisor == null ? Optional.empty() : profileAdvisor;
         this.memoryService = memoryService == null ? Optional.empty() : memoryService;
         this.maxDecisionRounds = Math.max(1, maxDecisionRounds);
         this.maxToolCalls = Math.max(1, maxToolCalls);
@@ -207,7 +202,7 @@ public class ReadingAgentEngine {
                 }
             }
             var position = positionResolver.resolveGuarded(userId, new ReadingPositionQuery(
-                    bookId, raw.maxChunkIndex(), spine, anchor, raw.chapterFraction(), true));
+                    bookId, raw.maxChunkIndex(), spine, anchor));
             spine = position.spine();
             upper = position.chunk();
             visibleChars = position.visibleChars();
@@ -244,7 +239,8 @@ public class ReadingAgentEngine {
             StepListener listener, BooleanSupplier cancelled, long deadline) {
         var effective = reply == null ? request : new ReadingAgentRequest(sessionId, request.requestId(),
                 reply.question(), null, request.scope());
-        Task routed = router.route(scope, effective);
+        var decision = router.route(scope, effective, history != null && !history.isEmpty());
+        Task routed = decision.task();
         Task task = routed == Task.DIRECT_STATS && (directStats == null || !directStats.isAvailable())
                 ? Task.LEGACY : routed;
         if (reply != null && task != Task.CROSS_BOOK_COMPARE) {
@@ -253,6 +249,13 @@ public class ReadingAgentEngine {
         RunBudget budget = new RunBudget(task, maxDecisionRounds, maxToolCalls, cancelled, deadline);
         budget.checkActive();
         RunState run = new RunState(scope, task, budget, listener);
+        if (task == Task.HISTORY_UNAVAILABLE) {
+            run.step(NODE_RESOLVE_SCOPE, "当前范围没有可用的对话历史", 0);
+            var envelope = contextAssembler.assemble(scope, request.question(), request.intentHint(),
+                    List.of(), run.registry, null, null, List.of());
+            return result(run, envelope, Flux.just("在当前阅读范围内，我看不到之前的对话，无法确认上次聊到哪里。"
+                    + "你可以提示我一个关键词，或者让我回顾已读原文。"));
+        }
         if (task == Task.DIRECT_STATS) {
             return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()),
                     () -> executeDirectStats(run, request));
@@ -261,8 +264,9 @@ public class ReadingAgentEngine {
                 .orElseThrow(() -> new BusinessException(503, "Language model is not configured"));
         return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()), () -> switch (task) {
             case CROSS_BOOK_COMPARE -> executeComparison(run, effective, model, questionId, reply);
-            case LEGACY, DIRECT_STATS -> executeLegacy(run, sessionId, request, history, model);
-            case ENTITY_RECALL, EXPLAIN_SELECTION -> executeSelection(run, request, model);
+            case LEGACY -> executeLegacy(run, sessionId, request, history, model);
+            case ENTITY_RECALL, EXPLAIN_SELECTION -> executeReadingTask(run, request, decision.subject(), model);
+            case DIRECT_STATS, HISTORY_UNAVAILABLE -> throw new IllegalStateException("Direct task already handled");
         });
     }
 
@@ -270,7 +274,7 @@ public class ReadingAgentEngine {
         run.step(NODE_RESOLVE_SCOPE, "阅读统计直答", 0);
         String reply = directStats.answer(run, request.question());
         PromptEnvelope envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
-                List.of(), run.registry, null, null, null, List.of());
+                List.of(), run.registry, null, null, List.of());
         run.step(NODE_HYDRATE_CONTEXT, "统计结果直出（0 次模型调用）", 0);
         run.budget.checkActive();
         return result(run, envelope, Flux.just(reply));
@@ -282,7 +286,7 @@ public class ReadingAgentEngine {
         var plan = comparison.gather(run, request.question(), model, questionId, reply);
         long start = System.nanoTime();
         var envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
-                List.of(), run.registry, null, null, null, List.of());
+                List.of(), run.registry, null, null, List.of());
         var verified = run.registry.allEvidence();
         var answer = comparison.answer(plan, envelope.hydratedEvidence().stream().filter(verified::contains).toList());
         run.step(NODE_HYDRATE_CONTEXT, "两书比较：" + answer.outcome(), elapsedMs(start));
@@ -295,36 +299,33 @@ public class ReadingAgentEngine {
             output = output.concatWith(streamAnswer(run, model, envelope, instruction));
         }
         return new ExecutionResult(run.scope, run.registry, envelope, output, run.decisions, run.toolCalls,
-                run.task, answer.outcome(), plan.pending(), List.copyOf(run.steps));
+                run.task, answer.outcome(), null, plan.pending(), List.copyOf(run.steps));
     }
 
-    private ExecutionResult executeSelection(RunState run, ReadingAgentRequest request, ChatModel model) {
-        run.step(NODE_RESOLVE_SCOPE, "选区伴读：" + run.task, 0);
+    private ExecutionResult executeReadingTask(RunState run, ReadingAgentRequest request, String subject, ChatModel model) {
+        run.step(NODE_RESOLVE_SCOPE, run.task == Task.ENTITY_RECALL ? "核对人物与已读范围" : "核对选区内容", 0);
         EntityRecall.Outcome outcome = null;
         if (run.task == Task.ENTITY_RECALL) {
             if (!toolBinder.bindMap(run.scope.level()).containsKey("search_passages")) {
                 throw new BusinessException(403, "Passage lookup not allowed");
             }
-            outcome = entityRecall.gather(run, model);
+            outcome = entityRecall.gather(run, subject, model);
         }
         long start = System.nanoTime();
         PromptEnvelope envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
-                List.of(), run.registry, null, null, null, List.of());
-        if (outcome != null && outcome.reply == null && envelope.hydratedEvidence().isEmpty()) {
+                List.of(), run.registry, null, null, List.of());
+        if (run.registry.evidenceCount() > 0 && envelope.hydratedEvidence().isEmpty()) {
             outcome = EntityRecall.Outcome.EMPTY;
         }
         run.step(NODE_HYDRATE_CONTEXT, outcome == null ? "选区直接解释" : "人物回查：" + outcome, elapsedMs(start));
         run.budget.checkActive();
-        if (outcome != null && outcome.reply != null) {
-            return result(run, envelope, Flux.just(outcome.reply));
+        if (outcome != null) {
+            var text = outcome.answer(subject, envelope.hydratedEvidence());
+            return new ExecutionResult(run.scope, run.registry, envelope, Flux.just(text), run.decisions, run.toolCalls,
+                    run.task, null, outcome.name(), null, List.copyOf(run.steps));
         }
-        String instruction = outcome == null
-                ? "仅解释眼前选句，区分字面意思和推断。不知道全章时不要断言它在全章中的作用。"
-                : "只根据所给正文说明身份并引用标签。仅出现名字不等于已确认身份；同名或身份不明时展示原文并请读者澄清。";
-        if (outcome == EntityRecall.Outcome.CANDIDATE) {
-            instruction += "原名未命中，补查结果只是候选，必须明确提示可能不是同一个人，不能直接认定。";
-        }
-        return result(run, envelope, streamAnswer(run, model, envelope, instruction));
+        return result(run, envelope, streamAnswer(run, model, envelope,
+                "仅解释眼前选句，用两三句话说清字面意思与可能的含义。不要猜测全章作用或后续内容。"));
     }
 
     private ExecutionResult executeLegacy(RunState run, long sessionId, ReadingAgentRequest request,
@@ -337,7 +338,6 @@ public class ReadingAgentEngine {
         // before the reader's current page. Suppress them in a spoiler-guarded book turn.
         boolean allowCrossSessionMemory = crossSessionMemoryAllowed(scope);
         String memoryBriefMd = allowCrossSessionMemory ? loadMemoryBriefSafe(scope.userId()) : null;
-        String profileGuidance = memoryBriefMd != null ? null : loadProfileGuidanceSafe(scope.userId());
         MemoryService.MemorySnapshot memory = !allowCrossSessionMemory || scope.level() == ScopeLevel.SELECTION
                 ? MemoryService.MemorySnapshot.empty()
                 : memoryService.map(svc -> svc.loadForTurn(scope.userId(), sessionId, request.question(), scope.bookId()))
@@ -354,7 +354,7 @@ public class ReadingAgentEngine {
         boolean skipPersonalTools = isNonPersonalBackgroundOrPlot(scope, request);
 
         String decisionSystem = contextAssembler.buildDecisionSystemPrompt(
-                scope.level(), memoryBriefMd, profileGuidance);
+                scope.level(), memoryBriefMd);
         List<Message> loopMessages = new ArrayList<>();
         loopMessages.add(new SystemMessage(decisionSystem));
         loopMessages.add(new UserMessage(buildDecisionUserPrompt(scope, request, history, memory)));
@@ -430,7 +430,6 @@ public class ReadingAgentEngine {
                 history,
                 registry,
                 memoryBriefMd,
-                profileGuidance,
                 memory.rollingSummary(),
                 memory.episodicMemories());
         run.step(NODE_HYDRATE_CONTEXT,
@@ -464,7 +463,7 @@ public class ReadingAgentEngine {
 
     private static ExecutionResult result(RunState run, PromptEnvelope envelope, Flux<String> stream) {
         return new ExecutionResult(run.scope, run.registry, envelope, stream, run.decisions, run.toolCalls,
-                run.task, null, null, List.copyOf(run.steps));
+                run.task, null, null, null, List.copyOf(run.steps));
     }
 
     private List<ToolResponse> executeToolRoundParallel(
@@ -625,19 +624,6 @@ public class ReadingAgentEngine {
             log.debug("reader_memory_briefs lookup skipped: {}", exception.getMessage());
         }
         return null;
-    }
-
-    private String loadProfileGuidanceSafe(long userId) {
-        if (profileAdvisor.isEmpty()) {
-            return null;
-        }
-        try {
-            UserProfileContext profile = UserContext.callAs(userId, () -> profileAdvisor.get().advise());
-            return profile == null ? null : profile.systemGuidance();
-        } catch (RuntimeException exception) {
-            log.debug("Profile guidance degraded cleanly: {}", exception.getMessage());
-            return null;
-        }
     }
 
     public static String describeToolCall(ToolCall call) {

@@ -77,10 +77,10 @@ class DirectReadingStatsTest {
         TaskRouter enabled = new TaskRouter(false, false, false, true);
         TaskRouter disabled = new TaskRouter(false, false, false, false);
 
-        assertThat(enabled.route(libraryScope(), req("我今天读了几分钟？"))).isEqualTo(Task.DIRECT_STATS);
-        assertThat(disabled.route(libraryScope(), req("我今天读了几分钟？"))).isEqualTo(Task.LEGACY);
-        assertThat(enabled.route(bookScope(), req("我今天读了几分钟？"))).isEqualTo(Task.LEGACY);
-        assertThat(enabled.route(libraryScope(), req("今天读多久合适？"))).isEqualTo(Task.LEGACY);
+        assertThat(enabled.route(libraryScope(), req("我今天读了几分钟？"), false).task()).isEqualTo(Task.DIRECT_STATS);
+        assertThat(disabled.route(libraryScope(), req("我今天读了几分钟？"), false).task()).isEqualTo(Task.LEGACY);
+        assertThat(enabled.route(bookScope(), req("我今天读了几分钟？"), false).task()).isEqualTo(Task.LEGACY);
+        assertThat(enabled.route(libraryScope(), req("今天读多久合适？"), false).task()).isEqualTo(Task.LEGACY);
     }
 
     @Test
@@ -95,7 +95,6 @@ class DirectReadingStatsTest {
                 new GranularContextAssembler(new ObjectMapper()),
                 mock(ReadingPositionResolver.class),
                 mock(JdbcTemplate.class),
-                Optional.empty(),
                 Optional.empty(),
                 new TaskRouter(false, false, false, true),
                 null,

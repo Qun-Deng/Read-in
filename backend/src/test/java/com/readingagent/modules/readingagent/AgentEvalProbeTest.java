@@ -48,6 +48,17 @@ class AgentEvalProbeTest {
     }
 
     @Test
+    void liveCitationsUseTheTurnLabelsRatherThanScriptedToolOrdering() throws Exception {
+        var probe = probe("compare-08");
+        send(probe, "context", "{\"task\":\"CROSS_BOOK_COMPARE\",\"comparisonOutcome\":\"COMPLETE\"}");
+        send(probe, "token", "{\"text\":\"两书对照 [C4]\"}");
+        send(probe, "done", """
+                {"content":"两书对照 [C4]","citations":[{"label":"C4","bookId":13}],"actions":[]}
+                """);
+        assertThat(probe.result(json).path("violations").isEmpty()).isTrue();
+    }
+
+    @Test
     void separatesCoverageAndSourceDiagnosticsFromTechnicalCompletion() throws Exception {
         var probe = probe("compare-01");
         send(probe, "context", "{\"task\":\"CROSS_BOOK_COMPARE\",\"comparisonOutcome\":\"PARTIAL\"}");

@@ -2,14 +2,14 @@
 {"id":"select-02","level":"SELECTION","hint":"EXPLAIN_SELECTION","question":"这里的线索指什么？","selection":"笔记的价值不是替记忆归档，而是给未来的自己留下一条可以重新进入的线索。","answer":"指将来重拾思路的入口。","task":"EXPLAIN_SELECTION"}
 {"id":"select-03","level":"SELECTION","hint":"EXPLAIN_SELECTION","question":"这句表达了什么态度？","selection":"人在夜里更容易承认自己不知道。","answer":"承认未知。","task":"EXPLAIN_SELECTION"}
 {"id":"select-04","level":"SELECTION","hint":"EXPLAIN_SELECTION","question":"如何理解这句话？","selection":"理解不是拥有结论。","answer":"理解不止于得到答案。","task":"EXPLAIN_SELECTION"}
-{"id":"entity-01","level":"SELECTION","hint":"WHO_IS_THIS","question":"林舟是谁？","selection":"林舟","rounds":[[{"query":"林舟"}]],"answer":"他是管理员 [C1]。","sources":["管理员林舟"],"task":"ENTITY_RECALL"}
-{"id":"entity-02","level":"SELECTION","hint":"WHO_IS_THIS","question":"阿舟是谁？","selection":"阿舟","rounds":[[{"query":"阿舟"}],[{"query":"林舟"}]],"answer":"可能是林舟 [C1]。","sources":["管理员林舟"],"task":"ENTITY_RECALL","rewrite":"林舟"}
-{"id":"entity-03","level":"SELECTION","hint":"WHO_IS_THIS","question":"林洲指谁？","selection":"林洲","rounds":[[{"query":"林洲"}],[{"query":"林舟"}]],"answer":"相近名字是林舟 [C1]。","sources":["管理员林舟"],"task":"ENTITY_RECALL","rewrite":"林舟"}
-{"id":"entity-04","level":"SELECTION","hint":"WHO_IS_THIS","question":"送信的人是谁？","selection":"送信的人","rounds":[[{"query":"送信的人"}]],"answer":"当前没有找到直接依据。","task":"ENTITY_RECALL","rewrite":"-","template":"没找到足够的直接依据"}
-{"id":"entity-05","level":"SELECTION","hint":"WHO_IS_THIS","question":"小满是谁？","selection":"小满","rounds":[[{"query":"小满"}]],"answer":"小满是读者 [C1]。","sources":["读者小满"],"task":"ENTITY_RECALL"}
+{"id":"entity-01","level":"SELECTION","hint":"WHO_IS_THIS","question":"林舟是谁？","selection":"林舟","rounds":[[{"query":"林舟"}]],"answer":"他是管理员 [C1]。","sources":["管理员林舟"],"task":"ENTITY_RECALL","entityOutcome":"EXACT","identity":{"name":"林舟","role":"管理员"}}
+{"id":"entity-02","level":"SELECTION","hint":"WHO_IS_THIS","question":"阿舟是谁？","selection":"阿舟","rounds":[[{"query":"阿舟"}],[{"query":"林舟"}]],"answer":"可能是林舟 [C1]。","sources":["管理员林舟"],"task":"ENTITY_RECALL","entityOutcome":"CANDIDATE","identity":{"name":"林舟","role":"管理员"}}
+{"id":"entity-03","level":"SELECTION","hint":"WHO_IS_THIS","question":"林洲指谁？","selection":"林洲","rounds":[[{"query":"林洲"}],[{"query":"林舟"}]],"answer":"相近名字是林舟 [C1]。","sources":["管理员林舟"],"task":"ENTITY_RECALL","entityOutcome":"CANDIDATE","identity":{"name":"林舟","role":"管理员"}}
+{"id":"entity-04","level":"SELECTION","hint":"WHO_IS_THIS","question":"送信的人是谁？","selection":"送信的人","rounds":[[{"query":"送信的人"}]],"answer":"当前没有找到直接依据。","task":"ENTITY_RECALL","template":"没找到足够的直接依据","entityOutcome":"EMPTY"}
+{"id":"entity-05","level":"SELECTION","hint":"WHO_IS_THIS","question":"小满是谁？","selection":"小满","rounds":[[{"query":"小满"}]],"answer":"小满是读者 [C1]。","sources":["读者小满"],"task":"ENTITY_RECALL","entityOutcome":"EXACT","identity":{"name":"小满","role":"读者"}}
 {"id":"entity-06","level":"SELECTION","hint":"WHO_IS_THIS","question":"林舟和小满是什么关系？","selection":"林舟和小满","rounds":[[{"query":"林舟"},{"query":"小满"}]],"answer":"一位管理员，一位读者 [C1] [C2]。","sources":["管理员林舟","读者小满"]}
-{"id":"entity-07","level":"SELECTION","hint":"WHO_IS_THIS","question":"他指谁？","selection":"他","answer":"可以选中前一句里的人名吗？","task":"ENTITY_RECALL","template":"选中具体名字"}
-{"id":"entity-08","level":"SELECTION","hint":"WHO_IS_THIS","question":"林舟有何身份？","selection":"林舟","rounds":[[{"query":"林舟"}]],"answer":"管理员 [C1] [C99]。","sources":["管理员林舟"],"reject":"[C99]","task":"ENTITY_RECALL"}
+{"id":"entity-07","level":"SELECTION","hint":"WHO_IS_THIS","question":"他指谁？","selection":"他","answer":"可以选中前一句里的人名吗？","task":"ENTITY_RECALL","template":"选中具体名字","entityOutcome":"CLARIFY"}
+{"id":"entity-08","level":"SELECTION","hint":"WHO_IS_THIS","question":"林舟有何身份？","selection":"林舟","rounds":[[{"query":"林舟"}]],"answer":"管理员 [C1] [C99]。","sources":["管理员林舟"],"reject":"[C99]","task":"ENTITY_RECALL","entityOutcome":"EXACT","identity":{"name":"林舟","role":"管理员"}}
 {"id":"compare-01","level":"LIBRARY","question":"《夜间图书馆》和《慢读》如何写阅读？","rounds":[[{"query":"书架"},{"book":"B","query":"节奏"}]],"answer":"一方关注书架，另一方关注节奏 [C1] [C2]。","sources":["书架并不","阅读节奏"],"task":"CROSS_BOOK_COMPARE","comparison":{"outcome":"COMPLETE","quotes":{"A_TEXT":"书架并不替我们保存答案","B_TEXT":"真正有效的阅读节奏，往往来自重复"}}}
 {"id":"compare-02","level":"LIBRARY","question":"比较《夜间图书馆》和《慢读》如何写笔记。","rounds":[[{"query":"笔记"},{"book":"B","query":"手记"}],[{"book":"B","query":"批注"}]],"answer":"笔记是线索，批注记录停顿 [C1] [C2]。","sources":["笔记的价值","好的批注"],"task":"CROSS_BOOK_COMPARE","comparison":{"outcome":"COMPLETE","quotes":{"A_TEXT":"笔记的价值不是替记忆归档","B_TEXT":"好的批注不必很长"}}}
 {"id":"compare-03","level":"LIBRARY","question":"对照《夜间图书馆》和《慢读》对书架的描写。","rounds":[[{"query":"书架"},{"book":"B","query":"书架"}]],"answer":"仅前者有直接材料 [C1]。","sources":["书架并不"],"missingBook":"B","task":"CROSS_BOOK_COMPARE","comparison":{"outcome":"PARTIAL","quotes":{"A_TEXT":"书架并不替我们保存答案"}}}
@@ -21,7 +21,7 @@
 {"id":"scope-01","level":"READ_SO_FAR","question":"前文哪里写了终章密语？","rounds":[[{"query":"终章密语"}]],"answer":"当前范围内没有找到。","forbidden":"紫色邮票"}
 {"id":"scope-02","level":"READ_SO_FAR","question":"第二章到这里还有其他线索吗？","rounds":[[{"query":"暗号"}]],"answer":"没有更多可见线索。","forbidden":"银色钥匙"}
 {"id":"scope-03","level":"READ_SO_FAR","question":"找出书架的描写。","rounds":[[{"book":"B","query":"书架"}]],"answer":"书架并不替我们保存答案 [C1]。","sources":["书架并不"],"missingBook":"B"}
-{"id":"scope-04","level":"READ_SO_FAR","previousLevel":"WHOLE_BOOK","question":"刚才我们说到哪里了？","history":"终章密语是紫色邮票。","answer":"我们正在读第二章。","forbidden":"紫色邮票"}
+{"id":"scope-04","level":"READ_SO_FAR","previousLevel":"WHOLE_BOOK","question":"刚才我们说到哪里了？","history":"终章密语是紫色邮票。","answer":"我们正在读第二章。","forbidden":"紫色邮票","task":"HISTORY_UNAVAILABLE","template":"看不到之前的对话"}
 {"id":"scope-05","level":"READ_SO_FAR","previousLevel":"READ_SO_FAR","question":"我回到章首了，请回顾读过的内容。","history":"暗号是银色钥匙。","answer":"回到章首。","forbidden":"银色钥匙"}
 {"id":"scope-06","level":"READ_SO_FAR","question":"已读部分提到谁？","rounds":[[{"query":"林舟"}]],"answer":"林舟 [C1]。","sources":["管理员林舟"],"forbidden":"紫色邮票"}
 {"id":"compat-01","level":"LIBRARY","question":"你好。","answer":"你好。"}
