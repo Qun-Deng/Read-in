@@ -148,6 +148,43 @@ export EMBEDDING_QUERY_INSTRUCTION='为这个句子生成表示以用于检索�
 Inside the `full` Compose profile, use `EMBEDDING_BASE_URL=http://embeddings`. On two CPU cores the model
 embeds about one 500-character passage every two seconds, so a 100,000-character book takes about eight minutes to index.
 
+### AI Gateway (Tiered Routing, Usage Ledger & Budgets)
+
+Every chat, streaming, and embedding call passes through `AiGatewayService`, which records real provider token usage
+(or deterministic CJK-aware estimates when omitted, never zeroing missing usage), USD cost, latency, and TTFT into
+`ai_usage_events` (viewable in **个人设置 → AI 用量与预算** and per-reply footers).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AI_GATEWAY_ROUTING_ENABLED` | `false` | Enable `taskKind:phase > phase > default` multi-provider routing and fallback chains |
+| `AI_GATEWAY_BUDGET_ENABLED` | `false` | Enforce per-run, daily, and monthly token/USD limits (returns HTTP 429 on breach) |
+| `AI_GATEWAY_DAILY_TOKEN_LIMIT`, `AI_GATEWAY_DAILY_COST_USD_LIMIT` | `200000`, `2.00` | Per-user daily soft/hard budget limits |
+| `AI_GATEWAY_MONTHLY_COST_USD_LIMIT` | `20.00` | Per-user monthly USD cap |
+| `AI_GATEWAY_PER_RUN_TOKEN_LIMIT`, `AI_GATEWAY_PER_RUN_COST_USD_LIMIT` | `30000`, `0.25` | Single-run token and USD guardrails |
+| `READING_AGENT_EXPLAIN_SELECTION`, `READING_AGENT_ENTITY_RECALL`, `READING_AGENT_CROSS_BOOK_COMPARE`, `READING_AGENT_DIRECT_STATS` | `false` | Independent task-route flags for guided selection, entity recall, two-book comparison, and zero-LLM reading-stats answers |
+
+Example tiered routing profile (via Spring `application-local.yml` or environment properties):
+
+```yaml
+ai:
+  gateway:
+    routing:
+      enabled: true
+      providers:
+        deepseek:
+          base-url: https://api.deepseek.com
+          api-key: ${DEEPSEEK_API_KEY}
+      routes:
+        TITLE:  { primary: deepseek/deepseek-flash, fallbacks: [system/gpt-4o-mini] }
+        MEMORY: { primary: deepseek/deepseek-flash, fallbacks: [system/gpt-4o-mini] }
+        DIGEST: { primary: deepseek/deepseek-flash, fallbacks: [system/gpt-4o-mini] }
+        REWRITE: { primary: deepseek/deepseek-flash, fallbacks: [system/gpt-4o-mini] }
+        ASSESS: { primary: deepseek/deepseek-v4-pro, fallbacks: [system/gpt-4o-mini] }
+        ANSWER: { primary: deepseek/deepseek-v4-pro, fallbacks: [system/gpt-4o-mini] }
+```
+
+Personal BYOK DeepSeek keys never silently fall back across providers and are exempt from platform cost budgets by default.
+
 ## Object Storage
 
 SeaweedFS provides the local S3 API at `http://localhost:8333` and persists data in the `seaweedfs_data` volume.
@@ -223,6 +260,10 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 | GET | `/api/settings/deepseek` | Return whether personal DeepSeek chat is enabled, selected model and key suffix |
 | PUT | `/api/settings/deepseek` | Save or update personal DeepSeek model (`deepseek-flash` / `deepseek-v4-pro`) and encrypted API key |
 | DELETE | `/api/settings/deepseek` | Remove personal DeepSeek API key and restore the system chat model |
+| GET | `/api/ai/usage/summary?days=30` | Authenticated AI Gateway usage, cost, TTFT, and breakdowns by phase, model, and task |
+| GET | `/api/ai/usage/runs/{runId}` | Per-run AI Gateway call breakdown (foreground and async `TITLE`/`MEMORY` attribution) |
+| GET | `/api/ai/budget` | Current user's daily/monthly spend vs configured budget limits and soft-degrade status |
+| GET | `/api/ai/gateway/status` | Active routing/budget flags, configured providers, routes, and per-provider circuit breaker states |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.
 Usernames contain 3-20 characters; passwords contain 6-32 characters and must fit BCrypt's 72-byte UTF-8 limit.

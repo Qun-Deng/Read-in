@@ -5,6 +5,7 @@ import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.graph.AgentTraceRecorder;
 import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
+import com.readingagent.modules.ai.gateway.AiUsageLedger;
 import com.readingagent.modules.assistant.agent.CitationFilter;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.HistoryMessage;
@@ -17,7 +18,9 @@ import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
+import com.readingagent.modules.readingagent.task.TaskRouter;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
@@ -54,8 +57,20 @@ public class ReadingAgentStreamService {
     private final Optional<MemoryService> memoryService;
     private final Optional<AgentTraceRecorder> traceRecorder;
     private final Optional<AssistantSessionTitleService> titleService;
+    private final Optional<AiUsageLedger> usageLedger;
     private final Executor executor;
     private final long timeoutMs;
+
+    public ReadingAgentStreamService(
+            AgentConversationStore store,
+            ReadingAgentEngine engine,
+            Optional<MemoryService> memoryService,
+            Optional<AgentTraceRecorder> traceRecorder,
+            Optional<AssistantSessionTitleService> titleService,
+            Executor executor,
+            long timeoutMs) {
+        this(store, engine, memoryService, traceRecorder, titleService, Optional.empty(), executor, timeoutMs);
+    }
 
     @Autowired
     public ReadingAgentStreamService(
@@ -64,6 +79,7 @@ public class ReadingAgentStreamService {
             Optional<MemoryService> memoryService,
             Optional<AgentTraceRecorder> traceRecorder,
             Optional<AssistantSessionTitleService> titleService,
+            Optional<AiUsageLedger> usageLedger,
             @Qualifier("chatStreamExecutor") Executor executor,
             @Value("${chat.stream.timeout-ms:90000}") long timeoutMs) {
         this.store = store;
@@ -71,6 +87,7 @@ public class ReadingAgentStreamService {
         this.memoryService = memoryService == null ? Optional.empty() : memoryService;
         this.traceRecorder = traceRecorder == null ? Optional.empty() : traceRecorder;
         this.titleService = titleService == null ? Optional.empty() : titleService;
+        this.usageLedger = usageLedger == null ? Optional.empty() : usageLedger;
         this.executor = executor;
         this.timeoutMs = timeoutMs;
     }
@@ -244,7 +261,9 @@ public class ReadingAgentStreamService {
             }
             var actions = execution.registry().actions();
             store.complete(userId, turn, filtered.text(), filtered.cited(), actions);
-            finishTrace(runId, userId, execution, "COMPLETED", elapsedMs(runStart), null);
+            long durationMs = elapsedMs(runStart);
+            finishTrace(runId, userId, execution, "COMPLETED", durationMs, null);
+            ReadingAgentResponseVO.TurnUsage turnUsage = resolveTurnUsage(userId, runId, execution.task(), durationMs);
 
             stream.done(new ReadingAgentResponseVO(
                     turn.sessionId(),
@@ -253,8 +272,10 @@ public class ReadingAgentStreamService {
                     scope.spoilerGuard(),
                     filtered.text(),
                     filtered.cited().stream().map(AssistantCitationVO::from).toList(),
-                    actions));
+                    actions,
+                    turnUsage));
 
+            if (execution.task() == TaskRouter.Task.DIRECT_STATS) return;
             if (execution.comparisonOutcome() != null && !"COMPLETE".equals(execution.comparisonOutcome())) return;
             if ("LIBRARY".equals(turn.sessionScope())) {
                 titleService.ifPresent(service -> service.scheduleAutoTitle(
@@ -281,6 +302,28 @@ public class ReadingAgentStreamService {
             finishTrace(runId, userId, execution, "FAILED", elapsedMs(runStart), exception.getClass().getSimpleName());
             stream.fail(exception);
         }
+    }
+
+    private ReadingAgentResponseVO.TurnUsage resolveTurnUsage(
+            long userId, Long runId, TaskRouter.Task task, long durationMs) {
+        if (task == TaskRouter.Task.DIRECT_STATS) {
+            return new ReadingAgentResponseVO.TurnUsage(
+                    runId, "direct-stats", 0, 0, 0, BigDecimal.ZERO, durationMs, false);
+        }
+        if (runId == null || usageLedger.isEmpty()) {
+            return null;
+        }
+        return usageLedger.get().summarizeRunQuick(userId, runId)
+                .map(summary -> new ReadingAgentResponseVO.TurnUsage(
+                        runId,
+                        summary.model(),
+                        summary.promptTokens(),
+                        summary.completionTokens(),
+                        summary.totalTokens(),
+                        summary.totalCostUsd(),
+                        durationMs,
+                        summary.fallbackUsed()))
+                .orElse(null);
     }
 
     private void finishTrace(

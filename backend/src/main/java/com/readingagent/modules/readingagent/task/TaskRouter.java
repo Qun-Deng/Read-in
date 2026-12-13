@@ -4,13 +4,14 @@ import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /** High-confidence shortcuts only. A hint never changes the server-resolved scope. */
 @Component
 public class TaskRouter {
-    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL, CROSS_BOOK_COMPARE }
+    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL, CROSS_BOOK_COMPARE, DIRECT_STATS }
 
     private static final Pattern NAME = Pattern.compile("[\\p{IsHan}\\p{IsLatin}]+(?:[ ·・'-][\\p{IsHan}\\p{IsLatin}]+)*");
     private static final Pattern EXPLANATION = Pattern.compile(
@@ -19,16 +20,31 @@ public class TaskRouter {
     private final boolean explain;
     private final boolean recall;
     private final boolean compare;
+    private final boolean directStats;
 
+    public TaskRouter(boolean explain, boolean recall, boolean compare) {
+        this(explain, recall, compare, false);
+    }
+
+    @Autowired
     public TaskRouter(@Value("${readingagent.routes.explain-selection:false}") boolean explain,
                       @Value("${readingagent.routes.entity-recall:false}") boolean recall,
-                      @Value("${readingagent.routes.cross-book-compare:false}") boolean compare) {
+                      @Value("${readingagent.routes.cross-book-compare:false}") boolean compare,
+                      @Value("${readingagent.routes.direct-stats:false}") boolean directStats) {
         this.explain = explain;
         this.recall = recall;
         this.compare = compare;
+        this.directStats = directStats;
     }
 
     public Task route(ResolvedScope scope, ReadingAgentRequest request) {
+        if (directStats && scope.level() == ScopeLevel.LIBRARY
+                && scope.graphAnchor() == null && scope.selection() == null
+                && !scope.allowExternalKnowledge()
+                && (request.intentHint() == null || request.intentHint().isBlank())
+                && DirectStatsRequest.parse(request.question()).isPresent()) {
+            return Task.DIRECT_STATS;
+        }
         if (compare && scope.graphAnchor() == null && scope.selection() == null
                 && (request.intentHint() == null || "IDEA_SYNTHESIS".equals(request.intentHint()))
                 && ComparisonRequest.parse(request.question()).isPresent()) {

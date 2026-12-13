@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { http } from '@/shared/api/http'
 
-import { streamReadingAgent } from './agentApi'
+import { formatTurnUsage, streamReadingAgent } from './agentApi'
 
 vi.mock('@/shared/api/http', () => ({
   http: { post: vi.fn() },
@@ -29,7 +29,7 @@ describe('streamReadingAgent', () => {
         + 'event:context\ndata:{"scopeLevel":"SELECTION","spoilerGuard":true,"toolCalls":1,"decisionRounds":1,"evidence":2}\n\n'
         + 'event:token\ndata:{"text":"他首次出现在"}\n\n'
         + 'event:token\ndata:{"text":"第一章。[C1]"}\n\n'
-        + 'event:done\ndata:{"sessionId":19,"requestId":"req-1","scopeLevel":"SELECTION","spoilerGuard":true,"content":"他首次出现在第一章。[C1]","citations":[{"label":"C1","type":"PASSAGE","refId":7,"bookId":3,"bookTitle":"夜航西飞","chapterTitle":"第一章","excerpt":"他在机库里点起灯。","cfi":null,"spineIndex":1}],"actions":[]}\n\n',
+        + 'event:done\ndata:{"sessionId":19,"requestId":"req-1","scopeLevel":"SELECTION","spoilerGuard":true,"content":"他首次出现在第一章。[C1]","citations":[{"label":"C1","type":"PASSAGE","refId":7,"bookId":3,"bookTitle":"夜航西飞","chapterTitle":"第一章","excerpt":"他在机库里点起灯。","cfi":null,"spineIndex":1}],"actions":[],"usage":{"runId":42,"model":"gpt-4o-mini","promptTokens":300,"completionTokens":80,"totalTokens":380,"costUsd":0.0001,"durationMs":840,"fallbackUsed":false}}\n\n',
       ),
     })
 
@@ -85,5 +85,29 @@ describe('streamReadingAgent', () => {
     expect(streamed).toBe('他首次出现在第一章。[C1]')
     expect(done.content).toBe('他首次出现在第一章。[C1]')
     expect(done.citations).toHaveLength(1)
+    expect(done.usage?.model).toBe('gpt-4o-mini')
+    expect(done.usage?.totalTokens).toBe(380)
+  })
+
+  it('formats turn usage metadata for LLM calls, fallback runs, and direct zero-LLM answers', () => {
+    expect(formatTurnUsage({
+      model: 'gpt-4o-mini',
+      promptTokens: 800,
+      completionTokens: 220,
+      totalTokens: 1020,
+      costUsd: 0.0004,
+      durationMs: 1240,
+      fallbackUsed: true,
+    })).toBe('gpt-4o-mini · 1,020 tok · $0.0004 · 1.2s · 已降级')
+
+    expect(formatTurnUsage({
+      model: 'direct-stats',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      costUsd: 0,
+      durationMs: 18,
+      fallbackUsed: false,
+    })).toBe('直答 · 0 tok · 18ms')
   })
 })
