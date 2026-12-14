@@ -45,6 +45,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -133,8 +135,10 @@ class BookIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.title").value("Owner A"));
-        mvc.perform(get("/api/books/{id}/file", bookA)
+        var streamedFile = mvc.perform(get("/api/books/{id}/file", bookA)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userA.token()))
+                .andExpect(request().asyncStarted()).andReturn();
+        mvc.perform(asyncDispatch(streamedFile))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "application/epub+zip"))
                 .andExpect(content().bytes(content));
