@@ -22,6 +22,13 @@ const emit = defineEmits<{
 }>()
 const sources = computed(() => props.answer?.citations.filter(c => c.bookId === props.bookId) ?? [])
 const title = computed(() => props.brief.kind === 'resume' ? props.brief.chapter : props.brief.selection.quoteText)
+function sourceByLabel(label: string) {
+  return sources.value.find(source => source.label === label && (source.spineIndex || source.cfi))
+}
+function previewLabel(label: string) {
+  const source = sourceByLabel(label)
+  if (source) emit('preview', source)
+}
 </script>
 
 <template>
@@ -45,7 +52,9 @@ const title = computed(() => props.brief.kind === 'resume' ? props.brief.chapter
         </button>
       </div>
       <MarkdownContent v-else-if="answer || partial" :content="answer?.content ?? partial" size="compact"
-        class="brief-answer" />
+        class="brief-answer" :hide-unknown-citations="true"
+        :resolve-citation="label => sourceByLabel(label) ? { ariaLabel: '查看依据 ' + label } : undefined"
+        @citation-click="previewLabel" />
       <p v-else role="status" class="flex items-center gap-2 py-2 text-sm opacity-75">
         <LoaderCircle :size="15" class="animate-spin" />
         {{ brief.kind === 'resume' ? '正在整理此前的阅读片段…' : '正在回看前文…' }}
@@ -72,5 +81,5 @@ const title = computed(() => props.brief.kind === 'resume' ? props.brief.chapter
 </template>
 
 <style scoped>
-.brief-answer, .brief-answer :deep(p), .brief-answer :deep(strong) { color: inherit; }
+.brief-answer, .brief-answer :deep(:is(h1, h2, h3, h4, strong)) { color: inherit; }
 </style>
