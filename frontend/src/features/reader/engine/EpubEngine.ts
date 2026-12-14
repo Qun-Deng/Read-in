@@ -189,6 +189,28 @@ export class EpubEngine {
     }
   }
 
+  async locateExcerpt(spineIndex: number, excerpt: string): Promise<string | null> {
+    const book = this.book
+    const section = book?.spine.get(spineIndex - 1)
+    const query = excerpt.trim().replace(/…$/, '')
+    if (!book || !section || !query) return null
+    try {
+      await section.load(book.load.bind(book))
+      if (this.book !== book || this.destroyed) return null
+      // epub.js returns {cfi, excerpt} hits, not the Element[] declared by its types.
+      const hits = section.find(query) as unknown as { cfi: string }[]
+      return hits.length === 1 ? hits[0]!.cfi : null
+    } catch {
+      return null
+    }
+  }
+
+  // Only a reader who asks for a recap needs the text before the page, not its visible end.
+  excerptBeforePage(): string | undefined {
+    const here = this.lastLocation
+    return here ? this.extractPageAnchorExcerpt(here.cfi, here.spineIndex - 1, true) : undefined
+  }
+
   getToc(): TocItem[] {
     return mapToc(this.book?.navigation.toc ?? [])
   }
@@ -550,7 +572,7 @@ export class EpubEngine {
     for (const callback of this.selectCallbacks) callback(event)
   }
 
-  private extractPageAnchorExcerpt(endCfi: string, index: number): string | undefined {
+  private extractPageAnchorExcerpt(cfi: string, index: number, before = false): string | undefined {
     try {
       const contentsList = (this.rendition?.getContents() as unknown as Contents[] | undefined) ?? []
       if (!Array.isArray(contentsList) || contentsList.length === 0) return undefined
@@ -558,11 +580,12 @@ export class EpubEngine {
         try {
           const doc = contents.document
           if (!doc?.body || contents.sectionIndex !== index) continue
-          const range = contents.range(endCfi)
+          const range = contents.range(cfi)
           if (range) {
             const prefix = doc.createRange()
             prefix.selectNodeContents(doc.body)
-            prefix.setEnd(range.endContainer, range.endOffset)
+            if (before) prefix.setEnd(range.startContainer, range.startOffset)
+            else prefix.setEnd(range.endContainer, range.endOffset)
             const normalized = prefix.toString().replace(/\s+/g, ' ').trim().slice(-220)
             if (normalized) return normalized
           }

@@ -1,5 +1,6 @@
 package com.readingagent.modules.readingagent.task;
 
+import com.readingagent.common.exception.BusinessException;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
@@ -11,7 +12,7 @@ import org.springframework.stereotype.Component;
 /** High-confidence shortcuts only. A hint never changes the server-resolved scope. */
 @Component
 public class TaskRouter {
-    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL, CROSS_BOOK_COMPARE, DIRECT_STATS, HISTORY_UNAVAILABLE }
+    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL, CROSS_BOOK_COMPARE, DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING }
 
     public record Decision(Task task, String subject) {
         Decision(Task task) { this(task, null); }
@@ -54,6 +55,13 @@ public class TaskRouter {
         String question = request.question().strip();
         String hint = request.intentHint() == null ? "" : request.intentHint().strip();
         boolean plain = hint.isEmpty() || "SELECTION_QA".equals(hint);
+        if ("RESUME_READING".equals(hint)) {
+            if (scope.level() != ScopeLevel.READ_SO_FAR || !scope.isBookLocked() || !scope.spoilerGuard()
+                    || scope.selection() != null || scope.graphAnchor() != null || scope.allowExternalKnowledge()) {
+                throw new BusinessException(400, "续读回顾仅支持本书已读范围");
+            }
+            return new Decision(Task.RESUME_READING);
+        }
         if (directStats && scope.level() == ScopeLevel.LIBRARY && scope.bookId() == null
                 && scope.graphAnchor() == null && scope.selection() == null
                 && !scope.allowExternalKnowledge()

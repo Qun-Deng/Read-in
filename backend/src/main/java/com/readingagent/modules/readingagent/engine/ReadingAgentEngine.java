@@ -249,6 +249,10 @@ public class ReadingAgentEngine {
         RunBudget budget = new RunBudget(task, maxDecisionRounds, maxToolCalls, cancelled, deadline);
         budget.checkActive();
         RunState run = new RunState(scope, task, budget, listener);
+        if (task == Task.RESUME_READING) {
+            return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()),
+                    () -> executeRecap(run, request));
+        }
         if (task == Task.HISTORY_UNAVAILABLE) {
             run.step(NODE_RESOLVE_SCOPE, "当前范围没有可用的对话历史", 0);
             var envelope = contextAssembler.assemble(scope, request.question(), request.intentHint(),
@@ -266,8 +270,29 @@ public class ReadingAgentEngine {
             case CROSS_BOOK_COMPARE -> executeComparison(run, effective, model, questionId, reply);
             case LEGACY -> executeLegacy(run, sessionId, request, history, model);
             case ENTITY_RECALL, EXPLAIN_SELECTION -> executeReadingTask(run, request, decision.subject(), model);
-            case DIRECT_STATS, HISTORY_UNAVAILABLE -> throw new IllegalStateException("Direct task already handled");
+            case DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING -> throw new IllegalStateException("Task already handled");
         });
+    }
+
+    private ExecutionResult executeRecap(RunState run, ReadingAgentRequest request) {
+        var allowed = toolBinder.bindMap(run.scope.level());
+        if (!allowed.containsKey("search_passages")) throw new BusinessException(403, "无法读取原文");
+        new ReadingRecap(jdbc).gather(run, allowed.containsKey(ReaderKnowledgeTools.SEARCH_NOTES));
+        var envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
+                List.of(), run.registry, null, null, List.of());
+        run.budget.checkActive();
+        var evidence = envelope.hydratedEvidence();
+        if (evidence.isEmpty()) {
+            return result(run, envelope, Flux.just("暂时找不到能确认已读的正文。可以选中一段前文，再从那里回顾。"));
+        }
+        if (chatModel.isEmpty()) {
+            var last = evidence.stream().filter(item -> item.chunkId() != null).reduce((a, b) -> b).orElseThrow();
+            return result(run, envelope, Flux.just("此前读到的原文 [" + last.label() + "]：" + last.text()));
+        }
+        String instruction = "仅根据已核对的前文做续读回顾。先用两三句串起紧邻断点的人物、事件或观点，"
+                + "逐句引用原文标签。若有划线，另起一行以「你的划线」引出一处摘录并标注笔记标签。"
+                + "没有划线就省略。不要预测后文、猜测读者的感受或声称记得此前的对话，全文不超过180字。";
+        return result(run, envelope, streamAnswer(run, chatModel.get(), envelope, instruction));
     }
 
     private ExecutionResult executeDirectStats(RunState run, ReadingAgentRequest request) {

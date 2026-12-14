@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
   ArrowUpRight,
   BookOpen,
@@ -27,6 +27,7 @@ import {
   type AgentActionProposal,
   type BookDrawerScopeLevel,
   type QuickPromptChip,
+  type ReadingAgentDone,
   type ReadingAgentRequest,
   type ReadingScope,
 } from '@/features/agent/agentApi'
@@ -37,6 +38,8 @@ import { citationBasisLabel, hasExternalSearchStep, traceStepsToAgentSteps } fro
 import type { ParseJobStatus } from '@/features/book/types'
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
 import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
+import QuickReadingAnswer from '@/features/reader/components/QuickReadingAnswer.vue'
+import { savedScope, type ReadingBrief } from '@/features/reader/readingBrief'
 import { ApiError } from '@/shared/api/api-error'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
@@ -58,8 +61,12 @@ const props = defineProps<{
   chapterFraction?: number
   pageAnchorExcerpt?: string
   selectionAsk?: SelectionAskRequest | null
+  brief?: ReadingBrief | null
 }>()
 const emit = defineEmits<{
+  close: []
+  expand: []
+  preview: [source: AssistantCitation]
   jump: [spineIndex: number]
   jumpCfi: [cfi: string]
   consumeSelectionAsk: []
@@ -77,29 +84,18 @@ interface CitationDisplay {
 }
 
 const queryClient = useQueryClient()
-const scopeStorageKey = computed(() => `readin.bookChat.scope.${props.bookId}`)
-function readSavedScope(): BookDrawerScopeLevel {
-  try {
-    const saved = window.sessionStorage.getItem(scopeStorageKey.value)
-    if (saved && BOOK_SCOPE_OPTIONS.some((item) => item.value === saved)) {
-      return saved as BookDrawerScopeLevel
-    }
-  } catch {
-    // Ignore storage unavailability
-  }
-  return 'READ_SO_FAR'
-}
+const briefAnswer = shallowRef<ReadingAgentDone | null>(null)
 const selectedSessionId = ref<number | null>(null)
-const selectedScope = ref<BookDrawerScopeLevel>(readSavedScope())
+const selectedScope = ref<BookDrawerScopeLevel>(props.brief ? 'READ_SO_FAR' : savedScope(props.bookId))
 watch(selectedScope, (value) => {
   try {
-    window.sessionStorage.setItem(scopeStorageKey.value, value)
+    window.sessionStorage.setItem(`readin.bookChat.scope.${props.bookId}`, value)
   } catch {
     // Ignore storage unavailability
   }
 })
 const allowExternalKnowledge = ref(false)
-const mcpPreferenceTouched = ref(false)
+const mcpPreferenceTouched = ref(Boolean(props.brief))
 const activeSelection = ref<SelectionAskRequest['selection'] | null>(null)
 const question = ref('')
 const pendingQuestion = ref('')
@@ -120,7 +116,8 @@ const deleteError = ref('')
 const proposalState = ref<Record<number, 'confirming' | 'confirmed' | 'rejected' | 'error'>>({})
 const actionCardState = ref<Record<string, { status: 'confirming' | 'confirmed' | 'rejected' | 'error'; message?: string }>>({})
 let lastRequest: ReadingAgentRequest | null = null
-let initializedSelection = false
+// A brief owns one new turn. Never attach a late session-list response to it.
+let initializedSelection = Boolean(props.brief)
 
 const sessions = useQuery(chatSessionsQuery(props.bookId))
 const mcpStatusQuery = useQuery({
@@ -229,6 +226,18 @@ watch(
   },
   { immediate: true },
 )
+
+onMounted(() => {
+  const brief = props.brief
+  if (brief?.kind !== 'resume') return
+  const question = brief.days >= 7
+    ? '我有一周以上没读这本书了，请从前文的重要人物、概念和最近进展帮我接上。'
+    : '我有几天没读这本书了，请简短回顾断点前最重要的进展。'
+  const request = buildRequest(question, 'RESUME_READING')
+  request.scope.pageAnchorExcerpt = brief.beforePage ?? null
+  lastRequest = request
+  void runStream(request)
+})
 
 function sessionLabel(preview: string | null, updatedAt: string): string {
   const date = new Intl.DateTimeFormat('zh-CN', {
@@ -477,6 +486,7 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
       },
     })
     if (controller.signal.aborted) return
+    if (props.brief) briefAnswer.value = done
     const resolvedCitations = done.citations ?? []
     const resolvedActions = done.actions ?? []
     const answerText = done.content ?? ''
@@ -650,7 +660,20 @@ onBeforeUnmount(() => active.value?.abort())
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
+  <QuickReadingAnswer
+    v-if="brief"
+    :brief="brief"
+    :book-id="bookId"
+    :answer="briefAnswer"
+    :partial="partial"
+    :error="streamError"
+    :ended="attemptEnded"
+    @close="emit('close')"
+    @preview="emit('preview', $event)"
+    @expand="emit('expand')"
+    @retry="retry"
+  />
+  <div v-else class="flex min-h-0 flex-1 flex-col">
     <div class="flex shrink-0 items-center gap-2 border-b border-[#E5E2DC] px-5 py-3">
       <label class="min-w-0 flex-1">
         <span class="sr-only">选择对话</span>

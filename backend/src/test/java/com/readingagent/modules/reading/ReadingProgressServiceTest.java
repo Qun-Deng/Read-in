@@ -24,8 +24,8 @@ import static org.mockito.Mockito.when;
 class ReadingProgressServiceTest {
     private final BookMapper books = mock(BookMapper.class);
     private final ReadingProgressMapper progress = mock(ReadingProgressMapper.class);
-    private final ReadingServiceImpl service = new ReadingServiceImpl(
-            progress, mock(ReadingSessionMapper.class), books);
+    private final ReadingSessionMapper sessions = mock(ReadingSessionMapper.class);
+    private final ReadingServiceImpl service = new ReadingServiceImpl(progress, sessions, books);
 
     @AfterEach
     void clearUserContext() {
@@ -48,6 +48,19 @@ class ReadingProgressServiceTest {
                 .thenReturn(stored);
 
         assertThat(service.updateProgress(9L, request).spineIndex()).isEqualTo(7);
+    }
+
+    @Test
+    void recentReadingWithoutPageTurnsSuppressesAnObsoleteResumeGap() {
+        UserContext.setUserId(42L);
+        when(books.selectCount(any())).thenReturn(1L);
+        var page = new ReadingProgress();
+        var now = OffsetDateTime.now(ZoneOffset.UTC);
+        page.setClientUpdatedAt(now.minusDays(8));
+        when(progress.selectOwned(42L, 9L)).thenReturn(page);
+        when(sessions.lastReadAt(42L, 9L)).thenReturn(now, now.minusDays(14));
+        assertThat(service.getProgress(9L).lastReadAt()).isEqualTo(now);
+        assertThat(service.getProgress(9L).lastReadAt()).isEqualTo(page.getClientUpdatedAt());
     }
 
     @Test

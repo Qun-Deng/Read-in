@@ -85,7 +85,7 @@ public class ReadingServiceImpl implements ReadingService {
         Long userId = currentUserId();
         requireOwnedBook(userId, bookId);
         ReadingProgress progress = progressMapper.selectOwned(userId, bookId);
-        return progress == null ? null : ReadingProgressVO.from(progress);
+        return progress == null ? null : ReadingProgressVO.from(progress, sessionMapper.lastReadAt(userId, bookId));
     }
 
     @Override

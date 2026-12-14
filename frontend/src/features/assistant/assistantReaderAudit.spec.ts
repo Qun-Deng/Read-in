@@ -191,7 +191,7 @@ describe('AssistantPage reader audit', () => {
   )
 
   it(
-    'warns that a library-wide answer can include passages beyond the reader\u2019s current progress',
+    'keeps library answers distinct from a guarded single-book recap',
     async () => {
       mockedStreamAgent.mockResolvedValue({
         sessionId: 99,
@@ -205,7 +205,9 @@ describe('AssistantPage reader audit', () => {
 
       const wrapper = await mountPage()
       await ask(wrapper, '《局外人》最后发生了什么？')
-      expect(wrapper.text()).toContain('未读')
+      expect(mockedStreamAgent.mock.calls.at(-1)?.[0].scope).toEqual({ level: 'LIBRARY', spoilerGuard: false })
+      expect(wrapper.text()).toContain('全库')
+      expect(wrapper.text()).toContain('跨书回答。')
       wrapper.unmount()
     },
   )

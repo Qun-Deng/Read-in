@@ -69,7 +69,7 @@ export interface ReadingAgentMeta {
 }
 
 export interface ReadingAgentContextEvent {
-  task?: 'LEGACY' | 'EXPLAIN_SELECTION' | 'ENTITY_RECALL' | 'CROSS_BOOK_COMPARE' | 'DIRECT_STATS' | 'HISTORY_UNAVAILABLE'
+  task?: 'LEGACY' | 'EXPLAIN_SELECTION' | 'ENTITY_RECALL' | 'CROSS_BOOK_COMPARE' | 'DIRECT_STATS' | 'HISTORY_UNAVAILABLE' | 'RESUME_READING'
   comparisonOutcome?: 'COMPLETE' | 'PARTIAL' | 'CLARIFY' | 'ABSTAIN'
   entityOutcome?: 'EXACT' | 'CANDIDATE' | 'MENTION' | 'CLARIFY' | 'NO_POSITION' | 'EMPTY' | 'UNAVAILABLE'
   scopeLevel: ScopeLevel

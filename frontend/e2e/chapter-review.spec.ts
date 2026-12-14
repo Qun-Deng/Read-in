@@ -110,7 +110,7 @@ const PAGED_EPUB = buildStoredZip(entries.map(({ name, content }) => {
   return { name, content }
 }))
 
-async function openChapter(page: Page, status = 'READY', openDrawer = true, epub = TEST_EPUB) {
+async function openChapter(page: Page, status = 'READY', openDrawer = true, epub = TEST_EPUB, gapDays?: number) {
   await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
   await page.route('**/api/auth/me', route => route.fulfill({
     json: { code: 200, data: { userId: 7, username: 'reader' } },
@@ -128,18 +128,121 @@ async function openChapter(page: Page, status = 'READY', openDrawer = true, epub
       })
     }
     const responses: Record<string, unknown> = {
+      '/api/books/7/progress': gapDays === undefined ? null : {
+        cfi: 'epubcfi(/6/4!/4/2/1:0)', progressPercent: 47, spineIndex: 2,
+        clientUpdatedAt: new Date(Date.now() - gapDays * 86_400_000).toISOString(),
+      },
       '/api/books/7': { id: 7, title: '窗边的时间', fileName: 'time.epub', fileSize: epub.length },
       '/api/books/7/parse-status': { status },
       '/api/books/7/notes': { records: [] },
     }
     return route.fulfill({ json: { code: 200, data: responses[path] ?? null } })
   })
-  await page.goto('/read/7?spine=2')
+  await page.goto(gapDays === undefined ? '/read/7?spine=2' : '/read/7')
   if (!openDrawer) return
   await page.getByRole('button', { name: '伴读助手' }).click({ timeout: 12000 })
   await expect(page.getByRole('dialog')).toContainText('第二章 雨声')
   await page.getByRole('tab', { name: '本章回顾' }).click()
 }
+
+function mockBrief(page: Page) {
+  const requests: { sessionId?: number, scope: { level: string }, intentHint?: string }[] = []
+  const install = async () => {
+    await page.route('**/api/agent/stream**', route => {
+      const req = route.request().postDataJSON()
+      requests.push(req)
+      const done = {
+        sessionId: 33, requestId: req.requestId, scopeLevel: req.scope.level, spoilerGuard: true,
+        content: requests.length > 1 ? '后续回答' : req.intentHint === 'WHO_IS_THIS'
+          ? '已读原文这样介绍「林舟」：“车站的值班员林舟” [C1]' : '清晨，车站的钟响了。 [C1]',
+        citations: [{ label: 'C1', type: 'PASSAGE', refId: 5, bookId: 7, bookTitle: '窗边的时间',
+          chapterTitle: '序', spineIndex: 1, cfi: null,
+          excerpt: req.intentHint === 'WHO_IS_THIS' ? '车站的值班员林舟' : '清晨，车站的钟响了。' }], actions: [],
+      }
+      return route.fulfill({ contentType: 'text/event-stream', body: 'event:done\ndata:' + JSON.stringify(done) + '\n\n' })
+    })
+  }
+  return { requests, install }
+}
+
+test('offers a resume recap without calling the model, returns from the source and continues the same turn', async ({ page }, info) => {
+  const { requests, install } = mockBrief(page)
+  await install()
+  const saves: number[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().endsWith('/progress')) saves.push(req.postDataJSON().spineIndex)
+  })
+  await openChapter(page, 'READY', false, TEST_EPUB, 8)
+  const recap = page.getByRole('button', { name: '回顾前文', exact: true })
+  await expect(recap).toBeVisible()
+  expect(requests).toHaveLength(0)
+  await page.screenshot({ path: info.outputPath('resume.png'), scale: 'css' })
+  await recap.click()
+  const brief = page.getByTestId('reading-brief')
+  await expect(brief).toContainText('清晨')
+  expect(requests).toEqual([expect.objectContaining({
+    intentHint: 'RESUME_READING', scope: expect.objectContaining({ bookId: 7, level: 'READ_SO_FAR', spoilerGuard: true }),
+  })])
+  await page.screenshot({ path: info.outputPath('brief.png'), scale: 'css' })
+  await brief.getByRole('button', { name: /序/ }).click()
+  const back = page.getByRole('button', { name: /返回阅读位置/ })
+  await expect(back).toBeEnabled()
+  await expect(back).toContainText('序')
+  await expect(page.frameLocator('iframe').first().locator('h1')).toHaveText('序')
+  await back.click()
+  await expect(page.frameLocator('iframe').first().locator('h1')).toHaveText('第二章 雨声')
+  await brief.getByRole('button', { name: '继续追问' }).click()
+  const drawer = page.getByRole('dialog')
+  await expect(drawer).toContainText('清晨')
+  expect(requests).toHaveLength(1)
+  await drawer.getByRole('textbox').fill('后来呢？')
+  await drawer.getByRole('button', { name: '发送', exact: true }).click()
+  await expect(drawer).toContainText('后续回答')
+  expect(requests[1]?.sessionId).toBe(33)
+  expect(saves).not.toContain(1)
+})
+
+test('shows an anchored identity answer without losing the page or resending on expand', async ({ page }, info) => {
+  const { requests, install } = mockBrief(page)
+  await install()
+  const epub = buildStoredZip(entries.map(({ name, content }) => ({
+    name, content: content.replace('清晨，车站的钟响了。', '清晨，车站的值班员林舟敲响了钟。')
+      .replace('我把钟收进抽屉', '我见林舟把钟收进抽屉'),
+  })))
+  await openChapter(page, 'READY', false, epub)
+  const paragraph = page.frameLocator('iframe').first().locator('p').first()
+  await expect(paragraph).toBeVisible()
+  await paragraph.evaluate(el => {
+    const range = el.ownerDocument.createRange()
+    range.setStart(el.firstChild!, 2)
+    range.setEnd(el.firstChild!, 4)
+    const selection = el.ownerDocument.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await page.getByTestId('highlight-ask-trigger').click()
+  await page.getByTestId('highlight-ask-who').click()
+  const brief = page.getByTestId('reading-brief')
+  await expect(brief).toContainText('值班员林舟')
+  expect(requests[0]).toMatchObject({ intentHint: 'WHO_IS_THIS',
+    scope: { level: 'SELECTION', spoilerGuard: true, pageAnchorExcerpt: expect.stringMatching(/我见林舟$/), selection: { quote: '林舟' } } })
+  const rect = await brief.boundingBox()
+  expect(rect!.height).toBeGreaterThan(100)
+  expect(rect!.x + rect!.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+  await page.screenshot({ path: info.outputPath('person.png'), scale: 'css' })
+  await brief.getByRole('button', { name: '继续追问' }).click()
+  await expect(page.getByRole('dialog')).toContainText('值班员林舟')
+  expect(requests).toHaveLength(1)
+})
+
+test('dismissed resume suggestions never generate an answer', async ({ page }) => {
+  const { requests, install } = mockBrief(page)
+  await install()
+  await openChapter(page, 'READY', false, TEST_EPUB, 3)
+  await page.getByRole('button', { name: '跳过回顾' }).click({ timeout: 8000 })
+  await expect(page.getByRole('complementary', { name: '续读提示' })).toBeHidden()
+  expect(requests).toHaveLength(0)
+})
 
 function parseProgress(text: string): { page: number, total: number, percent: string } {
   const match = text.match(/^第 (\d+) \/ (\d+) 页 · ([\d.]+)%$/)

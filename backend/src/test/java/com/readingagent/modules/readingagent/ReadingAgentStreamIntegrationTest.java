@@ -498,6 +498,69 @@ class ReadingAgentStreamIntegrationTest {
     }
 
     @Test
+    void recapUsesOnlyVisibleBodyAndVerifiedEarlierHighlightsWithNoHistoryOrPlanning() throws Exception {
+        var login = registerReader();
+        long user = login.path("userId").asLong();
+        String token = login.path("token").asText();
+        long book = new AgentCorpus(jdbc, json).seed(user).get("A");
+        jdbc.update("UPDATE reading_notes SET quote='书架并不替我们保存答案',content='批注含有后文秘密' WHERE user_id=?", user);
+        jdbc.update("INSERT INTO reading_notes (user_id,book_id,quote,cfi) VALUES (?,?,'读者小满','epubcfi(/6/4!/4/2:0)')",
+                user, book);
+        var payload = Map.<String, Object>of("requestId", UUID.randomUUID(), "question", "回顾前文",
+                "intentHint", "RESUME_READING", "scope", Map.of("level", "READ_SO_FAR", "bookId", book,
+                        "spineIndex", 2, "pageAnchorExcerpt", "读者小满在书上写道"));
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(inv -> {
+            String input = inv.<Prompt>getArgument(0).getUserMessage().getText();
+            assertThat(input).contains("管理员林舟", "读者小满在书上写道", "N1")
+                    .doesNotContain("N2", "批注含有后文秘密", "记忆归档", "银色钥匙", "紫色邮票");
+            return Flux.just(new ChatResponse(List.of(new Generation(
+                    new AssistantMessage("此前林舟在谈书架 [C1]。你的划线 [N1]")))));
+        });
+        String body = performSse(token, payload);
+        assertThat(body).contains("event:done", "RESUME_READING", "书架并不替我们保存答案", "[N1]")
+                .doesNotContain("批注含有后文秘密", "银色钥匙", "紫色邮票");
+        assertThat(performSse(token, payload)).contains("event:done", "[N1]").doesNotContain("批注含有后文秘密");
+        verify(chatModel, times(1)).stream(any(Prompt.class));
+        verify(chatModel, times(0)).call(any(Prompt.class));
+        org.mockito.Mockito.verifyNoInteractions(embeddingClient);
+    }
+
+    @Test
+    void recapAtChapterStartWithoutNotesUsesOnlyCompletedBodySections() throws Exception {
+        var login = registerReader();
+        long user = login.path("userId").asLong();
+        long book = seedBook(user, "测试书");
+        seedChunk(user, book, 0, 1, "导言", "FRONT_MATTER", "导言剧透。");
+        seedChunk(user, book, 1, 2, "起点", "BODY", "他在雨中走进了图书馆。");
+        seedChunk(user, book, 2, 3, "转折", "BODY", "尚未读到的转折。");
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(inv -> {
+            String input = inv.<Prompt>getArgument(0).getUserMessage().getText();
+            assertThat(input).contains("雨中走进了图书馆").doesNotContain("导言剧透", "尚未读到", "N1");
+            return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("他走进图书馆 [C1]")))));
+        });
+        var body = performSse(login.path("token").asText(), Map.of("requestId", UUID.randomUUID(),
+                "intentHint", "RESUME_READING", "question", "回顾断点之前", "scope",
+                Map.of("level", "READ_SO_FAR", "bookId", book, "spineIndex", 3, "chapterFraction", 1.0)));
+        assertThat(body).contains("event:done", "[C1]").doesNotContain("导言剧透", "尚未读到", "N1");
+        verify(chatModel, times(1)).stream(any(Prompt.class));
+        verify(chatModel, times(0)).call(any(Prompt.class));
+    }
+
+    @Test
+    void recapWithoutPositionOrWithBroadenedScopeCannotCallModel() throws Exception {
+        var login = registerReader();
+        long book = new AgentCorpus(jdbc, json).seed(login.path("userId").asLong()).get("A");
+        String token = login.path("token").asText();
+        for (String level : List.of("READ_SO_FAR", "WHOLE_BOOK", "LIBRARY")) {
+            String body = performSse(token, Map.of("requestId", UUID.randomUUID(), "intentHint", "RESUME_READING",
+                    "question", "回顾前文", "scope", Map.of("bookId", book, "level", level, "spineIndex", 1)));
+            if (level.equals("READ_SO_FAR")) assertThat(body).contains("event:done", "暂时找不到");
+            else assertThat(body).contains("event:error", "400");
+        }
+        org.mockito.Mockito.verifyNoInteractions(chatModel, embeddingClient);
+    }
+
+    @Test
     void typedAndSelectedNamesUseTheSameGuardedEvidenceAndReplayWithoutGeneration() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(AgentReplay.GUIDED);
         var login = registerReader();

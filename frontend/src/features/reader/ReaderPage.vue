@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ChevronLeft, ChevronRight, Feather, LoaderCircle, X } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Feather, History, LoaderCircle, X } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/shared/api/api-error'
 import { useParsePolling } from '@/features/book/useParsePolling'
 import AiCompanionDrawer from '@/features/chat/AiCompanionDrawer.vue'
+import type { AssistantCitation } from '@/features/assistant/assistantApi'
+import { resumeGap, savedScope, type ReadingBrief, type SourcePreview } from './readingBrief'
 
 import { EpubEngine, type ReaderTheme, type RelocateEvent, type SelectionEvent, type TocItem } from './engine/EpubEngine'
 import { getBookArrayBuffer, getBookInfo, getProgress } from './readerApi'
@@ -40,6 +42,11 @@ const tocItems = ref<TocItem[]>([])
 const tocPageMap = shallowRef<Record<string, number>>({})
 const tocOpen = ref(false)
 const companionOpen = ref(false)
+const brief = ref<ReadingBrief | null>(null)
+const sourcePreview = ref<SourcePreview | null>(null)
+const resumeDays = ref<number | null>(null)
+let origin: RelocateEvent | null = null
+let restoredCfi: string | null = null
 const pendingSelectionAsk = ref<SelectionAskRequest | null>(null)
 const location = ref<RelocateEvent | null>(null)
 const readingActive = ref(false)
@@ -117,16 +124,23 @@ onMounted(async () => {
     unsubscribeRelocate = nextEngine.onRelocate((current) => {
       const previous = location.value
       location.value = current
+      if (!previous && !requestedCfi && !requestedSpine) {
+        resumeDays.value = resumeGap(progress, current)
+      }
       tocPageMap.value = nextEngine.getTocPageMap()
-      if (current.layoutOnly) return
+      if (current.layoutOnly || sourcePreview.value) return
+      if (current.cfi === restoredCfi) return
+      restoredCfi = null
       if (current.page != null || current.percentage > 0) percentage.value = current.percentage
-      if (loading.value) return
+      if (loading.value || (!previous && resumeDays.value)) return
+      if (previous && previous.cfi !== current.cfi) resumeDays.value = null
       reflectionPrompts.observe(previous, current)
       readingTimer.markActivity()
       progressSync.schedule(current.cfi, percentage.value, current.spineIndex)
       selectionEvent.value = null
     })
     unsubscribeSelect = nextEngine.onSelect((selection) => {
+      resumeDays.value = null
       selectionEvent.value = selection
     })
     unsubscribeContentPointer = nextEngine.onContentPointerDown(() => {
@@ -190,19 +204,64 @@ function onReflectionSaved(): void {
 }
 
 function openCompanion() {
+  resumeDays.value = null
   closeHighlightPopover()
   companionOpen.value = true
 }
 
 function handleAskSelection(request: SelectionAskRequest): void {
+  if (request.autoSend && parseStatus.value === 'READY' && savedScope(bookId) === 'READ_SO_FAR'
+      && (request.intentHint === 'WHO_IS_THIS' || request.intentHint === 'EXPLAIN_SELECTION')) {
+    brief.value = { kind: request.intentHint === 'WHO_IS_THIS' ? 'person' : 'explain', selection: request.selection }
+  }
   pendingSelectionAsk.value = request
   closeHighlightPopover()
   companionOpen.value = true
 }
 
 function closeCompanion(): void {
+  sourcePreview.value = null
+  origin = null
   companionOpen.value = false
+  brief.value = null
   pendingSelectionAsk.value = null
+}
+
+function openRecap(): void {
+  if (!resumeDays.value || !location.value || parseStatus.value !== 'READY') return
+  brief.value = { kind: 'resume', days: resumeDays.value, beforePage: engine?.excerptBeforePage(),
+    chapter: location.value.chapterTitle || '此前读到的地方' }
+  openCompanion()
+}
+
+async function previewSource(source: AssistantCitation): Promise<void> {
+  if (!engine || !location.value || sourcePreview.value || source.bookId !== bookId) return
+  const spine = source.spineIndex
+  if (!source.cfi && (!spine || spine > location.value.spineIndex)) return
+  origin = location.value
+  sourcePreview.value = { busy: true, label: '正在定位…' }
+  try {
+    const cfi = source.cfi || (spine && await engine.locateExcerpt(spine, source.excerpt))
+    if (cfi) await engine?.goTo(cfi)
+    else if (spine) await engine?.goToSpine(spine)
+    sourcePreview.value = { busy: false, label: cfi ? source.chapterTitle || '原文' : '已定位至章节开头' }
+  } catch {
+    sourcePreview.value = { busy: false, label: '原文定位失败' }
+  }
+}
+
+async function returnFromSource(): Promise<void> {
+  if (!engine || !origin || sourcePreview.value?.busy) return
+  sourcePreview.value = { busy: true, label: '正在返回…' }
+  try {
+    await engine.goTo(origin.cfi)
+    restoredCfi = origin.cfi
+    location.value = origin
+    origin = null
+    sourcePreview.value = null
+  } catch {
+    sourcePreview.value = { busy: false, returnFailed: true, label: '返回失败，请重试' }
+  }
 }
 
 async function jumpToSpine(spineIndex: number) {
@@ -318,7 +377,7 @@ function retry(): void {
       :can-companion="!loading && !errorMessage && !!location"
       @ai-companion="openCompanion"
       @back="exitReader"
-      @open-toc="tocOpen = true"
+      @open-toc="resumeDays = null; tocOpen = true"
       @font-size-change="setFontPx"
       @theme-change="changeTheme"
     />
@@ -376,8 +435,24 @@ function retry(): void {
       </button>
     </section>
 
+    <aside
+      v-if="resumeDays && location && parseStatus === 'READY' && !companionOpen && !tocOpen && !editingNote && !writingReflection"
+      class="absolute bottom-6 left-1/2 z-30 flex w-[min(92vw,440px)] -translate-x-1/2 items-center gap-3 rounded-lg border px-4 py-3 shadow-[0_6px_28px_rgba(0,0,0,0.10)]"
+      :class="theme === 'night' ? 'border-[#434448] bg-[#252628] text-[#eeeae2]' : 'border-[#dedfd8] bg-[#fffefa] text-[#272923]'"
+      aria-label="续读提示"
+    >
+      <History class="shrink-0 opacity-70" :size="18" aria-hidden="true" />
+      <div class="min-w-0 flex-1">
+        <p class="text-xs opacity-70">{{ resumeDays }} 天前读到</p>
+        <p class="mt-1 truncate font-serif text-sm">{{ location.chapterTitle || bookTitle }}</p>
+      </div>
+      <button class="focus-ring shrink-0 rounded bg-[#365f50] px-3 py-2 text-xs text-white" type="button" @click="openRecap">回顾前文</button>
+      <button class="focus-ring -mr-2 grid size-8 shrink-0 place-items-center opacity-75" type="button" aria-label="跳过回顾" @click="resumeDays = null">
+        <X :size="16" />
+      </button>
+    </aside>
     <div
-      v-if="reflectionPrompts.prompt.value || reflectionSaved"
+      v-else-if="!companionOpen && (reflectionPrompts.prompt.value || reflectionSaved)"
       class="absolute bottom-6 left-1/2 z-30 flex w-[min(92vw,440px)] -translate-x-1/2 items-center gap-3 rounded border px-4 py-3 text-sm shadow-[0_8px_30px_rgba(0,0,0,0.08)]"
       :class="theme === 'night' ? 'border-[#2C2A28] bg-[#202024] text-[#E8E4DB]' : 'border-[#E5E2DC] bg-[#FCFBF9] text-[#1A1918]'"
       role="status"
@@ -405,6 +480,12 @@ function retry(): void {
     />
     <AiCompanionDrawer
       v-if="companionOpen && location"
+      :brief="brief"
+      :preview="sourcePreview"
+      :night="theme === 'night'"
+      @expand="brief = null"
+      @preview="previewSource"
+      @return="returnFromSource"
       :book-id="bookId"
       :spine-index="location.spineIndex"
       :chapter-title="location.chapterTitle"
