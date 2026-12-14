@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.agent.graph.AgentTraceRecorder;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.assistant.service.AssistantConversationStore;
 import com.readingagent.modules.chat.service.ChatSessionService;
@@ -15,6 +16,7 @@ import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO.TurnUs
 import com.readingagent.modules.readingagent.model.ReadingScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
 import com.readingagent.modules.readingagent.service.AgentConversationStore;
+import com.readingagent.modules.readingagent.service.AgentTurnRecovery;
 import io.jsonwebtoken.Jwts;
 import jakarta.servlet.AsyncEvent;
 import java.nio.charset.StandardCharsets;
@@ -98,6 +100,8 @@ class ReadingAgentStreamIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ReadingAgentEngine engine;
     @Autowired AgentConversationStore store;
+    @Autowired AgentTurnRecovery recovery;
+    @Autowired AgentTraceRecorder traces;
     @Autowired AssistantConversationStore librarySessions;
     @Autowired ChatSessionService chatSessions;
     @MockitoBean(name = "userScopedChatModel") ChatModel chatModel;
@@ -137,6 +141,46 @@ class ReadingAgentStreamIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         return json.readTree(loginBody).path("data");
+    }
+
+    @Test
+    void recoveryDistinguishesCommittedAbandonedDeletedAndUnrelatedTurns() throws Exception {
+        long user = registerReader().path("userId").asLong();
+        for (String scenario : List.of("committed", "failed", "cancelled", "abandoned", "deleted",
+                "before-trace", "fresh", "unrelated")) {
+            var id = UUID.randomUUID();
+            var request = new ReadingAgentRequest(null, id, "回顾", null, ReadingScope.library());
+            var scope = engine.resolveScope(user, request, ZoneOffset.UTC);
+            var turn = store.startTurn(scope, request);
+            Long run = "before-trace".equals(scenario) ? null
+                    : traces.startRun(user, turn.sessionId(), id, "unrelated".equals(scenario) ? "ASSISTANT" : "READING_AGENT", "LIBRARY");
+            if ("committed".equals(scenario)) store.complete(user, turn, "已完成", List.of(), List.of());
+            if ("failed".equals(scenario)) store.fail(user, turn, "Transport failure");
+            if ("cancelled".equals(scenario)) store.fail(user, turn, "Client disconnected");
+            if ("deleted".equals(scenario)) jdbc.update("DELETE FROM chat_sessions WHERE id = ?", turn.sessionId());
+            if ("unrelated".equals(scenario)) jdbc.update("UPDATE chat_messages SET agent_request_hash=NULL WHERE id=?", turn.questionId());
+            if (!"fresh".equals(scenario)) {
+                jdbc.update("UPDATE chat_messages SET updated_at=now()-interval '1 hour' WHERE id=? AND status='PENDING'", turn.answerId());
+                jdbc.update("UPDATE agent_runs SET created_at=now()-interval '1 hour' WHERE id=?", run);
+            }
+            recovery.reconcile();
+            recovery.reconcile();
+            switch (scenario) {
+                case "committed" -> {
+                    traces.finishRun(run, user, "LIBRARY", "FAILED", 0, 0, 0, 1, "late failure");
+                    assertTurn(id, "COMPLETED", "COMPLETED");
+                    assertThat(store.startTurn(scope, request).replayResponse().content()).isEqualTo("已完成");
+                }
+                case "cancelled" -> assertTurn(id, "FAILED", "CANCELLED");
+                case "fresh", "unrelated" -> assertTurn(id, "PENDING", "RUNNING");
+                case "deleted" -> assertThat(jdbc.queryForObject("SELECT status FROM agent_runs WHERE id=?", String.class, run))
+                        .isEqualTo("FAILED");
+                case "before-trace" -> assertThat(jdbc.queryForObject("SELECT status FROM chat_messages WHERE id=?",
+                        String.class, turn.answerId())).isEqualTo("FAILED");
+                default -> assertTurn(id, "FAILED", "FAILED");
+            }
+        }
+        org.mockito.Mockito.verifyNoInteractions(chatModel, embeddingClient);
     }
 
     @Test
