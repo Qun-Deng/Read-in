@@ -240,7 +240,7 @@ public class AgentConversationStore {
                         message_id, user_id, chunk_id, note_id, reflection_id, citation_label, agent_excerpt
                     ) VALUES (?, ?, ?, ?, ?, ?, ?)
                     """, turn.answerId(), userId, item.chunkId(), item.noteId(), item.reflectionId(), item.label(),
-                    item.chunkId() == null ? null : AssistantCitationVO.from(item).excerpt());
+                    item.chunkId() == null && item.noteId() == null ? null : AssistantCitationVO.from(item).excerpt());
         }
         jdbc.update("UPDATE chat_sessions SET updated_at = now() WHERE id = ? AND user_id = ?",
                 turn.sessionId(), userId);
@@ -261,7 +261,7 @@ public class AgentConversationStore {
                             ELSE 'PASSAGE' END AS type,
                        COALESCE(c.note_id, c.reflection_id, c.chunk_id) AS ref_id,
                        COALESCE(n.chapter_title, r.chapter_title, k.anchor_json ->> 'chapterTitle', k.chapter_title) AS chapter,
-                       CASE WHEN c.note_id IS NOT NULL THEN concat_ws(E'\\n', n.quote, n.content)
+                       CASE WHEN c.note_id IS NOT NULL THEN COALESCE(c.agent_excerpt, concat_ws(E'\\n', n.quote, n.content))
                             ELSE COALESCE(r.content, c.agent_excerpt, k.content) END AS text,
                        n.cfi, COALESCE(r.spine_index, CAST(k.anchor_json ->> 'spineIndex' AS INTEGER)) AS spine
                 FROM chat_message_citations c

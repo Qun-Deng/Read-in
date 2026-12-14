@@ -314,7 +314,8 @@ public class ReadingAgentStreamService {
         // Background job submission cannot undo a committed answer.
         try {
             if (execution.task() == TaskRouter.Task.DIRECT_STATS || execution.task() == TaskRouter.Task.HISTORY_UNAVAILABLE
-                    || execution.task() == TaskRouter.Task.ENTITY_RECALL) return;
+                    || execution.task() == TaskRouter.Task.ENTITY_RECALL
+                    || execution.task() == TaskRouter.Task.RESUME_READING) return;
             if (execution.comparisonOutcome() != null && !"COMPLETE".equals(execution.comparisonOutcome())) return;
             String original = turn.reply() == null ? question : turn.reply().question();
             if ("LIBRARY".equals(turn.sessionScope())) {
