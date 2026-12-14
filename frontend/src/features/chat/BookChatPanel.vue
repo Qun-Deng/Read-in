@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDraft } from '@/shared/useDraft'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
   ArrowUpRight,
@@ -100,7 +101,7 @@ watch(selectedScope, (value) => {
 const allowExternalKnowledge = ref(false)
 const mcpPreferenceTouched = ref(Boolean(props.brief))
 const activeSelection = ref<SelectionAskRequest['selection'] | null>(null)
-const question = ref('')
+const { text: question } = useDraft(() => 'bookChat.' + props.bookId + '.' + (selectedSessionId.value ?? 'new'))
 const pendingQuestion = ref('')
 const partial = ref('')
 const streamNote = ref('')
@@ -203,12 +204,12 @@ const scopeEmptyHint = computed(() => {
 })
 const sessionsError = computed(() => (
   sessions.error.value instanceof ApiError
-    ? sessions.error.value.message
+    ? sessions.error.value.userMessage
     : '对话记录暂时无法加载'
 ))
 const conversationError = computed(() => (
   conversation.error.value instanceof ApiError
-    ? conversation.error.value.message
+    ? conversation.error.value.userMessage
     : '这段对话暂时无法加载'
 ))
 
@@ -288,7 +289,6 @@ function startNewConversation(): void {
   streamSteps.value = []
   streamError.value = ''
   lastRequest = null
-  question.value = ''
 }
 
 function traceStepsFor(message: ChatMessageDetail): AssistantStep[] {
@@ -318,7 +318,7 @@ async function confirmDeleteSession(): Promise<void> {
     deletingSession.value = false
     startNewConversation()
   } catch (cause) {
-    deleteError.value = cause instanceof ApiError ? cause.message : '删除对话失败，请重试'
+    deleteError.value = cause instanceof ApiError ? cause.userMessage : '删除对话失败，请重试'
   } finally {
     deleteBusy.value = false
   }
@@ -335,7 +335,7 @@ function streamMessage(cause: unknown): string {
   if (cause.code === 410) return '上次生成已结束，未保存回答。重新生成将发起新的请求。'
   if (cause.code === 409) return '这次提问状态已变化，请开始新对话'
   if (cause.code === 503) return '对话服务尚未配置完成'
-  return cause.message || '生成中断，请重试'
+  return cause.userMessage || '生成中断，请重试'
 }
 
 function buildScope(
@@ -674,7 +674,7 @@ async function confirmActionCard(requestId: string, action: AgentActionProposal,
   } catch (error) {
     actionCardState.value[key] = {
       status: 'error',
-      message: error instanceof ApiError ? error.message : '保存失败，请稍后重试',
+      message: error instanceof ApiError ? error.userMessage : '保存失败，请稍后重试',
     }
   }
 }
@@ -1043,9 +1043,6 @@ onBeforeUnmount(() => active.value?.abort())
             防剧透
           </span>
         </div>
-        <p v-if="selectedScope === 'LIBRARY'" class="w-full text-[10px] text-[#8A6A2F]" data-testid="book-library-warning">
-          全书架检索，可能包含你尚未读到的章节内容。
-        </p>
         <p v-if="streaming" class="w-full text-[10px] text-[#9A968F]">范围切换将在下一轮生效</p>
       </div>
 

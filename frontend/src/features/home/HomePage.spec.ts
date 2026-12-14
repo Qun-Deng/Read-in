@@ -40,7 +40,7 @@ async function mountPage() {
   const wrapper = mount(HomePage, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }], router],
-      stubs: { AppSidebar: true, MobileNav: true },
+      stubs: { AppSidebar: true },
     },
   })
   await flushPromises()
@@ -58,23 +58,41 @@ describe('HomePage', () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('书架上的书都读完了')
     expect(wrapper.text()).toContain('定一个阅读计划')
-    expect(wrapper.text()).toContain('读到心动的句子时')
-    expect(wrapper.text()).toContain('本周还没有新的呼应')
+    expect(wrapper.text()).toContain('还没有划线')
+    expect(wrapper.text()).toContain('近 7 天没有新增关联')
     expect(wrapper.find('[data-testid="home-welcome"]').exists()).toBe(false)
   })
 
   it('welcomes a reader with no books', async () => {
     vi.mocked(getHome).mockResolvedValue(summary({ counts: { books: 0, notes: 0, reflections: 0, concepts: 0, links: 0 } }))
     const wrapper = await mountPage()
-    expect(wrapper.get('[data-testid="home-welcome"]').text()).toContain('书桌还空着')
+    expect(wrapper.get('[data-testid="home-welcome"]').text()).toContain('夜的图书馆')
+    expect(wrapper.text()).toContain('打开示例书')
+    expect(wrapper.text()).toContain('上传 EPUB')
+    expect(wrapper.find('[data-testid="home-rhythm"]').exists()).toBe(false)
   })
 
   it('offers a retry when the desk fails to load', async () => {
     vi.mocked(getHome).mockRejectedValueOnce(new Error('down')).mockResolvedValue(summary())
     const wrapper = await mountPage()
-    expect(wrapper.text()).toContain('仪表盘暂时打不开')
+    expect(wrapper.text()).toContain('阅读首页暂时打不开')
     await wrapper.findAll('button').find((b) => b.text() === '重新加载')!.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('继续阅读')
+    expect(wrapper.text()).toContain('书架上的书都读完了')
+  })
+
+  it.each([
+    ['READY', 48, true], ['READY', 47, false], ['INDEXING', 50, false], ['FAILED', 51, false],
+  ] as const)('gates recap on parse state %s and %i hours of inactivity', async (parseStatus, hours, visible) => {
+    vi.mocked(getHome).mockResolvedValue(summary({
+      continueReading: [{ bookId: 7, title: '夜航', author: null, status: 'READING',
+        lastReadAt: new Date(Date.now() - hours * 3600000).toISOString(), progressPercent: 32,
+        spineIndex: 3, chapterTitle: '第三章', parseStatus }],
+    }))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('第三章')
+    expect(wrapper.text().includes('回顾前文')).toBe(visible)
+    expect(wrapper.get('[data-testid="home-continue-link"]').attributes('href')).toBe('/read/7')
+    wrapper.unmount()
   })
 })

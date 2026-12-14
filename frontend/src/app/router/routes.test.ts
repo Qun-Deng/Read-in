@@ -3,6 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { router } from './index'
 
 describe('legacy routes', () => {
+  it('keeps the missing URL on a dedicated not-found page', async () => {
+    await router.push('/missing-page')
+    expect(router.currentRoute.value.name).toBe('not-found')
+    expect(router.currentRoute.value.path).toBe('/missing-page')
+  })
+
   it('sends the old profile page to settings preferences', async () => {
     await router.push('/profile')
     expect(router.currentRoute.value.path).toBe('/settings')

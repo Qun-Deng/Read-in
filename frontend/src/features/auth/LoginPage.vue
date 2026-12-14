@@ -66,11 +66,11 @@ async function submit(): Promise<void> {
       const response = await login(credentials)
       session.start(response, remember.value)
       form.password = ''
-      await router.replace('/')
+      await router.replace(session.afterLogin())
     }
   } catch (error) {
     errorMessage.value = error instanceof ApiError && error.code !== 0
-      ? error.message
+      ? error.userMessage
       : '暂时无法连接服务，请稍后重试'
   } finally {
     submitting.value = false
@@ -79,7 +79,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <main class="flex h-screen w-screen overflow-hidden text-[#1A1918]">
+  <main class="flex h-screen min-w-[1024px] overflow-hidden text-[#1A1918]">
     <div class="h-full w-[58%] min-w-0">
       <QuoteMarquee />
     </div>

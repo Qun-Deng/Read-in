@@ -28,7 +28,7 @@ public class PlanBookOutlineTool
     public Snapshot execute(Query input) {
         Long userId = currentUserId();
         List<PlanToolMapper.BookOutlineRow> rows = mapper.bookOutlines(
-                userId, input.bookLimit() + 1);
+                userId, input.bookLimit() + 1, input.selected());
         boolean booksTruncated = rows.size() > input.bookLimit();
         List<PlanToolMapper.BookOutlineRow> includedBooks = rows.stream()
                 .limit(input.bookLimit())
@@ -93,7 +93,12 @@ public class PlanBookOutlineTool
         return userId;
     }
 
-    public record Query(int bookLimit, int chaptersPerBook) {
+    public record Query(int bookLimit, int chaptersPerBook, List<Long> selected) {
+        // Generic outline queries inspect the shelf. Planning filters candidates before LIMIT.
+        public Query(int bookLimit, int chaptersPerBook) {
+            this(bookLimit, chaptersPerBook, null);
+        }
+
         public Query {
             if (bookLimit < 1 || bookLimit > MAX_BOOKS) {
                 throw new IllegalArgumentException("bookLimit must be between 1 and 20");

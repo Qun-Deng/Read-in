@@ -29,4 +29,4 @@
 
 ## 本地验证
 
-[后端集成测试](../backend/src/test/java/com/readingagent/modules/readingagent/ReadingAgentStreamIntegrationTest.java) 使用临时 PostgreSQL、真实 SSE、固定向量和脚本 Chat，覆盖越界材料、假引文、失效轮次、无其他书、取消与幂等确认。[组件测试](../frontend/src/features/chat/LinkedReadingPanel.spec.ts) 覆盖多候选选择、划线授权和中止，[浏览器测试](../frontend/e2e/chapter-review.spec.ts) 覆盖桌面与移动端完整操作。没有以真实模型评分，不能据此推算任务成功率或实际费用。
+[后端集成测试](../backend/src/test/java/com/readingagent/modules/readingagent/ReadingAgentStreamIntegrationTest.java) 使用临时 PostgreSQL、真实 SSE、固定向量和脚本 Chat，覆盖越界材料、假引文、失效轮次、无其他书、取消与幂等确认。[组件测试](../frontend/src/features/chat/LinkedReadingPanel.spec.ts) 覆盖多候选选择、划线授权和中止，[浏览器测试](../frontend/e2e/chapter-review.spec.ts) 覆盖桌面浏览器完整操作。没有以真实模型评分，不能据此推算任务成功率或实际费用。

@@ -41,7 +41,7 @@ async function mountPage(path = '/books/4') {
   return mount(BookDetailPage, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }], router],
-      stubs: { AppSidebar: true, MobileNav: true, Teleport: true },
+      stubs: { AppSidebar: true, Teleport: true },
     },
   })
 }

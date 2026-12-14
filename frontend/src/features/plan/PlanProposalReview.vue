@@ -103,7 +103,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
       </div>
     </div>
 
-    <div class="mt-5 grid grid-cols-2 gap-px bg-[#E5E2DC] sm:grid-cols-4">
+    <div class="mt-5 grid grid-cols-4 gap-px bg-[#E5E2DC]">
       <div class="bg-[#FCFBF9] py-3 pr-4">
         <p class="text-[10px] text-[#8C8881]">每日阅读</p>
         <p class="mt-2 font-serif text-lg">{{ proposal.draft.dailyMinutes }} 分钟</p>

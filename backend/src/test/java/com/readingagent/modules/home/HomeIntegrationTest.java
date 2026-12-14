@@ -121,18 +121,47 @@ class HomeIntegrationTest {
         mvc.perform(get("/api/home")).andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void usesTheLastSessionEvenWithoutAPageTurnAndReturnsCurrentChapterOnly() throws Exception {
+        var reader = registerAndLogin("desk_" + shortId());
+        long book = seedBook(reader.id(), "Earlier page turn");
+        progress(reader.id(), book, "30", "5 days");
+        progress(reader.id(), seedBook(reader.id(), "Other book"), "60", "3 days");
+        session(reader.id(), book, java.time.LocalDate.now(), 60);
+        jdbc.update("UPDATE reading_progress SET spine_index = 2 WHERE book_id = ?", book);
+        jdbc.update("""
+                INSERT INTO parse_jobs (user_id, book_id, status, total_chunks, embedding_model, pipeline_version)
+                VALUES (?, ?, 'READY', 2, 'home-test', 'test-v1')
+                """, reader.id(), book);
+        for (int spine : new int[]{1, 2}) {
+            jdbc.update("""
+                    INSERT INTO book_chunks (user_id, book_id, chunk_index, chapter_title, anchor_json, content, embedding, embedding_model)
+                    VALUES (?, ?, ?, ?, jsonb_build_object('spineIndex', ?), 'test', array_fill(0::real, ARRAY[1536])::vector, 'home-test')
+                    """, reader.id(), book, spine - 1, "Chapter " + spine, spine);
+        }
+        mvc.perform(get("/api/home").header(HttpHeaders.AUTHORIZATION, bearer(reader)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.continueReading[0].bookId").value(book))
+                .andExpect(jsonPath("$.data.continueReading[0].chapterTitle").value("Chapter 2"))
+                .andExpect(jsonPath("$.data.continueReading[0].parseStatus").value("READY"));
+        jdbc.update("UPDATE books SET reading_status = 'FINISHED' WHERE user_id = ?", reader.id());
+        mvc.perform(get("/api/home").header(HttpHeaders.AUTHORIZATION, bearer(reader)))
+                .andExpect(jsonPath("$.data.continueReading", hasSize(0)))
+                .andExpect(jsonPath("$.data.lastFinished.title").isNotEmpty());
+    }
+
     private void progress(long user, long book, String percent, String ago) {
         jdbc.update("""
                 INSERT INTO reading_progress (user_id, book_id, cfi, progress_percent, client_updated_at, updated_at)
-                VALUES (?, ?, 'epubcfi(/6/2)', CAST(? AS NUMERIC), now(), now() - CAST(? AS INTERVAL))
-                """, user, book, percent, ago);
+                VALUES (?, ?, 'epubcfi(/6/2)', CAST(? AS NUMERIC), now() - CAST(? AS INTERVAL), now() - CAST(? AS INTERVAL))
+                """, user, book, percent, ago, ago);
     }
 
     private void session(long user, long book, java.time.LocalDate day, int seconds) {
         jdbc.update("""
                 INSERT INTO reading_sessions (user_id, book_id, client_session_id, started_at, read_date, duration_seconds)
-                VALUES (?, ?, ?, now(), ?, ?)
-                """, user, book, UUID.randomUUID(), day, seconds);
+                VALUES (?, ?, ?, cast(? as date) + time '08:00', ?, ?)
+                """, user, book, UUID.randomUUID(), day, day, seconds);
     }
 
     private static String bearer(AuthenticatedUser user) {

@@ -38,6 +38,7 @@ public class JwtAuthInterceptor implements AsyncHandlerInterceptor {
         }
         try {
             var claims = jwtUtil.parseToken(token);
+            request.setAttribute("verifiedLogin", claims);
             UserContext.setUserId(claims.get("userId", Long.class));
             return true;
         } catch (JwtException | IllegalArgumentException exception) {

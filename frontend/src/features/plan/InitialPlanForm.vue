@@ -12,6 +12,7 @@ import {
 
 const props = withDefaults(defineProps<{
   books: Book[]
+  limit: number
   booksLoading?: boolean
   booksError?: string
   busy?: boolean
@@ -36,8 +37,9 @@ const localError = ref('')
 const candidates = computed(() => props.books.filter(book => book.status !== 'FINISHED'))
 const readingBooks = computed(() => candidates.value.filter(book => book.status === 'READING'))
 const unreadBooks = computed(() => candidates.value.filter(book => book.status === 'UNREAD'))
+const count = computed(() => readingBooks.value.length + selectedBookIds.value.length)
 const blockingBooks = computed(() => candidates.value.filter(
-  book => book.parseStatus != null && book.parseStatus !== 'READY',
+  book => (book.status === 'READING' || selectedBookIds.value.includes(book.id)) && !isParsed(book),
 ))
 
 function parseLabel(status?: string | null): string {
@@ -64,6 +66,11 @@ const endDate = computed(() => {
 const error = computed(() => localError.value || props.serverError || '')
 
 function submit(): void {
+  if (props.busy || props.booksLoading || props.booksError || count.value > props.limit) return
+  if (!count.value) {
+    localError.value = '请至少选择一本书'
+    return
+  }
   if (blockingBooks.value.length > 0) {
     localError.value = `《${blockingBooks.value.slice(0, 3).map(book => book.title).join('》《')}》尚未解析完成，暂时不能生成计划`
     return
@@ -78,10 +85,6 @@ function submit(): void {
   }
   if (!Number.isInteger(dailyMinutes.value) || dailyMinutes.value < 10 || dailyMinutes.value > 120) {
     localError.value = '每日阅读时长需要在 10 至 120 分钟之间'
-    return
-  }
-  if (selectedBookIds.value.length > 20) {
-    localError.value = '最多选择 20 本未读书籍'
     return
   }
   localError.value = ''
@@ -107,7 +110,7 @@ function submit(): void {
     </div>
 
     <form class="mt-5" @submit.prevent="submit">
-      <div class="grid gap-5 border-b border-[#E5E2DC] pb-6 sm:grid-cols-3">
+      <div class="grid gap-5 border-b border-[#E5E2DC] pb-6 grid-cols-3">
         <label class="block">
           <span class="text-[11px] text-[#7A7770]">开始日期</span>
           <input
@@ -148,7 +151,7 @@ function submit(): void {
         <h3 class="font-serif text-xl">候选书目</h3>
         <p class="text-[11px] text-[#8C8881]">{{ formatPlanDate(startDate) || '未选择' }} 至 {{ endDate ? formatPlanDate(endDate) : '未确定' }}</p>
       </div>
-      <p class="mt-2 text-[11px] text-[#8C8881]">候选书需解析完成后才能生成计划。</p>
+      <p class="mt-2 text-xs text-[#706D67]">候选书需解析完成后才能生成计划。<span v-if="limit">在读与手选合计 {{ count }} / {{ limit }} 本</span></p>
 
       <div v-if="booksLoading" class="mt-4 flex items-center gap-2 border-y border-[#E5E2DC] py-8 text-sm text-[#7A7770]" role="status">
         <LoaderCircle class="animate-spin" :size="16" aria-hidden="true" />
@@ -163,7 +166,7 @@ function submit(): void {
       <div v-else class="mt-4 border-t border-[#E5E2DC]">
         <div v-if="readingBooks.length" class="border-b border-[#E5E2DC] py-4">
           <p class="text-[10px] tracking-[0.1em] text-[#8C8881]">在读书目</p>
-          <div class="mt-3 grid max-h-[260px] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+          <div class="mt-3 grid max-h-[260px] gap-2 overflow-y-auto pr-1 grid-cols-2">
             <div v-for="book in readingBooks" :key="book.id" class="flex min-w-0 items-center gap-2 text-sm">
               <BookOpen class="shrink-0 text-[#8C8881]" :size="14" aria-hidden="true" />
               <span class="min-w-0 flex-1 truncate" :title="book.title">{{ book.title }}</span>
@@ -178,9 +181,9 @@ function submit(): void {
 
         <fieldset v-if="unreadBooks.length" class="border-b border-[#E5E2DC] py-4" :disabled="busy">
           <legend class="text-[10px] tracking-[0.1em] text-[#8C8881]">从书架选择未读书目</legend>
-          <div class="mt-3 grid max-h-[260px] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+          <div class="mt-3 grid max-h-[260px] gap-2 overflow-y-auto pr-1 grid-cols-2">
             <label v-for="book in unreadBooks" :key="book.id" class="flex min-w-0 cursor-pointer items-center gap-2 text-sm">
-              <input v-model="selectedBookIds" type="checkbox" :value="book.id" :disabled="!isParsed(book)" class="size-4 accent-[#1A1918]" />
+              <input v-model="selectedBookIds" type="checkbox" :value="book.id" :disabled="!isParsed(book) || (count >= limit && !selectedBookIds.includes(book.id))" class="size-4 accent-[#1A1918]" @change="localError = ''" />
               <span class="min-w-0 flex-1 truncate" :title="book.title">{{ book.title }}</span>
               <span
                 class="shrink-0 text-[10px]"
@@ -192,7 +195,8 @@ function submit(): void {
       </div>
 
       <div class="mt-5 flex flex-wrap items-center justify-between gap-3">
-        <p v-if="error" class="text-xs text-[#8B4940]" role="alert">{{ error }}</p>
+        <p v-if="count > limit" class="text-xs text-[#8B4940]" role="alert">最多纳入 {{ limit }} 本，请先减少在读或手选书目。</p>
+        <p v-else-if="error" class="text-xs text-[#8B4940]" role="alert">{{ error }}</p>
         <p v-else-if="blockingBooks.length" class="text-xs text-[#8B4940]" role="alert">
           《{{ blockingBooks.slice(0, 3).map(book => book.title).join('》《') }}》尚未解析完成，暂时不能生成计划
         </p>
@@ -200,7 +204,7 @@ function submit(): void {
           <CalendarDays :size="13" aria-hidden="true" />
           已选择 {{ selectedBookIds.length }} 本未读书籍
         </p>
-        <button type="submit" class="focus-ring inline-flex h-10 items-center gap-2 rounded bg-[#1A1918] px-5 text-sm text-white disabled:opacity-60" :disabled="busy || !candidates.length || blockingBooks.length > 0">
+        <button type="submit" class="focus-ring inline-flex h-10 items-center gap-2 rounded bg-[#1A1918] px-5 text-sm text-white disabled:opacity-60" :disabled="busy || booksLoading || !!booksError || !count || count > limit || blockingBooks.length > 0">
           <LoaderCircle v-if="busy" class="animate-spin" :size="15" aria-hidden="true" />
           <Sparkles v-else :size="15" aria-hidden="true" />
           {{ busy ? '正在生成' : '生成计划提案' }}

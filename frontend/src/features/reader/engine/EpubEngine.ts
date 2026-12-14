@@ -94,6 +94,7 @@ export class EpubEngine {
   private reflowing = false
   private progressSuppressed = false
   private destroyed = false
+  private renderingFirstPage: Book | null = null
   private theme: ReaderTheme = 'paper'
   private fontPx = 18
 
@@ -139,14 +140,22 @@ export class EpubEngine {
       this.rendition = rendition
       this.registerThemes(rendition)
       rendition.hooks.content.register(({ document }: Contents) => {
-        this.registerContentDocument(document)
+        if (this.book === book) this.registerContentDocument(document)
       })
       rendition.on('relocated', this.handleRelocated)
       rendition.on('selected', this.handleSelected)
 
       options.onStage?.('rendering')
       const initialTarget = this.resolveInitialTarget(book, options)
-      await this.displayInitialPage(book, rendition, initialTarget, timeoutMs)
+      // epub.js queues attachment before display. Destroying its manager before
+      // the scroll container exists throws and prevents Vue from leaving the reader.
+      this.renderingFirstPage = book
+      try {
+        await this.displayInitialPage(book, rendition, initialTarget, timeoutMs)
+      } finally {
+        if (this.renderingFirstPage === book) this.renderingFirstPage = null
+        if (this.book !== book) book.destroy()
+      }
       if (this.destroyed || this.book !== book) return
 
       const contents = rendition.getContents()
@@ -362,9 +371,9 @@ export class EpubEngine {
     if (this.rendition) {
       this.rendition.off('relocated', this.handleRelocated)
       this.rendition.off('selected', this.handleSelected)
-      this.rendition.destroy()
     }
-    this.book?.destroy()
+    // Book.destroy() also disposes its rendition.
+    if (this.book !== this.renderingFirstPage) this.book?.destroy()
     this.rendition = null
     this.book = null
   }

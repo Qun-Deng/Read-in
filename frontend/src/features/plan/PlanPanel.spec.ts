@@ -195,6 +195,7 @@ describe('PlanPanel active plan', () => {
   it('creates and confirms an initial proposal without leaking user identity', async () => {
     vi.mocked(apiRequest).mockImplementation(async (config) => {
       if (config.method === 'GET' && config.url === '/plans/active') return null
+      if (config.url === '/plans/book-limit') return 10
       if (config.method === 'GET' && config.url === '/books') {
         return {
           records: [
@@ -258,6 +259,7 @@ describe('PlanPanel active plan', () => {
     let attempts = 0
     vi.mocked(apiRequest).mockImplementation(async (config) => {
       if (config.method === 'GET' && config.url === '/plans/active') return null
+      if (config.url === '/plans/book-limit') return 10
       if (config.method === 'GET' && config.url === '/books') {
         return {
           records: [{
@@ -301,6 +303,7 @@ describe('PlanPanel active plan', () => {
   it('rejects a pending proposal and returns to a new proposal', async () => {
     vi.mocked(apiRequest).mockImplementation(async (config) => {
       if (config.method === 'GET' && config.url === '/plans/active') return null
+      if (config.url === '/plans/book-limit') return 10
       if (config.method === 'GET' && config.url === '/books') {
         return {
           records: [{
@@ -440,6 +443,7 @@ describe('PlanPanel active plan', () => {
         activeReads += 1
         return activeReads === 1 ? null : plan
       }
+      if (config.url === '/plans/book-limit') return 10
       if (config.method === 'GET' && config.url === '/books') {
         return {
           records: [{

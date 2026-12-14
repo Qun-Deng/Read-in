@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Check, Copy, MessageSquareText, Send, Sparkles, StickyNote } from 'lucide-vue-next'
 
 import { ApiError } from '@/shared/api/api-error'
+import { useDraft } from '@/shared/useDraft'
 
 import type { HighlightColor, SelectionEvent } from '../engine/EpubEngine'
 import { createNote, type BookNote } from '@/features/note/noteApi'
@@ -31,9 +32,9 @@ const noteInput = ref<HTMLTextAreaElement | null>(null)
 const askInput = ref<HTMLInputElement | null>(null)
 const expanded = ref(false)
 const askExpanded = ref(false)
-const askQuestion = ref('')
+const { text: askQuestion, clear: clearAsk } = useDraft(() => 'ask.' + props.bookId + '.' + props.selection.cfiRange)
 const selectedColor = ref<HighlightColor>('YELLOW')
-const noteContent = ref('')
+const { text: noteContent, clear: clearNote } = useDraft(() => 'highlight.' + props.bookId + '.' + props.selection.cfiRange)
 const saving = ref(false)
 const copied = ref(false)
 const errorMessage = ref('')
@@ -139,6 +140,7 @@ function triggerQuickAsk(intentHint: 'WHO_IS_THIS' | 'EXPLAIN_SELECTION' | 'TRAC
 function submitCustomAsk(): void {
   const trimmed = askQuestion.value.trim()
   if (!trimmed) return
+  clearAsk()
   emit('ask', {
     selection: props.selection,
     question: trimmed,
@@ -171,10 +173,11 @@ async function save(color: HighlightColor, content?: string): Promise<void> {
       noteContent: content,
       color,
     })
+    clearNote()
     emit('created', note)
     emit('close')
   } catch (error) {
-    errorMessage.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试'
+    errorMessage.value = error instanceof ApiError ? error.userMessage : '保存失败，请稍后重试'
   } finally {
     saving.value = false
   }
@@ -318,6 +321,7 @@ onBeforeUnmount(() => {
         <textarea
           ref="noteInput"
           v-model="noteContent"
+          :disabled="saving"
           rows="3"
           maxlength="10000"
           class="focus-ring block w-full resize-none rounded-lg border border-[#E5E2DC] bg-white/80 p-2.5 text-xs leading-5 outline-none placeholder:text-[#9A968F]"

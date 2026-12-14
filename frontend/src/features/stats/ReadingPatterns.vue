@@ -75,7 +75,7 @@ function duration(seconds: number) {
           {{ item === 'DAY' ? '按日' : '按周' }}
         </button>
       </div>
-      <div class="flex items-center justify-between gap-2 text-xs tabular-nums max-sm:w-full">
+      <div class="flex items-center justify-between gap-2 text-xs tabular-nums">
         <button class="focus-ring p-2" type="button" :aria-label="weekly ? '上一周' : '前一天'"
           @click="date = shift(first, -days)"><ChevronLeft :size="16" /></button>
         <label class="relative cursor-pointer rounded py-1 focus-within:ring-1">
@@ -92,7 +92,7 @@ function duration(seconds: number) {
       <button type="button" class="focus-ring ml-2 underline" @click="refetch()">重试</button>
     </p>
     <p v-else-if="!data?.totalSeconds" class="py-12 text-center text-sm text-[#7A7770]">这段时间暂无阅读记录</p>
-    <div v-else class="mt-5 grid gap-7 lg:grid-cols-2 lg:gap-12">
+    <div v-else class="mt-5 grid gap-12 grid-cols-2">
       <div>
         <div class="flex flex-wrap items-baseline gap-2">
           <strong class="font-serif text-xl font-normal">{{ duration(data.totalSeconds) }}</strong>

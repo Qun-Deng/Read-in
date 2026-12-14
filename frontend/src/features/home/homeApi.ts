@@ -1,6 +1,7 @@
 import { apiRequest } from '@/shared/api/http'
 import type { HighlightColor } from '@/features/reader/engine/EpubEngine'
 import { readerTimeZone } from '@/features/stats/statsApi'
+import type { ParseJobStatus } from '@/features/book/types'
 
 export interface ContinueBook {
   bookId: number
@@ -10,6 +11,9 @@ export interface ContinueBook {
   /** null when the book has never been opened. */
   progressPercent: number | null
   lastReadAt: string | null
+  spineIndex?: number | null
+  chapterTitle?: string | null
+  parseStatus?: ParseJobStatus | null
 }
 
 export interface ReadingRhythm {
@@ -42,6 +46,8 @@ export interface HomeReflection {
 }
 
 export interface HomeSummary {
+  lastFinished?: { bookId: number; title: string } | null
+  latestPair?: { sourceTitle: string; targetTitle: string } | null
   continueReading: ContinueBook[]
   rhythm: ReadingRhythm
   counts: { books: number; notes: number; reflections: number; concepts: number; links: number }

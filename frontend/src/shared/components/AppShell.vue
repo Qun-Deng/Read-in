@@ -2,7 +2,6 @@
 import type { ShellKey } from '@/shared/navigation'
 
 import AppSidebar from './AppSidebar.vue'
-import MobileNav from './MobileNav.vue'
 
 defineProps<{
   active: ShellKey
@@ -11,11 +10,10 @@ defineProps<{
 
 <template>
   <!-- Root element: listeners and attrs from the page (e.g. drag & drop) fall through here. -->
-  <main class="relative flex h-[100dvh] w-screen overflow-hidden bg-[#FCFBF9] text-[#1A1918]">
-    <AppSidebar class="max-md:hidden" :active="active" />
-    <section class="min-w-0 flex-1 overflow-y-auto">
-      <MobileNav class="md:hidden" :active="active" />
-      <div class="w-full px-5 py-6 sm:px-8 lg:px-10 lg:py-7">
+  <main class="relative flex h-screen min-w-[1024px] overflow-hidden bg-[#FCFBF9] text-[#1A1918]">
+    <AppSidebar :active="active" />
+    <section class="min-w-0 flex-1 overflow-y-auto" data-shell-scroll>
+      <div class="w-full px-10 py-7">
         <slot />
       </div>
     </section>

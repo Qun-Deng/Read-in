@@ -20,8 +20,9 @@ describe('resume timing', () => {
     }
   })
 
-  it('keeps the sheet inside a narrow viewport', () => {
-    const sheet = briefPosition({ kind: 'resume', days: 3, chapter: '第二章' }, 320, 480)
-    expect(sheet).toMatchObject({ left: '14px', width: '292px', maxHeight: '452px' })
+  it('centers the recap after resizing a desktop window', () => {
+    const recap = { kind: 'resume' as const, days: 3, chapter: '第二章' }
+    expect(briefPosition(recap, 1280, 720)).toMatchObject({ left: '412px', width: '456px', bottom: '16px' })
+    expect(briefPosition(recap, 1024, 480)).toMatchObject({ left: '284px', maxHeight: '452px' })
   })
 })

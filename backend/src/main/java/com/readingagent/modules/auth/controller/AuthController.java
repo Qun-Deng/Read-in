@@ -12,14 +12,25 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import com.readingagent.common.util.JwtUtil;
+import io.jsonwebtoken.Claims;
 
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
     private final AuthService authService;
+    private final JwtUtil jwt;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, JwtUtil jwt) {
         this.authService = authService;
+        this.jwt = jwt;
+    }
+
+    @PostMapping("/renew")
+    public Result<String> renew(@RequestAttribute("verifiedLogin") Claims login) {
+        authService.currentUser();
+        return Result.success(jwt.renew(login));
     }
 
     @PostMapping("/register")

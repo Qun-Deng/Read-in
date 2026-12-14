@@ -1,13 +1,12 @@
 import { expect, test } from '@playwright/test'
 
-test.beforeEach(async ({ page, isMobile }) => {
-  test.skip(isMobile, 'This stage is intentionally desktop-only.')
+test.beforeEach(async ({ page }) => {
   await page.goto('/login')
   await page.evaluate(() => document.fonts.ready)
 })
 
 test('keeps the editorial split and form behavior across desktop sizes', async ({ page }, testInfo) => {
-  for (const viewport of [{ width: 1280, height: 720 }, { width: 1536, height: 864 }, { width: 1920, height: 1080 }]) {
+  for (const viewport of [{ width: 1024, height: 768 }, { width: 1280, height: 720 }, { width: 1536, height: 864 }, { width: 1920, height: 1080 }]) {
     await page.setViewportSize(viewport)
     const gallery = page.getByLabel('经典阅读名言')
     expect(Math.abs((await gallery.boundingBox())!.width - viewport.width * 0.58)).toBeLessThan(1)

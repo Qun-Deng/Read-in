@@ -9,7 +9,7 @@ const citations = [
 ]
 const answer = '你这周读得不多，但划线都围绕着**孤独**[N1]，札记里也写到了[R1]。我起草了一份更轻松的计划，请在下方确认。'
 
-test('asks 伴读助手 about the library and confirms a plan change', async ({ page, isMobile }, info) => {
+test('asks 伴读助手 about the library and confirms a plan change', async ({ page }, info) => {
   await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
   let asked: Record<string, unknown> | null = null
   let streamQuery = ''
@@ -48,8 +48,8 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
 
   await page.goto('/assistant')
   await expect(page.getByRole('heading', { name: '伴读助手', level: 1 })).toBeVisible()
-  const nav = page.getByRole('navigation').first()
-  await expect(nav.getByRole('link')).toHaveText([/仪表盘/, /伴读助手/, /我的书架/, /阅读进程/])
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  await expect(nav.getByRole('link')).toHaveText([/首页/, /伴读助手/, /我的书架/, /阅读进程/])
   await expect(page.getByTestId('assistant-welcome')).toBeVisible()
 
   await expect(page.getByRole('radiogroup', { name: '对话模式' })).toHaveCount(0)
@@ -77,15 +77,11 @@ test('asks 伴读助手 about the library and confirms a plan change', async ({ 
   const sources = reply.getByRole('list', { name: '回答依据' })
   await expect(sources.getByRole('link').first()).toHaveAttribute('href', '/read/1?cfi=epubcfi(/6/8)')
   await expect(sources.getByRole('link').nth(1)).toHaveAttribute('href', '/books/2?tab=reflections')
-  if (isMobile) {
-    await expect(page.getByRole('combobox', { name: '历史对话' })).toHaveValue('9')
-  } else {
-    await expect(page.getByRole('link', { name: '最近有点忙，帮我把阅读计划放慢一点' })).toHaveAttribute('aria-current', 'page')
-    await page.getByTestId('assistant-sidebar-collapse').click()
-    await expect(page.getByTestId('assistant-sidebar')).toBeHidden()
-    await page.getByTestId('assistant-sidebar-expand').click()
-    await expect(page.getByTestId('assistant-sidebar')).toBeVisible()
-  }
+  await expect(page.getByRole('link', { name: '最近有点忙，帮我把阅读计划放慢一点' })).toHaveAttribute('aria-current', 'page')
+  await page.getByTestId('assistant-sidebar-collapse').click()
+  await expect(page.getByTestId('assistant-sidebar')).toBeHidden()
+  await page.getByTestId('assistant-sidebar-expand').click()
+  await expect(page.getByTestId('assistant-sidebar')).toBeVisible()
 
   const proposal = page.getByTestId('assistant-plan-proposal')
   await expect(proposal).toContainText('把每日阅读从 30 分钟调到 20 分钟')

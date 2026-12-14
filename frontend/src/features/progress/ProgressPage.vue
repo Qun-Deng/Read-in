@@ -31,7 +31,7 @@ function selectTab(tab: ProgressTab): void {
   <AppShell active="progress">
     <PageHeader eyebrow="READING PROGRESS" title="阅读进程" />
 
-    <nav class="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[#E5E2DC] sm:gap-x-7" role="tablist" aria-label="阅读进程">
+    <nav class="mt-5 flex flex-wrap items-center gap-x-7 gap-y-2 border-b border-[#E5E2DC]" role="tablist" aria-label="阅读进程">
       <button
         v-for="tab in tabs"
         :key="tab.value"

@@ -49,6 +49,7 @@ async function openForm(wrapper: ReturnType<typeof mountPanel>): Promise<void> {
 
 function mockPlanEndpoints(postImpl: () => Promise<unknown>): void {
   vi.mocked(apiRequest).mockImplementation(async (config) => {
+    if (config.url === '/plans/book-limit') return 10
     if (config.method === 'GET' && config.url === '/plans/active') return null
     if (config.method === 'GET' && config.url === '/books') {
       return { records: [readingBook], page: 1, size: 100, total: 1, pages: 1 }
@@ -60,6 +61,27 @@ function mockPlanEndpoints(postImpl: () => Promise<unknown>): void {
 
 describe('PlanPanel reader audit', () => {
   beforeEach(() => vi.resetAllMocks())
+
+  it('includes later pages and counts auto-included books but ignores unselected pending ones', async () => {
+    vi.mocked(apiRequest).mockImplementation(async config => {
+      if (config.url === '/plans/active') return null
+      if (config.url === '/plans/book-limit') return 2
+      if (config.url === '/books') return {
+        pages: 2, records: config.params.page === 1
+          ? [readingBook, { id: 8, title: '解析中', status: 'UNREAD', parseStatus: 'PENDING' }]
+          : [{ id: 9, title: '候选甲', status: 'UNREAD' }, { id: 10, title: '候选乙', status: 'UNREAD' }],
+      }
+      throw new Error('Unexpected request')
+    })
+    const wrapper = mountPanel()
+    await openForm(wrapper)
+    const choices = wrapper.findAll('input[type="checkbox"]')
+    expect(choices).toHaveLength(3)
+    expect(choices[0]!.attributes('disabled')).toBeDefined()
+    await choices[1]!.setValue(true)
+    expect(choices[2]!.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+  })
 
   it('blocks generation while an auto-included reading book is still unparsed', async () => {
     (readingBook as { parseStatus?: string }).parseStatus = 'FAILED'

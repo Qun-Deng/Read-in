@@ -52,12 +52,12 @@ function itemLabel(item: PlanDraftItem): string {
           <component :is="actionIcon(change.action)" :size="13" aria-hidden="true" />
           {{ actionLabels[change.action] }}
         </div>
-        <div class="mt-3 grid gap-2 text-xs leading-5 sm:grid-cols-[minmax(0,1fr)_18px_minmax(0,1fr)] sm:items-center">
+        <div class="mt-3 grid gap-2 text-xs leading-5 grid-cols-[minmax(0,1fr)_18px_minmax(0,1fr)] items-center">
           <p v-if="change.before" class="min-w-0 border-l border-[#D8D4CC] pl-3 text-[#7A7770] [overflow-wrap:anywhere]">
             {{ itemLabel(change.before) }}
           </p>
           <span v-else class="pl-3 text-[#9A968F]">未安排</span>
-          <ArrowRight class="hidden text-[#9A968F] sm:block" :size="14" aria-hidden="true" />
+          <ArrowRight class="text-[#9A968F]" :size="14" aria-hidden="true" />
           <p v-if="change.after" class="min-w-0 border-l border-[#777168] pl-3 text-[#1A1918] [overflow-wrap:anywhere]">
             {{ itemLabel(change.after) }}
           </p>

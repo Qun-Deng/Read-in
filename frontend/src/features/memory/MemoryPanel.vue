@@ -79,7 +79,7 @@ async function saveBrief(): Promise<void> {
     editingBrief.value = false
     briefFeedback.value = '已保存记忆简报，伴读助手将立即按你的偏好生效。'
   } catch (error) {
-    briefError.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试'
+    briefError.value = error instanceof ApiError ? error.userMessage : '保存失败，请稍后重试'
   } finally {
     savingBrief.value = false
   }
@@ -98,7 +98,7 @@ async function handleRefreshBrief(): Promise<void> {
     }
     briefFeedback.value = '已根据最新阅读记录与长期记忆重新整理（保留了你的显式偏好）。'
   } catch (error) {
-    briefError.value = error instanceof ApiError ? error.message : '整理失败，请稍后重试'
+    briefError.value = error instanceof ApiError ? error.userMessage : '整理失败，请稍后重试'
   } finally {
     refreshingBrief.value = false
   }
@@ -112,7 +112,7 @@ async function handleForget(memory: ReaderMemory): Promise<void> {
     await forgetMemory(memory.id)
     await queryClient.invalidateQueries({ queryKey: ['reader-memories'] })
   } catch (error) {
-    errorMessage.value = error instanceof ApiError ? error.message : '遗忘操作失败，请稍后重试'
+    errorMessage.value = error instanceof ApiError ? error.userMessage : '遗忘操作失败，请稍后重试'
   } finally {
     forgettingId.value = null
   }

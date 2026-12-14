@@ -234,6 +234,23 @@ class PlanProposalApiIntegrationTest {
     }
 
     @Test
+    void exposesTheLimitAndDoesNotSilentlySkipAnUnparsedReadingBook() throws Exception {
+        AuthenticatedUser user = registerAndLogin("plan_pending");
+        long ready = seedBook(user.id(), "Ready", "READING");
+        seedReadyOutline(user.id(), ready, 1);
+        seedBook(user.id(), "Pending", "READING");
+        mvc.perform(get("/api/plans/book-limit").header(HttpHeaders.AUTHORIZATION, bearer(user)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").value(10));
+        mvc.perform(post("/api/plans/proposals")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(proposalBody(UUID.randomUUID(), 20)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("《Pending》尚未解析完成，暂时不能生成计划"));
+        verify(ranker, never()).rank(any());
+    }
+
+    @Test
     void rejectsPlanningWithoutEligibleBooksBeforeCallingTheModel() throws Exception {
         AuthenticatedUser user = registerAndLogin("plan_api_empty");
         seedBook(user.id(), "Unselected unread", "UNREAD");

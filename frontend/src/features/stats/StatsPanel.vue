@@ -42,7 +42,7 @@ const gridWidth = computed(() => heatmap.value.weeks.length * CELL_SIZE
   + Math.max(0, heatmap.value.weeks.length - 1) * CELL_GAP)
 const errorMessage = computed(() => {
   const error = summaryQuery.error.value ?? heatmapQuery.error.value
-  return error instanceof ApiError ? error.message : '阅读统计暂时无法加载'
+  return error instanceof ApiError ? error.userMessage : '阅读统计暂时无法加载'
 })
 
 function tooltip(seconds: number, date: string): string {
@@ -68,7 +68,7 @@ function tooltip(seconds: number, date: string): string {
     </div>
 
     <template v-else>
-      <section class="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4 max-lg:[&>article]:p-3 max-lg:[&>article>p+p]:mt-2 max-lg:[&>article>p+p]:text-xl" aria-label="阅读统计概览">
+      <section class="mt-6 grid grid-cols-4 gap-3" aria-label="阅读统计概览">
         <article class="border border-[#E5E2DC] bg-[#FCFBF9] p-5">
           <p class="text-[10px] tracking-[0.12em] text-[#8C8881]">累计阅读</p>
           <p class="mt-5 font-serif text-[25px] leading-tight">{{ formatReadingDuration(summary.totalSeconds) }}</p>

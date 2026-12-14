@@ -19,10 +19,6 @@ const key = 'readin.auth.token'
 const user = { userId: 7, username: 'reader', nickname: 'Reader' }
 const loginResponse = { ...user, token: 'test-jwt' }
 
-test.beforeEach(async ({ isMobile }) => {
-  test.skip(isMobile, 'This stage is intentionally desktop-only.')
-})
-
 test('validates, registers, and presents failed login inline without duplicate requests', async ({ page }, testInfo) => {
   let requests = 0
   let release!: () => void
@@ -79,11 +75,11 @@ for (const remember of [false, true]) {
     await page.getByPlaceholder('密码', { exact: true }).fill('secret123')
     await page.getByRole('checkbox', { name: '保持登录' }).setChecked(remember)
     await page.getByRole('button', { name: '登录', exact: true }).click()
-    await expect(page.getByRole('heading', { name: '仪表盘' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '阅读首页' })).toBeVisible()
     expect(await page.evaluate((key) => [localStorage.getItem(key), sessionStorage.getItem(key)], key))
       .toEqual(remember ? ['test-jwt', null] : [null, 'test-jwt'])
     await page.reload()
-    await expect(page.getByRole('heading', { name: '仪表盘' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '阅读首页' })).toBeVisible()
     expect(meRequests).toBe(1)
     await page.goto('/login')
     await expect(page).toHaveURL(/\/$/)
@@ -155,10 +151,10 @@ test('registers and logs in against the local backend', async ({ page }) => {
   await expect(page.getByRole('alert')).toHaveText('用户名或密码错误')
   await page.getByPlaceholder('密码', { exact: true }).fill('Smoke-password-42')
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '仪表盘' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '阅读首页' })).toBeVisible()
   await expect(page.getByText('书桌还空着')).toBeVisible()
   await page.reload()
-  await expect(page.getByRole('heading', { name: '仪表盘' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '阅读首页' })).toBeVisible()
   await page.getByRole('link', { name: '个人设置' }).click()
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page).toHaveURL(/\/login$/)

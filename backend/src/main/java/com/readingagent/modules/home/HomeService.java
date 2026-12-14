@@ -38,25 +38,64 @@ public class HomeService {
                 .addValue("weekStart", today.minusDays(6))
                 .addValue("streakStart", today.minusDays(STREAK_WINDOW_DAYS))
                 .addValue("linkSince", OffsetDateTime.now().minusDays(7));
-        return new HomeVO(continueReading(params), rhythm(params, today), counts(params), recentNotes(params),
+        var reading = continueReading(params);
+        var counts = counts(params);
+        return new HomeVO(reading, rhythm(params, today), counts, recentNotes(params),
                 latestReflection(params), topConcepts(params), jdbc.queryForObject("""
                         SELECT COUNT(*) FROM knowledge_links
                         WHERE user_id = :userId AND removed_at IS NULL AND created_at >= :linkSince
-                        """, params, Long.class));
+                        """, params, Long.class),
+                reading.isEmpty() && counts.books() > 0 ? lastFinished(params) : null,
+                counts.links() > 0 ? latestPair(params) : null);
+    }
+
+    private HomeVO.FinishedBook lastFinished(MapSqlParameterSource params) {
+        return jdbc.query("""
+                SELECT id, title FROM books WHERE user_id = :userId AND reading_status = 'FINISHED'
+                ORDER BY updated_at DESC, id DESC LIMIT 1
+                """, params, (rs, i) -> new HomeVO.FinishedBook(rs.getLong("id"), rs.getString("title")))
+                .stream().findFirst().orElse(null);
+    }
+
+    private HomeVO.BookPair latestPair(MapSqlParameterSource params) {
+        return jdbc.query("""
+                SELECT a.title AS source, b.title AS target FROM knowledge_links l
+                JOIN books a ON a.id = l.source_book_id AND a.user_id = l.user_id
+                JOIN books b ON b.id = l.target_book_id AND b.user_id = l.user_id
+                WHERE l.user_id = :userId AND l.removed_at IS NULL AND a.id <> b.id
+                ORDER BY l.created_at DESC, l.id DESC LIMIT 1
+                """, params, (rs, i) -> new HomeVO.BookPair(rs.getString("source"), rs.getString("target")))
+                .stream().findFirst().orElse(null);
     }
 
     /** Books in progress, most recently read first; topped up with the newest unopened books. */
     private List<HomeVO.ContinueBook> continueReading(MapSqlParameterSource params) {
         return jdbc.query("""
-                SELECT b.id, b.title, b.author, b.reading_status, rp.progress_percent, rp.updated_at
-                FROM books b
-                LEFT JOIN reading_progress rp ON rp.book_id = b.id AND rp.user_id = b.user_id
-                WHERE b.user_id = :userId AND b.reading_status <> 'FINISHED'
-                ORDER BY rp.updated_at DESC NULLS LAST, b.created_at DESC, b.id DESC
-                LIMIT %d
+                WITH activity AS (
+                    SELECT book_id, MAX(started_at + duration_seconds * interval '1 second') AS last_session
+                    FROM reading_sessions WHERE user_id = :userId GROUP BY book_id
+                ), desk AS (
+                    SELECT b.id, b.title, b.author, b.created_at, b.reading_status, rp.progress_percent, rp.spine_index,
+                           GREATEST(rp.client_updated_at, a.last_session) AS last_read
+                    FROM books b
+                    LEFT JOIN reading_progress rp ON rp.book_id = b.id AND rp.user_id = b.user_id
+                    LEFT JOIN activity a ON a.book_id = b.id
+                    WHERE b.user_id = :userId AND b.reading_status <> 'FINISHED'
+                    ORDER BY last_read DESC NULLS LAST, b.created_at DESC, b.id DESC
+                    LIMIT %d
+                )
+                SELECT d.*, j.status AS parse_status,
+                       (SELECT c.chapter_title FROM book_chunks c
+                        WHERE c.user_id = :userId AND c.book_id = d.id AND c.embedding_model = j.embedding_model
+                          AND j.status = 'READY' AND c.anchor_json ->> 'spineIndex' = d.spine_index::text
+                        ORDER BY c.chunk_index LIMIT 1) AS chapter_title
+                FROM desk d
+                LEFT JOIN parse_jobs j ON j.user_id = :userId AND j.book_id = d.id
+                ORDER BY d.last_read DESC NULLS LAST, d.created_at DESC, d.id DESC
                 """.formatted(CONTINUE_LIMIT), params, (rs, i) -> new HomeVO.ContinueBook(
                 rs.getLong("id"), rs.getString("title"), rs.getString("author"), rs.getString("reading_status"),
-                rs.getBigDecimal("progress_percent"), rs.getObject("updated_at", OffsetDateTime.class)));
+                rs.getBigDecimal("progress_percent"), rs.getObject("last_read", OffsetDateTime.class),
+                rs.getObject("spine_index", Integer.class), rs.getString("chapter_title"), rs.getString("parse_status")));
     }
 
     private HomeVO.Rhythm rhythm(MapSqlParameterSource params, LocalDate today) {

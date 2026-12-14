@@ -69,7 +69,7 @@ const readLabel = computed(() => (progressPercent.value > 0 ? '继续阅读' : '
 const bookError = computed(() => {
   const error = bookQuery.error.value
   if (error instanceof ApiError && (error.status === 404 || error.code === 404)) return '这本书不存在，或已被删除。'
-  return error instanceof ApiError ? error.message : '书籍信息暂时无法加载'
+  return error instanceof ApiError ? error.userMessage : '书籍信息暂时无法加载'
 })
 
 const exporting = ref(false)
@@ -84,7 +84,7 @@ async function runExport(): Promise<void> {
   try {
     await exportBookNotes(bookId.value)
   } catch (error) {
-    notice.value = { tone: 'error', message: error instanceof ApiError ? error.message : '导出失败，请稍后重试' }
+    notice.value = { tone: 'error', message: error instanceof ApiError ? error.userMessage : '导出失败，请稍后重试' }
   } finally {
     exporting.value = false
   }
@@ -100,7 +100,7 @@ async function confirmDelete(): Promise<void> {
     notice.value = { tone: 'success', message: '笔记已删除' }
     await queryClient.invalidateQueries({ queryKey: ['book-notes', bookId.value] })
   } catch (error) {
-    deleteError.value = error instanceof ApiError ? error.message : '删除失败，请稍后重试'
+    deleteError.value = error instanceof ApiError ? error.userMessage : '删除失败，请稍后重试'
   } finally {
     deleting.value = false
   }
@@ -129,7 +129,7 @@ async function confirmDelete(): Promise<void> {
         <div class="flex flex-wrap items-start justify-between gap-6">
           <div class="min-w-[min(100%,18rem)] flex-1">
             <p class="text-[10px] tracking-[0.2em] text-[#8C8881]">{{ statusLabels[book.status] }}</p>
-            <h1 class="mt-2 font-serif text-[28px] leading-tight sm:text-[32px]">{{ book.title }}</h1>
+            <h1 class="mt-2 font-serif text-[32px] leading-tight">{{ book.title }}</h1>
             <p class="mt-2 text-sm text-[#7A7770]">{{ book.author || '作者未录入' }}</p>
           </div>
           <div class="flex items-center gap-3">
@@ -242,7 +242,7 @@ async function confirmDelete(): Promise<void> {
               <span class="h-px flex-1 bg-[#E5E2DC]" aria-hidden="true" />
               <span class="text-[10px] text-[#9A968F]">{{ chapter.notes.length }}</span>
             </h3>
-            <div class="mt-3 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div class="mt-3 grid gap-4 grid-cols-2 xl:grid-cols-3">
               <NoteCard v-for="note in chapter.notes" :key="note.id" :note="note" :show-chapter="false">
                 <template #actions>
                   <button type="button" class="focus-ring grid size-6 place-items-center text-[#9A968F] hover:text-[#8B4940]" :aria-label="`删除笔记 ${note.id}`" @click="deleteTarget = note">

@@ -83,7 +83,7 @@ class AssistantAgentTest {
                 List.of(),
                 null,
                 List.of(),
-                1));
+                1, null, null));
         when(planService.active()).thenReturn(new ReadingPlanVO(
                 10L, 1L, ReadingPlan.Status.ACTIVE,
                 today.minusDays(2), today.plusDays(4), 30, 1L,

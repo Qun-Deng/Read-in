@@ -6,6 +6,7 @@ import type { ReaderTheme, RelocateEvent } from '../engine/EpubEngine'
 import { READER_THEME_OPTIONS } from '../readerThemes'
 
 const props = defineProps<{
+  backLabel?: string
   bookTitle: string
   percentage: number
   location?: RelocateEvent | null
@@ -67,11 +68,11 @@ function changeFont(delta: number): void {
 
 <template>
   <header
-    class="relative z-30 flex h-14 shrink-0 items-center justify-between border-b px-2 sm:px-4"
+    class="relative z-30 flex h-14 shrink-0 items-center justify-between border-b px-4"
     :class="theme === 'night' ? 'border-[#2C2A28] bg-[#18181B] text-[#E8E4DB]' : 'border-[#E5E2DC] bg-[#FCFBF9] text-[#1A1918]'"
   >
-    <div class="flex min-w-0 items-center sm:gap-2 [&>button]:shrink-0">
-      <button type="button" class="focus-ring grid size-9 place-items-center rounded hover:bg-black/5" aria-label="返回书架" @click="emit('back')">
+    <div class="flex min-w-0 items-center gap-2 [&>button]:shrink-0">
+      <button type="button" class="focus-ring grid size-9 place-items-center rounded hover:bg-black/5" :aria-label="backLabel ?? '返回书架'" :title="backLabel ?? '返回书架'" @click="emit('back')">
         <ArrowLeft :size="18" aria-hidden="true" />
       </button>
       <button type="button" class="focus-ring grid size-9 place-items-center rounded hover:bg-black/5" aria-label="目录" @click="emit('open-toc')">
@@ -80,16 +81,16 @@ function changeFont(delta: number): void {
       <h1 class="ml-1 truncate font-serif text-[19px] leading-tight">{{ bookTitle }}</h1>
     </div>
 
-    <div class="flex shrink-0 items-center gap-1 pl-2 sm:gap-3">
+    <div class="flex shrink-0 items-center gap-3 pl-2">
       <span
-        class="whitespace-nowrap text-right text-[11px] tabular-nums opacity-65 sm:min-w-[144px]"
+        class="whitespace-nowrap text-right text-[11px] tabular-nums opacity-65 min-w-[144px]"
         :title="chapterPages"
         aria-label="阅读进度"
       >{{ progressLabel }}</span>
 
-      <button type="button" :disabled="!canCompanion" aria-haspopup="dialog" class="focus-ring inline-flex size-9 items-center justify-center gap-1.5 rounded text-[11px] disabled:opacity-50 sm:h-8 sm:w-auto sm:border sm:border-current/15 sm:px-2.5" @click="emit('ai-companion')">
+      <button type="button" :disabled="!canCompanion" aria-haspopup="dialog" class="focus-ring inline-flex items-center justify-center gap-1.5 rounded text-[11px] disabled:opacity-50 h-8 border border-current/15 px-2.5" @click="emit('ai-companion')">
         <Sparkles :size="14" aria-hidden="true" />
-        <span class="sr-only sm:not-sr-only">伴读助手</span>
+        <span>伴读助手</span>
       </button>
 
       <div ref="settingsRoot" class="relative">

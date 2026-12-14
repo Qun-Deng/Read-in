@@ -79,7 +79,8 @@ export const router = createRouter({
     },
     {
       path: '/:pathMatch(.*)*',
-      redirect: '/',
+      name: 'not-found',
+      component: () => import('@/shared/components/NotFoundPage.vue'),
     },
   ],
   scrollBehavior: () => ({ top: 0 }),

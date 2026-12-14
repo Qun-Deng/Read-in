@@ -51,7 +51,7 @@ function statusClass(status: PlanItemStatus): string {
         <article
           v-for="entry in day.entries"
           :key="entry.id ?? `${entry.scheduledDate}-${entry.position}`"
-          class="grid gap-3 py-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center"
+          class="grid gap-3 py-3 grid-cols-[minmax(0,1fr)_auto] items-center"
         >
           <div class="min-w-0">
             <div class="flex min-w-0 items-center gap-2">
@@ -63,7 +63,7 @@ function statusClass(status: PlanItemStatus): string {
             </p>
           </div>
 
-          <div class="flex flex-wrap items-center gap-3 pl-6 md:justify-end md:pl-0">
+          <div class="flex flex-wrap items-center gap-3 justify-end">
             <label v-if="editable && entry.id" class="relative">
               <span class="sr-only">计划项状态</span>
               <select

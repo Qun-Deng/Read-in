@@ -26,7 +26,7 @@ async function mountPage() {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }], router],
       stubs: {
-        AppSidebar: true, MobileNav: true,
+        AppSidebar: true,
         RouterLink: { props: ['to'], template: '<a><slot /></a>' },
       },
     },

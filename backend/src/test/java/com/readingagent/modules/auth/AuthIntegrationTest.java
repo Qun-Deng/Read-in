@@ -107,6 +107,23 @@ class AuthIntegrationTest {
     }
 
     @Test
+    void renewalRequiresAnActiveLoginAndPreservesItsStart() throws Exception {
+        mvc.perform(post("/api/auth/renew")).andExpect(status().isUnauthorized());
+        register("renew_reader");
+        String token = login("renew_reader").path("token").asText();
+        var claims = jwtUtil.parseToken(token);
+        long start = claims.get("sessionStart", Long.class);
+        var nearExpiry = Jwts.claims().add(claims).expiration(Date.from(Instant.now().plusSeconds(30))).build();
+        var renewed = jwtUtil.parseToken(jwtUtil.renew(nearExpiry));
+        assertThat(renewed.get("sessionStart", Long.class)).isEqualTo(start);
+        assertThat(renewed.getExpiration()).isAfter(nearExpiry.getExpiration());
+        assertThat(jwtUtil.renew(Jwts.claims().add(claims).add("sessionStart", start - 28800).build())).isNull();
+        assertThat(renewed.getExpiration().toInstant().getEpochSecond()).isLessThanOrEqualTo(start + 28800);
+        mvc.perform(post("/api/auth/renew").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
+    }
+
+    @Test
     void returnsOnlyAuthenticatedUserAndNoPasswordFields() throws Exception {
         register("reader");
         register("another_reader");

@@ -65,7 +65,7 @@ onMounted(load)
     <button v-if="!saved && error" type="button" class="focus-ring mt-2 text-sm underline" @click="load">重新加载</button>
     <p v-else-if="!saved" role="status" class="mt-2 text-sm">正在读取设置…</p>
     <form v-else class="mt-4 max-w-2xl" @submit.prevent="change()">
-      <fieldset :disabled="busy" class="grid gap-3 sm:grid-cols-2">
+      <fieldset :disabled="busy" class="grid gap-3 grid-cols-2">
         <label class="grid gap-1 text-xs">DeepSeek 模型
           <select v-model="model" class="focus-ring h-10 rounded border border-[#E5E2DC] bg-white px-2 text-sm">
             <option value="deepseek-flash">DeepSeek Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option>
@@ -76,8 +76,8 @@ onMounted(load)
             :required="!saved.enabled" :placeholder="saved.enabled ? '已保存 · 尾号 ' + saved.keySuffix : '输入 API Key'"
             class="focus-ring h-10 min-w-0 rounded border border-[#E5E2DC] px-2 text-sm" />
         </label>
-        <p class="text-xs text-[#7A7770] sm:col-span-2">启用后，AI 请求中的对话、相关书摘和笔记将发送至 DeepSeek，费用由该密钥承担。向量检索仍使用系统服务。</p>
-        <div class="flex flex-wrap gap-3 sm:col-span-2">
+        <p class="text-xs text-[#7A7770] col-span-2">启用后，AI 请求中的对话、相关书摘和笔记将发送至 DeepSeek，费用由该密钥承担。向量检索仍使用系统服务。</p>
+        <div class="flex flex-wrap gap-3 col-span-2">
           <button class="focus-ring inline-flex items-center gap-2 rounded border px-3 py-2 text-sm disabled:opacity-50" :disabled="!key.trim() && (!saved.enabled || model === saved.model)">
             <Save :size="14" aria-hidden="true" />{{ saved.enabled ? '保存修改' : '启用 DeepSeek' }}
           </button>

@@ -251,6 +251,7 @@ test('manages preferences in settings and creates an active reading plan', async
       },
     },
   }))
+  await page.route('**/api/plans/book-limit', route => route.fulfill({ json: { code: 200, data: 10 } }))
   await page.route('**/api/plans/active', route => route.fulfill({
     json: { code: 200, message: 'ok', data: currentPlan },
   }))

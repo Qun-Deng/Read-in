@@ -10,7 +10,7 @@ defineProps<{
     <div class="min-w-0">
       <slot name="leading" />
       <p class="text-[10px] tracking-[0.2em] text-[#8C8881]">{{ eyebrow }}</p>
-      <h1 class="mt-2 font-serif text-[28px] leading-none sm:text-[32px]">{{ title }}</h1>
+      <h1 class="mt-2 font-serif text-[32px] leading-none">{{ title }}</h1>
     </div>
     <div v-if="$slots.default" class="pb-0.5 text-xs text-[#7A7770]">
       <slot />
