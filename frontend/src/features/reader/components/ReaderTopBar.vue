@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowLeft, ListTree, Minus, Plus, Settings2, Sparkles } from 'lucide-vue-next'
+import { ArrowLeft, Bookmark, ChevronLeft, ChevronRight, ListTree, Maximize, Minus, Plus, Search, Settings2, Sparkles } from 'lucide-vue-next'
 
 import type { ReaderTheme, RelocateEvent } from '../engine/EpubEngine'
 import { READER_THEME_OPTIONS } from '../readerThemes'
 
 const props = defineProps<{
   backLabel?: string
+  canGoBack?: boolean
+  canGoForward?: boolean
+  bookmarked?: boolean
+  lineHeight?: number
+  pageWidth?: number
   bookTitle: string
   percentage: number
   location?: RelocateEvent | null
@@ -18,6 +23,12 @@ const props = defineProps<{
 const emit = defineEmits<{
   back: []
   'open-toc': []
+  search: []
+  bookmark: []
+  focus: []
+  'update:lineHeight': [value: number]
+  'update:pageWidth': [value: number]
+  history: [direction: -1 | 1]
   'font-size-change': [value: number]
   'theme-change': [value: ReaderTheme]
   'ai-companion': []
@@ -78,15 +89,29 @@ function changeFont(delta: number): void {
       <button type="button" class="focus-ring grid size-9 place-items-center rounded hover:bg-black/5" aria-label="目录" @click="emit('open-toc')">
         <ListTree :size="17" aria-hidden="true" />
       </button>
+      <button type="button" class="focus-ring grid size-9 place-items-center rounded hover:bg-black/5 disabled:opacity-40" :disabled="!location" aria-label="书内搜索" title="书内搜索 (Ctrl+F)" @click="emit('search')">
+        <Search :size="17" aria-hidden="true" />
+      </button>
+      <template v-if="canGoBack || canGoForward">
+        <button type="button" aria-label="返回上一阅读位置" title="返回上一阅读位置" class="focus-ring grid size-8 place-items-center disabled:opacity-35" :disabled="!canGoBack" @click="emit('history', -1)"><ChevronLeft :size="17" /></button>
+        <button type="button" aria-label="前往下一阅读位置" title="前往下一阅读位置" class="focus-ring grid size-8 place-items-center disabled:opacity-35" :disabled="!canGoForward" @click="emit('history', 1)"><ChevronRight :size="17" /></button>
+      </template>
       <h1 class="ml-1 truncate font-serif text-[19px] leading-tight">{{ bookTitle }}</h1>
     </div>
 
     <div class="flex shrink-0 items-center gap-3 pl-2">
+      <span v-if="chapterPages && location?.totalPages" class="text-xs tabular-nums opacity-70">{{ chapterPages }}</span>
       <span
         class="whitespace-nowrap text-right text-[11px] tabular-nums opacity-65 min-w-[144px]"
         :title="chapterPages"
         aria-label="阅读进度"
       >{{ progressLabel }}</span>
+      <button type="button" class="focus-ring grid size-8 place-items-center rounded hover:bg-black/5 disabled:opacity-40" :disabled="!location"
+        :aria-label="bookmarked ? '移除书签' : '添加书签'" :title="bookmarked ? '移除书签' : '添加书签'" :aria-pressed="bookmarked" @click="emit('bookmark')">
+        <Bookmark :size="17" :fill="bookmarked ? 'currentColor' : 'none'" />
+      </button>
+      <button type="button" class="focus-ring grid size-8 place-items-center rounded hover:bg-black/5 disabled:opacity-40" :disabled="!location"
+        aria-label="专注阅读" title="专注阅读" @click="emit('focus')"><Maximize :size="16" /></button>
 
       <button type="button" :disabled="!canCompanion" aria-haspopup="dialog" class="focus-ring inline-flex items-center justify-center gap-1.5 rounded text-[11px] disabled:opacity-50 h-8 border border-current/15 px-2.5" @click="emit('ai-companion')">
         <Sparkles :size="14" aria-hidden="true" />
@@ -123,6 +148,16 @@ function changeFont(delta: number): void {
               </button>
             </div>
           </div>
+          <label class="mt-4 flex flex-wrap items-center justify-between gap-y-2 text-xs">
+            行距<span class="tabular-nums">{{ (lineHeight ?? 1.9).toFixed(1) }}</span>
+            <input aria-label="行距" class="w-full accent-[#365F50]" type="range" min="1.4" max="2.4" step="0.1"
+              :value="lineHeight ?? 1.9" @change="emit('update:lineHeight', ($event.target as HTMLInputElement).valueAsNumber)" />
+          </label>
+          <label class="mt-4 flex flex-wrap items-center justify-between gap-y-2 text-xs">
+            正文宽度<span class="tabular-nums">{{ pageWidth ?? 860 }}px</span>
+            <input aria-label="正文宽度" class="w-full accent-[#365F50]" type="range" min="600" max="940" step="20"
+              :value="pageWidth ?? 860" @change="emit('update:pageWidth', ($event.target as HTMLInputElement).valueAsNumber)" />
+          </label>
           <div class="mt-5">
             <span class="text-xs">阅读主题</span>
             <div class="mt-2 grid grid-cols-3 gap-2">

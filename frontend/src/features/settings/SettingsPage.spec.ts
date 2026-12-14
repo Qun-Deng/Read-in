@@ -99,6 +99,7 @@ describe('SettingsPage', () => {
   })
 
   it('edits reader defaults in the same storage the reader uses', async () => {
+    localStorage.setItem('readin.reader.preferences', JSON.stringify({ lineHeight: 2, pageWidth: 760 }))
     vi.mocked(apiRequest).mockResolvedValue({ version: 0, explicitPreferences: [], inferredFacets: [], updatedAt: null })
     const wrapper = await mountPage()
     await flushPromises()
@@ -106,7 +107,9 @@ describe('SettingsPage', () => {
     await wrapper.get('[aria-label="放大默认字号"]').trigger('click')
     await wrapper.findAll('[role="radio"]').find((b) => b.text().includes('暗夜墨'))!.trigger('click')
 
-    expect(JSON.parse(localStorage.getItem('readin.reader.preferences')!)).toEqual({ theme: 'night', fontPx: 19 })
+    expect(JSON.parse(localStorage.getItem('readin.reader.preferences')!)).toEqual({
+      theme: 'night', fontPx: 19, lineHeight: 2, pageWidth: 760,
+    })
     expect(wrapper.get('[role="radio"][aria-checked="true"]').text()).toContain('暗夜墨')
   })
 

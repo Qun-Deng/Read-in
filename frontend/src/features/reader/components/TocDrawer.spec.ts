@@ -80,6 +80,18 @@ describe('TocDrawer notes tab', () => {
     expect(wrapper.findComponent(TocDrawer).emitted('select-note')?.[0]?.[0]).toEqual(note)
   })
 
+  it('filters notes by text and color together', async () => {
+    const wrapper = mountDrawer()
+    await wrapper.get('#reader-notes-tab').trigger('click')
+    await wrapper.get('input[type="search"]').setValue('thoughtful')
+    await wrapper.get('button[aria-label="核心观点"]').trigger('click')
+    expect(wrapper.text()).toContain('没有匹配的划线')
+    await wrapper.get('button[aria-label="实践方法"]').trigger('click')
+    expect(wrapper.text()).toContain(note.quoteText)
+    await wrapper.get('input[type="search"]').setValue('other chapter')
+    expect(wrapper.text()).not.toContain(note.quoteText)
+  })
+
   it('deletes after confirmation and removes the note from the list', async () => {
     const wrapper = mountDrawer()
     await wrapper.findAll('[role="tab"]')[1]!.trigger('click')

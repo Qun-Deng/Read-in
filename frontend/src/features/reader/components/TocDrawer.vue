@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Download, LoaderCircle, PencilLine, Trash2, X } from 'lucide-vue-next'
 
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
@@ -7,7 +7,8 @@ import { ApiError } from '@/shared/api/api-error'
 
 import type { BookNote } from '@/features/note/noteApi'
 import { deleteNote, exportBookNotes } from '@/features/note/noteApi'
-import { highlightSwatch } from '@/features/note/highlightOptions'
+import { highlightSwatch, HIGHLIGHT_OPTIONS } from '@/features/note/highlightOptions'
+import type { Bookmark } from '../hooks/useBookmarks'
 import type { TocItem } from '../engine/EpubEngine'
 import TocBranch from './TocBranch.vue'
 
@@ -16,6 +17,7 @@ const props = defineProps<{
   items: TocItem[]
   tocPageMap?: Record<string, number>
   notes: BookNote[]
+  bookmarks?: Bookmark[]
   bookId: number
 }>()
 
@@ -25,9 +27,18 @@ const emit = defineEmits<{
   'select-note': [note: BookNote]
   'edit-note': [note: BookNote]
   deleted: [noteId: number]
+  bookmark: [cfi: string]
+  'remove-bookmark': [cfi: string]
 }>()
 
-const activeTab = ref<'toc' | 'notes'>('toc')
+const activeTab = ref<'toc' | 'notes' | 'bookmarks'>('toc')
+const color = ref('')
+const filter = ref('')
+const filtered = computed(() => {
+  const text = filter.value.trim().toLowerCase()
+  return props.notes.filter(note => (!color.value || note.color === color.value)
+    && [note.quoteText, note.noteContent, note.chapterTitle].some(part => part?.toLowerCase().includes(text)))
+})
 const deleteTarget = ref<BookNote | null>(null)
 const deleting = ref(false)
 const deleteError = ref('')
@@ -85,7 +96,7 @@ async function exportNotes(): Promise<void> {
           </button>
         </div>
 
-        <div class="grid grid-cols-2 border-b border-[#E5E2DC] px-5" role="tablist" aria-label="阅读抽屉">
+        <div class="grid grid-cols-[1fr_1.5fr_1fr] border-b border-[#E5E2DC] px-5" role="tablist" aria-label="阅读抽屉">
           <button
             id="reader-toc-tab"
             type="button"
@@ -110,6 +121,12 @@ async function exportNotes(): Promise<void> {
             划线笔记 ({{ notes.length }})
             <span v-if="activeTab === 'notes'" class="absolute inset-x-0 bottom-0 h-px bg-[#1A1918]" />
           </button>
+          <button type="button" id="reader-bookmarks-tab" role="tab" :aria-selected="activeTab === 'bookmarks'"
+            aria-controls="reader-bookmarks-panel" @click="activeTab = 'bookmarks'"
+            class="focus-ring relative py-3 text-xs text-[#7A7770] aria-selected:text-[#1A1918]">
+            书签 ({{ bookmarks?.length ?? 0 }})
+            <span v-if="activeTab === 'bookmarks'" class="absolute inset-x-0 bottom-0 h-px bg-[#1A1918]" />
+          </button>
         </div>
 
         <nav v-if="activeTab === 'toc'" id="reader-toc-panel" role="tabpanel" aria-labelledby="reader-toc-tab" class="flex-1 overflow-y-auto py-2">
@@ -122,7 +139,25 @@ async function exportNotes(): Promise<void> {
           <p v-if="items.length === 0" class="px-5 py-8 text-center text-sm text-[#7A7770]">这本书没有可用目录</p>
         </nav>
 
+        <div v-else-if="activeTab === 'bookmarks'" id="reader-bookmarks-panel" role="tabpanel" aria-labelledby="reader-bookmarks-tab" class="flex-1 overflow-y-auto px-5 py-3">
+          <p class="py-2 text-xs text-[#6e6a61]">{{ bookmarks?.length ? '本机书签' : '还没有书签' }}</p>
+          <ul class="divide-y divide-[#E5E2DC]">
+            <li v-for="mark in bookmarks" :key="mark.cfi" class="flex items-center gap-3 py-3 text-sm">
+              <button type="button" class="focus-ring flex min-w-0 flex-1 items-center justify-between gap-2" @click="emit('bookmark', mark.cfi)">
+                <span class="truncate">{{ mark.chapter }}</span>
+                <span class="text-xs tabular-nums">{{ mark.percentage.toFixed(1) }}%</span>
+              </button>
+              <button type="button" class="focus-ring grid size-7 place-items-center" :aria-label="'移除书签 ' + mark.chapter" title="移除书签" @click="emit('remove-bookmark', mark.cfi)"><Trash2 :size="14" /></button>
+            </li>
+          </ul>
+        </div>
         <div v-else id="reader-notes-panel" role="tabpanel" aria-labelledby="reader-notes-tab" class="flex-1 overflow-y-auto px-4 py-3">
+          <div v-if="notes.length" class="mb-3 flex items-center gap-2">
+            <input v-model="filter" type="search" aria-label="筛选划线" placeholder="搜索章节、划线或批注" class="focus-ring min-w-0 flex-1 rounded border border-[#dedcd7] px-2 py-2 text-xs" />
+            <button v-for="option in HIGHLIGHT_OPTIONS" :key="option.value" type="button" :aria-pressed="color === option.value"
+              :title="option.label" :aria-label="option.label" @click="color = color === option.value ? '' : option.value"
+              class="focus-ring size-5 rounded-full border-2 border-white aria-pressed:ring-1" :style="{ background: option.swatch }" />
+          </div>
           <div class="mb-2 flex items-center justify-between gap-3">
             <p v-if="exportError" role="alert" class="text-[10px] text-[#8B4940]">{{ exportError }}</p>
             <span v-else class="text-[10px] tracking-[0.08em] text-[#8C8881]">{{ notes.length }} HIGHLIGHTS</span>
@@ -137,8 +172,8 @@ async function exportNotes(): Promise<void> {
               导出 .md
             </button>
           </div>
-          <ul v-if="notes.length" class="space-y-1" aria-label="本书划线笔记">
-            <li v-for="note in notes" :key="note.id" class="group relative py-3 pl-4">
+          <ul v-if="filtered.length" class="space-y-1" aria-label="本书划线笔记">
+            <li v-for="note in filtered" :key="note.id" class="group relative py-3 pl-4">
               <span class="absolute bottom-3 left-0 top-3 w-0.5" :style="{ backgroundColor: highlightSwatch(note.color) }" aria-hidden="true" />
               <button type="button" class="focus-ring block w-full text-left" @click="emit('select-note', note)">
                 <blockquote class="line-clamp-3 font-serif text-sm leading-6 text-[#2C2A28]">{{ note.quoteText }}</blockquote>
@@ -157,7 +192,7 @@ async function exportNotes(): Promise<void> {
               </div>
             </li>
           </ul>
-          <p v-else class="px-4 py-12 text-center text-sm text-[#7A7770]">选中正文，留下第一条划线。</p>
+          <p v-else class="px-4 py-12 text-center text-sm text-[#7A7770]">{{ notes.length ? '没有匹配的划线' : '暂无划线' }}</p>
         </div>
       </aside>
 
