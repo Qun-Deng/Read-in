@@ -65,6 +65,11 @@ only, no book text.
 
 ### Controlled ablation
 
+See the [six-arm comparison](results/retrieval-ablation-v1.md) and the
+[current pg_trgm service baseline](results/retrieval-current-pg.md) with
+[per-question results](results/retrieval-current-pg.json). Expansion is for lexical fallback
+only: the same change reduced Recall@5 under vector fusion.
+
 With the same four verified books and embedding configuration, run from `backend`:
 
 ```powershell
@@ -73,10 +78,13 @@ $env:TEST_POSTGRES_PGROONGA_IMAGE = 'readin-postgres:pg17-pgroonga'
 ```
 
 Build that image from `infra/postgres` first, or leave the image variable unset for Testcontainers
-to build it. All four arms share one parsed corpus, index, query vector and reading bounds. The
+to build it. All six arms share one parsed corpus, index and reading bounds. Vector arms use the
+same query embedding. The
 mapper receives an empty lexical query for VECTOR (no lexical hits or literal boost), the existing
 pg_trgm fusion for TRGM, the original PGroonga expression for PHRASE, or that expression plus
-bounded Han pairs for BIGRAM. Arm order rotates per question. The experiment bypasses external
+bounded Han pairs for BIGRAM. LEXICAL and LEXICAL_BIGRAM do not use the vectors and test the
+original and expanded PGroonga expressions respectively, with the same single-book trigram
+fallback on an empty result. Arm order rotates per question. The experiment bypasses external
 rerankers and measures only mapper lookup and result mapping at k=5, not embedding or answer latency.
 
 Read `target/retrieval-eval/local/comparison.md` plus the per-arm JSON files. A change in returned

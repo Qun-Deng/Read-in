@@ -410,6 +410,9 @@ relations, and ignored ones as removed relations; the old `/api/echoes` endpoint
 ## Tests
 
 Retrieval quality is measured separately from the test suite; see [`eval/README.md`](eval/README.md).
+Set `RETRIEVAL_PASSAGE_BIGRAMS=true` to expand long Chinese passage queries on PGroonga **only
+for lexical-only retrieval and lexical fallback**. This does not change vector fusion, personal note
+searches or first-mention lookups and needs no reindex. The repository default is off.
 For the 30-case reading agent replay, offline HTTP smoke test and opt-in live Chat comparisons, see
 [`eval/agent/README.md`](eval/agent/README.md). Only explicitly authorized live runs contact a model provider.
 

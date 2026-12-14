@@ -38,4 +38,4 @@
 .\mvnw.cmd test "-Dtest=ReadingAgentStreamIntegrationTest,AgentActionProposalIntegrationTest,AiGatewayServiceTest,AgentUsageMigrationTest"
 ```
 
-覆盖决策阻塞、首字前后断开、超时后重复关闭、提交后丢失响应、重新进入、反复回收、已删除会话、异步账本归属、并发确认同一卡片及篡改内容。恢复测试通过构造不同持久化阶段模拟进程退出，不是生产环境断电实验。
+覆盖决策阻塞、首字前后断开、超时后重复关闭、提交后丢失响应、重新进入、反复回收、已删除会话、取消时的用量归属、并发确认同一卡片及内容不一致。恢复测试通过构造不同持久化阶段模拟进程退出，不是生产环境断电实验。
