@@ -78,6 +78,9 @@ public class AgentConversationStore {
                 throw new BusinessException(409, "Request ID belongs to a different reading context");
             }
             long answerId = rs.getLong("answer_id");
+            if ("FAILED".equals(rs.getString("status"))) {
+                throw new BusinessException(410, "本次生成已结束，无法恢复。可以重新提问。");
+            }
             if (!"COMPLETED".equals(rs.getString("status"))) {
                 throw new BusinessException(409, "Request already exists and cannot be replayed");
             }
@@ -243,11 +246,11 @@ public class AgentConversationStore {
                 turn.sessionId(), userId);
     }
 
-    public void fail(long userId, Turn turn, String message) {
-        jdbc.update("""
+    public boolean fail(long userId, Turn turn, String message) {
+        return jdbc.update("""
                 UPDATE chat_messages SET status = 'FAILED', error_message = left(?, 500), updated_at = now()
                 WHERE id = ? AND user_id = ? AND status = 'PENDING'
-                """, message, turn.answerId(), userId);
+                """, message, turn.answerId(), userId) == 1;
     }
 
     private List<AssistantCitationVO> loadCitations(long userId, long messageId) {

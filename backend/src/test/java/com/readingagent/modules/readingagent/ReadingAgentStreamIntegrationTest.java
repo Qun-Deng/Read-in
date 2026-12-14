@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.agent.graph.AgentTraceRecorder;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.assistant.service.AssistantConversationStore;
 import com.readingagent.modules.chat.service.ChatSessionService;
@@ -15,7 +16,9 @@ import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO.TurnUs
 import com.readingagent.modules.readingagent.model.ReadingScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
 import com.readingagent.modules.readingagent.service.AgentConversationStore;
+import com.readingagent.modules.readingagent.service.AgentTurnRecovery;
 import io.jsonwebtoken.Jwts;
+import jakarta.servlet.AsyncEvent;
 import java.nio.charset.StandardCharsets;
 import java.time.ZoneOffset;
 import java.util.Base64;
@@ -24,11 +27,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.model.ChatModel;
@@ -42,6 +48,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockAsyncContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -93,6 +100,8 @@ class ReadingAgentStreamIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ReadingAgentEngine engine;
     @Autowired AgentConversationStore store;
+    @Autowired AgentTurnRecovery recovery;
+    @Autowired AgentTraceRecorder traces;
     @Autowired AssistantConversationStore librarySessions;
     @Autowired ChatSessionService chatSessions;
     @MockitoBean(name = "userScopedChatModel") ChatModel chatModel;
@@ -132,6 +141,129 @@ class ReadingAgentStreamIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         return json.readTree(loginBody).path("data");
+    }
+
+    @Test
+    void recoveryDistinguishesCommittedAbandonedDeletedAndUnrelatedTurns() throws Exception {
+        long user = registerReader().path("userId").asLong();
+        for (String scenario : List.of("committed", "failed", "cancelled", "abandoned", "deleted",
+                "before-trace", "fresh", "unrelated")) {
+            var id = UUID.randomUUID();
+            var request = new ReadingAgentRequest(null, id, "回顾", null, ReadingScope.library());
+            var scope = engine.resolveScope(user, request, ZoneOffset.UTC);
+            var turn = store.startTurn(scope, request);
+            Long run = "before-trace".equals(scenario) ? null
+                    : traces.startRun(user, turn.sessionId(), id, "unrelated".equals(scenario) ? "ASSISTANT" : "READING_AGENT", "LIBRARY");
+            if ("committed".equals(scenario)) store.complete(user, turn, "已完成", List.of(), List.of());
+            if ("failed".equals(scenario)) store.fail(user, turn, "Transport failure");
+            if ("cancelled".equals(scenario)) store.fail(user, turn, "Client disconnected");
+            if ("deleted".equals(scenario)) jdbc.update("DELETE FROM chat_sessions WHERE id = ?", turn.sessionId());
+            if ("unrelated".equals(scenario)) jdbc.update("UPDATE chat_messages SET agent_request_hash=NULL WHERE id=?", turn.questionId());
+            if (!"fresh".equals(scenario)) {
+                jdbc.update("UPDATE chat_messages SET updated_at=now()-interval '1 hour' WHERE id=? AND status='PENDING'", turn.answerId());
+                jdbc.update("UPDATE agent_runs SET created_at=now()-interval '1 hour' WHERE id=?", run);
+            }
+            recovery.reconcile();
+            recovery.reconcile();
+            switch (scenario) {
+                case "committed" -> {
+                    traces.finishRun(run, user, "LIBRARY", "FAILED", 0, 0, 0, 1, "late failure");
+                    assertTurn(id, "COMPLETED", "COMPLETED");
+                    assertThat(store.startTurn(scope, request).replayResponse().content()).isEqualTo("已完成");
+                }
+                case "cancelled" -> assertTurn(id, "FAILED", "CANCELLED");
+                case "fresh", "unrelated" -> assertTurn(id, "PENDING", "RUNNING");
+                case "deleted" -> assertThat(jdbc.queryForObject("SELECT status FROM agent_runs WHERE id=?", String.class, run))
+                        .isEqualTo("FAILED");
+                case "before-trace" -> assertThat(jdbc.queryForObject("SELECT status FROM chat_messages WHERE id=?",
+                        String.class, turn.answerId())).isEqualTo("FAILED");
+                default -> assertTurn(id, "FAILED", "FAILED");
+            }
+        }
+        org.mockito.Mockito.verifyNoInteractions(chatModel, embeddingClient);
+    }
+
+    @Test
+    void disconnectAfterCommitKeepsCompletedAnswerAndDoesNotRepeatOnRetry() throws Exception {
+        var login = registerReader();
+        String token = login.path("token").asText();
+        var id = UUID.randomUUID();
+        var payload = Map.<String, Object>of("question", "今天读了多久？", "requestId", id);
+        var async = startStream(token, payload);
+        org.awaitility.Awaitility.await().atMost(10, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertTurn(id, "COMPLETED", "COMPLETED"));
+        async.complete();
+        assertThat(performSse(token, payload)).contains("event:done", "direct-stats").doesNotContain("event:error");
+        assertTurn(id, "COMPLETED", "COMPLETED");
+        org.mockito.Mockito.verifyNoInteractions(chatModel, embeddingClient);
+    }
+
+    @Test
+    void disconnectDuringPlanningSettlesTurnBeforeBlockedModelReturns() throws Exception {
+        var login = registerReader();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(chatModel.call(any(Prompt.class))).thenAnswer(inv -> {
+            entered.countDown();
+            release.await(10, TimeUnit.SECONDS);
+            return new ChatResponse(List.of(new Generation(new AssistantMessage("too late"))));
+        });
+        UUID id = UUID.randomUUID();
+        try {
+            var async = startStream(login.path("token").asText(), Map.of("question", "你好", "requestId", id));
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            async.complete();
+            assertTurn(id, "FAILED", "CANCELLED");
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"before-token", "after-token", "timeout"})
+    void abortedStreamsDisposeAndSettleExactlyOnce(String scenario) throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(AgentReplay.GUIDED);
+        var login = registerReader();
+        String token = login.path("token").asText();
+        long book = seedBook(login.path("userId").asLong(), "测试书");
+        var id = UUID.randomUUID();
+        var payload = Map.<String, Object>of("question", "解释这句话", "requestId", id,
+                "intentHint", "EXPLAIN_SELECTION", "scope", Map.of("level", "SELECTION", "bookId", book,
+                        "spineIndex", 1, "selection", Map.of("quote", "一段话")));
+        var ready = new CountDownLatch(1);
+        var cancelled = new CountDownLatch(1);
+        var never = Flux.<ChatResponse>never().doOnSubscribe(s -> ready.countDown()).doOnCancel(cancelled::countDown);
+        when(chatModel.stream(any(Prompt.class))).thenReturn("after-token".equals(scenario)
+                ? Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("partial"))))).concatWith(never)
+                : never);
+        var async = startStream(token, payload);
+        assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+        boolean timeout = "timeout".equals(scenario);
+        if (timeout) {
+            for (var listener : List.copyOf(async.getListeners())) listener.onTimeout(new AsyncEvent(async));
+        }
+        async.complete();
+        assertThat(cancelled.await(5, TimeUnit.SECONDS)).isTrue();
+        assertTurn(id, "FAILED", timeout ? "FAILED" : "CANCELLED");
+        assertThat(performSse(token, payload)).contains("event:error", "410").doesNotContain("event:done");
+        verify(chatModel, times(1)).stream(any(Prompt.class));
+    }
+
+    private MockAsyncContext startStream(String token, Map<String, Object> payload) throws Exception {
+        var result = mvc.perform(post("/api/agent/stream")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).accept(MediaType.TEXT_EVENT_STREAM)
+                        .content(json.writeValueAsString(payload)))
+                .andExpect(request().asyncStarted()).andReturn();
+        return (MockAsyncContext) result.getRequest().getAsyncContext();
+    }
+
+    private void assertTurn(UUID id, String message, String run) {
+        assertThat(jdbc.queryForList("""
+                SELECT a.status || ':' || r.status FROM chat_messages a
+                JOIN agent_runs r ON r.user_id = a.user_id AND r.request_id = a.request_id
+                WHERE a.request_id = ? AND a.role = 'ASSISTANT'
+                """, String.class, id)).containsExactly(message + ":" + run);
     }
 
     @Test

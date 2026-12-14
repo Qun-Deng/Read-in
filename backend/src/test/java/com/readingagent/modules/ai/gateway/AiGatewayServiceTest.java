@@ -183,6 +183,33 @@ class AiGatewayServiceTest {
     }
 
     @Test
+    void cancellingBeforeAndAfterFirstTextPreservesUsageAttributionExactlyOnce() {
+        var router = mock(UserAiModelRouter.class);
+        var model = mock(ChatModel.class);
+        var ledger = mock(AiUsageLedger.class);
+        when(router.resolveRoute(any(), any())).thenReturn(new AiRoutePlan(
+                new ModelEndpoint("system", "gpt-4o", model, false, false), List.of()));
+        when(model.stream(any(Prompt.class))).thenReturn(Flux.never(),
+                Flux.just(chatResponse("已生成一部分", "gpt-4o", 0, 0)).concatWith(Flux.never()));
+        var gateway = new AiGatewayService(router, null, null, new AiPricingCatalog(), ledger, new AiGatewayProperties());
+        for (long run : List.of(111L, 112L)) {
+            var stream = UserContext.callAs(1L, () -> AiCallContext.callWith(
+                    new AiCallContext.Snapshot(run, 7L, null, "LEGACY", AiPhase.ANSWER),
+                    () -> gateway.stream(new Prompt("提问"))));
+            var subscription = stream.subscribe();
+            subscription.dispose();
+            subscription.dispose();
+        }
+        var events = ArgumentCaptor.forClass(UsageEvent.class);
+        verify(ledger, org.mockito.Mockito.times(2)).record(events.capture());
+        var records = events.getAllValues();
+        assertThat(records).extracting(UsageEvent::runId).containsExactly(111L, 112L);
+        assertThat(records).extracting(UsageEvent::status).containsOnly(CallStatus.CANCELLED);
+        assertThat(records.getFirst().usage().source()).isEqualTo(UsageSource.UNKNOWN);
+        assertThat(records.getLast().usage().source()).isEqualTo(UsageSource.ESTIMATED);
+    }
+
+    @Test
     void doesNotSpliceFallbackAfterTokensAlreadyEmittedInStream() {
         UserAiModelRouter router = mock(UserAiModelRouter.class);
         ChatModel primary = mock(ChatModel.class);

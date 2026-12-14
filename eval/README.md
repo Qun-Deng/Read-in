@@ -63,6 +63,36 @@ only, no book text.
 
 ## Recorded baseline
 
+### Controlled ablation
+
+See the [six-arm comparison](results/retrieval-ablation-v1.md) and the
+[current pg_trgm service baseline](results/retrieval-current-pg.md) with
+[per-question results](results/retrieval-current-pg.json). Expansion is for lexical fallback
+only: the same change reduced Recall@5 under vector fusion.
+
+With the same four verified books and embedding configuration, run from `backend`:
+
+```powershell
+$env:TEST_POSTGRES_PGROONGA_IMAGE = 'readin-postgres:pg17-pgroonga'
+.\mvnw.cmd test -Peval "-Dtest=RetrievalEvaluationTest" "-Deval.pgroonga=true" "-Deval.ablation=true" "-Deval.label=local"
+```
+
+Build that image from `infra/postgres` first, or leave the image variable unset for Testcontainers
+to build it. All six arms share one parsed corpus, index and reading bounds. Vector arms use the
+same query embedding. The
+mapper receives an empty lexical query for VECTOR (no lexical hits or literal boost), the existing
+pg_trgm fusion for TRGM, the original PGroonga expression for PHRASE, or that expression plus
+bounded Han pairs for BIGRAM. LEXICAL and LEXICAL_BIGRAM do not use the vectors and test the
+original and expanded PGroonga expressions respectively, with the same single-book trigram
+fallback on an empty result. Arm order rotates per question. The experiment bypasses external
+rerankers and measures only mapper lookup and result mapping at k=5, not embedding or answer latency.
+
+Read `target/retrieval-eval/local/comparison.md` plus the per-arm JSON files. A change in returned
+characters or a new forbidden hit matters even when overall recall improves. Compare only reports
+from the same run. Do not commit EPUBs, embedding caches or raw model responses.
+
+### Historical measurement
+
 The [baseline report](results/retrieval-baseline.md) and its [per-question results](results/retrieval-baseline.json) were generated at commit `526b702`. The run used the local `BAAI/bge-base-zh-v1.5` model, the query instruction and zero-padding shown above, and `EMBEDDING_BATCH_SIZE=12` to fit the local CPU server's request timeout.
 
 ## Metrics

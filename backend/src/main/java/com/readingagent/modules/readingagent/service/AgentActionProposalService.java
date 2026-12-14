@@ -1,5 +1,7 @@
 package com.readingagent.modules.readingagent.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.graph.link.KnowledgeLinkWriter;
@@ -13,7 +15,10 @@ import com.readingagent.modules.readingagent.model.ConfirmAgentProposalResponseV
 import com.readingagent.modules.reflection.model.dto.CreateReflectionRequest;
 import com.readingagent.modules.reflection.service.ReflectionService;
 import java.util.Map;
+import java.util.Locale;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Executes reader-confirmed Human-in-the-Loop proposals emitted by the Reading Agent
@@ -26,23 +31,64 @@ public class AgentActionProposalService {
     private final NoteService noteService;
     private final ReflectionService reflectionService;
     private final KnowledgeLinkWriter knowledgeLinkWriter;
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
 
     public AgentActionProposalService(
             NoteService noteService,
             ReflectionService reflectionService,
-            KnowledgeLinkWriter knowledgeLinkWriter) {
+            KnowledgeLinkWriter knowledgeLinkWriter,
+            JdbcTemplate jdbc, ObjectMapper json) {
         this.noteService = noteService;
         this.reflectionService = reflectionService;
         this.knowledgeLinkWriter = knowledgeLinkWriter;
+        this.jdbc = jdbc;
+        this.json = json;
     }
 
+    @Transactional
     public ConfirmAgentProposalResponseVO confirm(ConfirmAgentProposalRequest request) {
         Long userId = UserContext.getUserId();
         if (userId == null) {
             throw new BusinessException(401, "Unauthorized");
         }
-        String type = request.type().trim().toUpperCase();
-        Map<String, Object> payload = request.payload();
+        String type = request.type().trim().toUpperCase(Locale.ROOT);
+        // Older clients did not send the originating message. Never deduplicate by text alone.
+        if (request.requestId() == null && request.actionIndex() == null) {
+            return apply(userId, type, request.payload());
+        }
+        Integer index = request.actionIndex();
+        if (request.requestId() == null || index == null || index < 0) {
+            throw new BusinessException(400, "需要完整的提案标识");
+        }
+        record Card(long answerId, String receipt) {}
+        try {
+            // Lock the answer, then commit the domain write, outbox event and receipt together.
+            var cards = jdbc.query("""
+                    SELECT id, (agent_action_receipts -> CAST(? AS text))::text AS receipt
+                    FROM chat_messages
+                    WHERE user_id = ? AND request_id = ? AND role = 'ASSISTANT' AND status = 'COMPLETED'
+                      AND actions -> CAST(? AS int) ->> 'type' = ?
+                      AND actions -> CAST(? AS int) -> 'payload' = CAST(? AS jsonb)
+                    FOR UPDATE
+                    """, (rs, i) -> new Card(rs.getLong("id"), rs.getString("receipt")),
+                    index, userId, request.requestId(), index, type, index, json.writeValueAsString(request.payload()));
+            if (cards.isEmpty()) throw new BusinessException(409, "提案不存在或内容已变化");
+            Card card = cards.getFirst();
+            if (card.receipt() != null) return json.readValue(card.receipt(), ConfirmAgentProposalResponseVO.class);
+            var result = apply(userId, type, request.payload());
+            jdbc.update("""
+                    UPDATE chat_messages SET agent_action_receipts = COALESCE(agent_action_receipts, '{}'::jsonb)
+                        || jsonb_build_object(CAST(? AS text), CAST(? AS jsonb))
+                    WHERE id = ? AND user_id = ?
+                    """, index, json.writeValueAsString(result), card.answerId(), userId);
+            return result;
+        } catch (JsonProcessingException error) {
+            throw new IllegalStateException("Unable to process action receipt", error);
+        }
+    }
+
+    private ConfirmAgentProposalResponseVO apply(Long userId, String type, Map<String, Object> payload) {
         return switch (type) {
             case AgentActionProposal.SAVE_ANNOTATION -> confirmAnnotation(payload);
             case AgentActionProposal.DRAFT_REFLECTION -> confirmReflection(payload);

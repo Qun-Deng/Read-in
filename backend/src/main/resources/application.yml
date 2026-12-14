@@ -135,6 +135,7 @@ cache:
     ttl-minutes: ${CACHE_FIRST_MENTION_TTL_MINUTES:15}
 
 retrieval:
+  passage-bigrams: ${RETRIEVAL_PASSAGE_BIGRAMS:false}
   digest:
     llm-enabled: ${RETRIEVAL_DIGEST_LLM_ENABLED:true}
     timeout-ms: ${RETRIEVAL_DIGEST_TIMEOUT_MS:20000}

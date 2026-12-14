@@ -79,7 +79,7 @@ public class AgentTraceRecorder {
                         duration_ms = ?,
                         error_message = ?,
                         finished_at = CURRENT_TIMESTAMP
-                    WHERE id = ? AND user_id = ?
+                    WHERE id = ? AND user_id = ? AND status = 'RUNNING'
                     """,
                     truncate(mode, 32, "FACT_QA"),
                     status,

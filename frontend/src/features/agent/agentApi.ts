@@ -257,11 +257,13 @@ export async function getMcpStatus(): Promise<McpServerStatus[]> {
 export function confirmAgentProposal(
   type: AgentActionType,
   payload: Record<string, unknown>,
+  requestId: string | undefined,
+  actionIndex: number,
 ): Promise<ConfirmAgentProposalResult> {
   return apiRequest({
     method: 'POST',
     url: '/agent/proposals/confirm',
-    data: { type, payload },
+    data: { type, payload, ...(requestId ? { requestId, actionIndex } : {}) },
   })
 }
 

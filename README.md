@@ -223,6 +223,14 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 
 ## Endpoints
 
+The reader and library both use `POST /api/agent/stream`. Retry a lost response with the same
+`requestId` and unchanged input to replay a committed answer without running the model again.
+SSE error 409 signals an active or incompatible request; 410 means that attempt failed and cannot be
+replayed. Only explicit regeneration starts a new attempt. New clients confirming a card through
+`POST /api/agent/proposals/confirm` send its originating `requestId` and zero-based `actionIndex`
+alongside `type` and `payload` to receive the same receipt on repeat confirmation.
+See [stream lifecycle and failure recovery](docs/agent-lifecycle.md).
+
 | Method | Path | Request |
 | --- | --- | --- |
 | POST | `/api/auth/register` | `username`, `password`, optional `nickname` |
@@ -402,6 +410,9 @@ relations, and ignored ones as removed relations; the old `/api/echoes` endpoint
 ## Tests
 
 Retrieval quality is measured separately from the test suite; see [`eval/README.md`](eval/README.md).
+Set `RETRIEVAL_PASSAGE_BIGRAMS=true` to expand long Chinese passage queries on PGroonga **only
+for lexical-only retrieval and lexical fallback**. This does not change vector fusion, personal note
+searches or first-mention lookups and needs no reindex. The repository default is off.
 For the 30-case reading agent replay, offline HTTP smoke test and opt-in live Chat comparisons, see
 [`eval/agent/README.md`](eval/agent/README.md). Only explicitly authorized live runs contact a model provider.
 

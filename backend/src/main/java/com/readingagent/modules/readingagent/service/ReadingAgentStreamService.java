@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CancellationException;
@@ -42,6 +43,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
+import reactor.core.publisher.BaseSubscriber;
 
 /**
  * Streams one unified ReadingAgent turn as server-sent events:
@@ -93,7 +95,10 @@ public class ReadingAgentStreamService {
     }
 
     public SseEmitter start(long userId, ReadingAgentRequest request, ZoneId zone, Runnable onFinished) {
-        Runnable finishHook = onFinished == null ? () -> {} : onFinished;
+        var released = new AtomicBoolean();
+        Runnable finishHook = () -> {
+            if (onFinished != null && released.compareAndSet(false, true)) onFinished.run();
+        };
         SseEmitter emitter = new SseEmitter(timeoutMs);
         Stream stream = new Stream(emitter);
         emitter.onCompletion(() -> {
@@ -123,6 +128,7 @@ public class ReadingAgentStreamService {
     }
 
     private void run(long userId, ReadingAgentRequest request, ZoneId zone, Stream stream, long deadline) {
+        if (stream.cancelled()) return;
         ResolvedScope scope;
         AgentConversationStore.Turn turn;
         try {
@@ -152,8 +158,15 @@ public class ReadingAgentStreamService {
         AiCallContext.Snapshot runContext = new AiCallContext.Snapshot(
                 runId, turn.sessionId(), turn.requestId(), "READING_AGENT", AiPhase.OTHER);
 
+        // A disconnect can precede startTurn returning, occur in a blocking decision, or race
+        // subscription. A late observer still receives the disconnect exactly once.
+        var current = new AtomicReference<ReadingAgentEngine.ExecutionResult>();
+        stream.aborted.thenAccept(error -> {
+            if (stream.claimTurn()) failTurn(userId, turn, scope, runId, runStart, current.get(), error);
+        });
         AiCallContext.runWith(runContext, () -> {
             try {
+                if (stream.cancelled()) return;
                 List<HistoryMessage> history = store.history(scope, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
                 ReadingAgentEngine.ExecutionResult execution = engine.execute(
                         scope,
@@ -172,6 +185,7 @@ public class ReadingAgentStreamService {
                                         "durationMs", step.durationMs()));
                             }
                         }, stream::cancelled, deadline);
+                current.set(execution);
 
                 AiCallContext.Snapshot taskContext = runContext.withTaskKind(execution.task().name());
 
@@ -197,48 +211,67 @@ public class ReadingAgentStreamService {
                 if (execution.entityOutcome() != null) context.put("entityOutcome", execution.entityOutcome());
                 stream.send("context", context);
 
-                if (stream.cancelled()) {
-                    store.fail(userId, turn, "Client disconnected");
-                    finishTrace(runId, userId, execution, "CANCELLED", elapsedMs(runStart), "Client disconnected");
-                    return;
-                }
+                if (stream.cancelled()) return;
 
                 StringBuilder raw = new StringBuilder();
                 StringBuilder pending = new StringBuilder();
-                Disposable subscription = execution.tokenStream()
-                        .timeout(Duration.ofMillis(timeoutMs))
-                        .subscribe(
-                                token -> {
-                                    raw.append(token);
-                                    pending.append(token);
-                                    String safe = CitationFilter.drainCompleteText(allowedEvidence, pending);
-                                    if (!safe.isEmpty()) {
-                                        stream.send("token", Map.of("text", safe));
-                                    }
-                                },
-                                error -> UserContext.runAs(userId, () -> AiCallContext.runWith(taskContext, () -> {
-                                    store.fail(userId, turn, error.getClass().getSimpleName());
-                                    finishTrace(runId, userId, execution, "FAILED", elapsedMs(runStart),
-                                            error.getClass().getSimpleName());
-                                    stream.fail(error);
-                                })),
-                                () -> UserContext.runAs(userId, () -> AiCallContext.runWith(taskContext, () -> {
-                                    String tail = CitationFilter.flushPending(allowedEvidence, pending);
-                                    if (!tail.isEmpty()) {
-                                        stream.send("token", Map.of("text", tail));
-                                    }
-                                    finish(userId, scope, turn, request.question(), execution, allowedEvidence, raw.toString(),
-                                            runId, runStart, stream);
-                                })));
-                stream.subscription(subscription);
+                // Install cancellation before subscribe: synchronous publishers can emit immediately.
+                var subscriber = new BaseSubscriber<String>() {
+                    @Override
+                    protected void hookOnNext(String token) {
+                        raw.append(token);
+                        pending.append(token);
+                        String safe = CitationFilter.drainCompleteText(allowedEvidence, pending);
+                        if (!safe.isEmpty()) stream.send("token", Map.of("text", safe));
+                    }
+
+                    @Override
+                    protected void hookOnError(Throwable error) {
+                        if (stream.claimTurn()) {
+                            failTurn(userId, turn, scope, runId, runStart, execution, error);
+                            stream.fail(error);
+                        }
+                    }
+
+                    @Override
+                    protected void hookOnComplete() {
+                        UserContext.runAs(userId, () -> AiCallContext.runWith(taskContext, () -> {
+                            String tail = CitationFilter.flushPending(allowedEvidence, pending);
+                            if (!tail.isEmpty()) stream.send("token", Map.of("text", tail));
+                            if (stream.claimTurn()) {
+                                finish(userId, scope, turn, request.question(), execution, allowedEvidence, raw.toString(),
+                                        runId, runStart, stream);
+                            }
+                        }));
+                    }
+                };
+                stream.subscription(subscriber);
+                if (!stream.cancelled()) execution.tokenStream().timeout(Duration.ofMillis(timeoutMs)).subscribe(subscriber);
             } catch (Throwable exception) {
-                store.fail(userId, turn, exception.getClass().getSimpleName());
-                traceRecorder.ifPresent(recorder -> recorder.finishRun(
-                        runId, userId, scope.level().name(), exception instanceof CancellationException ? "CANCELLED" : "FAILED", 0, 0, 0,
-                        elapsedMs(runStart), exception.getClass().getSimpleName()));
-                stream.fail(exception);
+                if (stream.claimTurn()) {
+                    failTurn(userId, turn, scope, runId, runStart, current.get(), exception);
+                    stream.fail(exception);
+                }
             }
         });
+    }
+
+    private void failTurn(long userId, AgentConversationStore.Turn turn, ResolvedScope scope, Long runId,
+                          long runStart, ReadingAgentEngine.ExecutionResult execution, Throwable error) {
+        boolean cancelled = error instanceof CancellationException;
+        String reason = cancelled ? "Client disconnected" : error.getClass().getSimpleName();
+        try {
+            if (!store.fail(userId, turn, reason)) return;
+            String status = cancelled ? "CANCELLED" : "FAILED";
+            if (execution == null) {
+                traceRecorder.ifPresent(recorder -> recorder.finishRun(runId, userId, scope.level().name(),
+                        status, 0, 0, 0, elapsedMs(runStart), reason));
+            } else {
+                finishTrace(runId, userId, execution, status, elapsedMs(runStart), reason);
+            }
+        } catch (RuntimeException persistenceError) {
+            log.warn("Deferred settlement of run {}: {}", runId, persistenceError.getClass().getSimpleName());
+        }
     }
 
     private void finish(
@@ -252,13 +285,9 @@ public class ReadingAgentStreamService {
             Long runId,
             long runStart,
             Stream stream) {
-        if (stream.cancelled()) {
-            store.fail(userId, turn, "Client disconnected");
-            finishTrace(runId, userId, execution, "CANCELLED", elapsedMs(runStart), "Client disconnected");
-            return;
-        }
+        CitationFilter.Result filtered;
         try {
-            CitationFilter.Result filtered = CitationFilter.apply(raw, allowedEvidence);
+            filtered = CitationFilter.apply(raw, allowedEvidence);
             if (filtered.text().isBlank()) {
                 throw new BusinessException(502, "The reading agent returned an empty answer");
             }
@@ -277,7 +306,13 @@ public class ReadingAgentStreamService {
                     filtered.cited().stream().map(AssistantCitationVO::from).toList(),
                     actions,
                     turnUsage, execution.pending() == null ? List.of() : execution.pending().choices()));
-
+        } catch (Throwable error) {
+            failTurn(userId, turn, scope, runId, runStart, execution, error);
+            stream.fail(error);
+            return;
+        }
+        // Background job submission cannot undo a committed answer.
+        try {
             if (execution.task() == TaskRouter.Task.DIRECT_STATS || execution.task() == TaskRouter.Task.HISTORY_UNAVAILABLE
                     || execution.task() == TaskRouter.Task.ENTITY_RECALL) return;
             if (execution.comparisonOutcome() != null && !"COMPLETE".equals(execution.comparisonOutcome())) return;
@@ -302,10 +337,8 @@ public class ReadingAgentStreamService {
                             original, filtered.text(), bookIds, bookTitles);
                 });
             }
-        } catch (Throwable exception) {
-            store.fail(userId, turn, exception.getClass().getSimpleName());
-            finishTrace(runId, userId, execution, "FAILED", elapsedMs(runStart), exception.getClass().getSimpleName());
-            stream.fail(exception);
+        } catch (RuntimeException exception) {
+            log.warn("Post-answer work skipped for run {}: {}", runId, exception.getClass().getSimpleName());
         }
     }
 
@@ -388,10 +421,16 @@ public class ReadingAgentStreamService {
     private static final class Stream {
         private final SseEmitter emitter;
         private final AtomicBoolean terminal = new AtomicBoolean();
+        private final AtomicBoolean turnClaimed = new AtomicBoolean();
+        private final CompletableFuture<Throwable> aborted = new CompletableFuture<>();
         private final AtomicReference<Disposable> subscription = new AtomicReference<>();
 
         Stream(SseEmitter emitter) {
             this.emitter = emitter;
+        }
+
+        boolean claimTurn() {
+            return turnClaimed.compareAndSet(false, true);
         }
 
         void send(String name, Object data) {
@@ -425,14 +464,22 @@ public class ReadingAgentStreamService {
         }
 
         void cancel() {
-            if (terminal.compareAndSet(false, true)) {
-                dispose();
-            }
+            abort(new CancellationException("Client disconnected"));
         }
 
         void timeout() {
-            cancel();
-            emitter.completeWithError(new TimeoutException("Reading agent stream timed out"));
+            var error = new TimeoutException("Reading agent stream timed out");
+            if (abort(error)) emitter.completeWithError(error);
+        }
+
+        private boolean abort(Throwable error) {
+            if (!terminal.compareAndSet(false, true)) return false;
+            try {
+                aborted.complete(error);
+            } finally {
+                dispose();
+            }
+            return true;
         }
 
         boolean cancelled() {

@@ -239,7 +239,7 @@ public class RagRetrievalService {
             Long userId, Long bookId, String normalizedQuery, int limit,
             Integer maxChunkIndex, boolean usePgroonga) {
         if (usePgroonga) {
-            String pgroongaQuery = PgroongaQuerySanitizer.toQuery(normalizedQuery);
+            String pgroongaQuery = lexicalCapability.lexicalPassageQuery(normalizedQuery);
             if (!pgroongaQuery.isEmpty()) {
                 List<BookChunk> hits = chunkMapper.retrievePgroongaLexical(
                         userId, bookId, normalizedQuery, pgroongaQuery, limit, maxChunkIndex);

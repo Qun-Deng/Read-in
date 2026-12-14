@@ -4,6 +4,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -17,17 +18,26 @@ public class LexicalSearchCapability {
     private static final Logger log = LoggerFactory.getLogger(LexicalSearchCapability.class);
 
     private final JdbcTemplate jdbc;
+    private final boolean expandPassages;
     private final AtomicReference<Boolean> pgroongaAvailable = new AtomicReference<>();
 
     @Autowired
-    public LexicalSearchCapability(JdbcTemplate jdbc) {
+    public LexicalSearchCapability(JdbcTemplate jdbc,
+                                   @Value("${retrieval.passage-bigrams:false}") boolean expandPassages) {
         this.jdbc = jdbc;
+        this.expandPassages = expandPassages;
     }
 
     public static LexicalSearchCapability fixed(boolean pgroongaAvailable) {
-        LexicalSearchCapability capability = new LexicalSearchCapability(null);
+        LexicalSearchCapability capability = new LexicalSearchCapability(null, false);
         capability.pgroongaAvailable.set(pgroongaAvailable);
         return capability;
+    }
+
+    /** Expanded terms improve lexical fallback but can displace vector hits under RRF. */
+    public String lexicalPassageQuery(String raw) {
+        return expandPassages ? PgroongaQuerySanitizer.expandedPassageQuery(raw)
+                : PgroongaQuerySanitizer.toQuery(raw);
     }
 
     public boolean isPgroongaAvailable() {

@@ -7,6 +7,10 @@ import io.jsonwebtoken.Jwts;
 import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,6 +56,44 @@ class AgentActionProposalIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean EmbeddingClient embeddingClient;
+
+    @Test
+    void confirmingTheSameCardConcurrentlyReturnsOneReceiptAndCannotChangeItsPayload() throws Exception {
+        AuthUser reader = registerAndLogin("card_" + UUID.randomUUID().toString().substring(0, 8));
+        long book = insertBook(reader.userId(), "夜间图书馆");
+        long session = jdbc.queryForObject("""
+                INSERT INTO chat_sessions (user_id, book_id, scope) VALUES (?, ?, 'BOOK') RETURNING id
+                """, Long.class, reader.userId(), book);
+        var requestId = UUID.randomUUID();
+        var payload = Map.of("bookId", book, "content", "整理成一条札记");
+        String card = json.writeValueAsString(Map.of("type", "DRAFT_REFLECTION", "payload", payload));
+        jdbc.update("""
+                INSERT INTO chat_messages (user_id,session_id,request_id,role,status,content,actions)
+                VALUES (?,?,?,'ASSISTANT','COMPLETED','请确认',CAST(? AS jsonb))
+                """, reader.userId(), session, requestId, "[" + card + "]");
+        var body = json.writeValueAsString(Map.of("requestId", requestId, "actionIndex", 0,
+                "type", "DRAFT_REFLECTION", "payload", payload));
+        var barrier = new CyclicBarrier(2);
+        Callable<Long> confirm = () -> {
+            barrier.await(5, TimeUnit.SECONDS);
+            var response = mvc.perform(post("/api/agent/proposals/confirm")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + reader.token())
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            return json.readTree(response.getContentAsByteArray()).required("data").required("resourceId").asLong();
+        };
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var one = executor.submit(confirm);
+            var two = executor.submit(confirm);
+            assertThat(one.get()).isPositive().isEqualTo(two.get());
+        }
+        mvc.perform(post("/api/agent/proposals/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + reader.token())
+                        .contentType(MediaType.APPLICATION_JSON).content(body.replace("整理成一条札记", "换一条")))
+                .andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM reading_reflections WHERE user_id=?",
+                Integer.class, reader.userId())).isOne();
+    }
 
     @Test
     void confirmsAnnotationReflectionAndGraphLinkProposalsWithOwnershipEnforcement() throws Exception {
