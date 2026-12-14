@@ -512,6 +512,28 @@ describe('BookChatPanel', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('重试成功'))
   })
 
+  it('requires explicit regeneration after the server confirms a terminal failure', async () => {
+    vi.mocked(apiRequest).mockResolvedValue([])
+    vi.mocked(http.post)
+      .mockResolvedValueOnce({ data: responseStream('event:meta\ndata:{"sessionId":21}\n\nevent:error\ndata:{"code":504,"message":"timeout"}\n\n') })
+      .mockResolvedValueOnce({ data: responseStream('event:error\ndata:{"code":410,"message":"finished"}\n\n') })
+      .mockResolvedValueOnce({ data: responseStream('event:done\ndata:{"sessionId":21,"content":"已恢复","citations":[],"actions":[]}\n\n') })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.get('textarea').setValue('重新解释')
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('生成超时'))
+    await wrapper.findAll('button').find(button => button.text() === '重试')!.trigger('click')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('上次生成已结束'))
+    expect(http.post).toHaveBeenCalledTimes(2)
+    await wrapper.findAll('button').find(button => button.text() === '重新生成')!.trigger('click')
+    await vi.waitFor(() => expect(http.post).toHaveBeenCalledTimes(3))
+    const requests = vi.mocked(http.post).mock.calls.map(call => call[1] as { requestId: string; sessionId?: number })
+    expect(requests[1]!.requestId).toBe(requests[0]!.requestId)
+    expect(requests[2]!.requestId).not.toBe(requests[0]!.requestId)
+    expect(requests[2]!.sessionId).toBe(21)
+  })
+
   it('disables new questions until the book index is ready', async () => {
     vi.mocked(apiRequest).mockResolvedValue([])
 

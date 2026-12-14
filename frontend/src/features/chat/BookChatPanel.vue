@@ -108,6 +108,7 @@ const streamNote = ref('')
 const streamSteps = ref<AssistantStep[]>([])
 const streamEvidenceCount = ref(0)
 const streamError = ref('')
+const attemptEnded = ref(false)
 const active = shallowRef<AbortController>()
 const scrollArea = ref<HTMLElement | null>(null)
 const messageActions = ref<Record<string, AgentActionProposal[]>>({})
@@ -301,6 +302,7 @@ function streamMessage(cause: unknown): string {
   if (!(cause instanceof ApiError)) return '生成中断，请重试'
   if (cause.code === 0) return '网络连接中断，可重试本次提问'
   if (cause.code === 504) return '生成超时，可重试本次提问'
+  if (cause.code === 410) return '上次生成已结束，未保存回答。重新生成将发起新的请求。'
   if (cause.code === 409) return '这次提问状态已变化，请开始新对话'
   if (cause.code === 503) return '对话服务尚未配置完成'
   return cause.message || '生成中断，请重试'
@@ -446,10 +448,9 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
   const controller = new AbortController()
   active.value = controller
   pendingQuestion.value = request.question
+  attemptEnded.value = false
   partial.value = ''
-  streamNote.value = request.scope.spoilerGuard
-    ? `正在「${SCOPE_LEVEL_LABELS[request.scope.level]}」范围内检索…`
-    : `正在「${SCOPE_LEVEL_LABELS[request.scope.level]}」范围内检索…`
+  streamNote.value = `正在「${SCOPE_LEVEL_LABELS[request.scope.level]}」范围内检索…`
   streamSteps.value = []
   streamEvidenceCount.value = 0
   streamError.value = ''
@@ -518,7 +519,7 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
         ...conversationValue,
         updatedAt: new Date().toISOString(),
         messages: [
-          ...conversationValue.messages,
+          ...conversationValue.messages.filter(message => message.requestId !== request.requestId),
           userMessage(request),
           { ...assistantMessage(request, answerText, toChatCitations(resolvedCitations)), usage: done.usage },
         ],
@@ -534,6 +535,7 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
     await queryClient.invalidateQueries({ queryKey: ['chat-sessions', props.bookId] })
   } catch (cause) {
     streamNote.value = ''
+    attemptEnded.value = cause instanceof ApiError && cause.code === 410
     streamError.value = controller.signal.aborted ? '已停止生成' : streamMessage(cause)
   } finally {
     if (active.value === controller) active.value = undefined
@@ -560,6 +562,9 @@ function triggerQuickPrompt(chip: QuickPromptChip): void {
 
 function retry(): void {
   if (!lastRequest || streaming.value) return
+  // An interrupted connection may hide a committed answer. Only start a new attempt
+  // after the server confirms the previous request is terminal and the reader agrees.
+  if (attemptEnded.value) lastRequest = { ...lastRequest, requestId: crypto.randomUUID() }
   void runStream(lastRequest)
 }
 
@@ -885,7 +890,9 @@ onBeforeUnmount(() => active.value?.abort())
         <div v-if="streamError" class="border-l-2 border-[#8B4940] pl-3 text-xs text-[#8B4940]" role="alert">
           <p>{{ streamError }}</p>
           <div class="mt-2 flex items-center gap-4">
-            <button v-if="lastRequest && !streaming" type="button" class="focus-ring underline underline-offset-4" @click="retry">重试</button>
+            <button v-if="lastRequest && !streaming" type="button" class="focus-ring underline underline-offset-4" @click="retry">
+              {{ attemptEnded ? '重新生成' : '重试' }}
+            </button>
             <button type="button" class="focus-ring underline underline-offset-4" @click="discardPending">放弃本次</button>
           </div>
         </div>
