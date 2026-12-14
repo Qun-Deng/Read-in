@@ -223,6 +223,14 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 
 ## Endpoints
 
+The reader and library both use `POST /api/agent/stream`. Retry a lost response with the same
+`requestId` and unchanged input to replay a committed answer without running the model again.
+SSE error 409 signals an active or incompatible request; 410 means that attempt failed and cannot be
+replayed. Only explicit regeneration starts a new attempt. New clients confirming a card through
+`POST /api/agent/proposals/confirm` send its originating `requestId` and zero-based `actionIndex`
+alongside `type` and `payload` to receive the same receipt on repeat confirmation.
+See [stream lifecycle and failure recovery](docs/agent-lifecycle.md).
+
 | Method | Path | Request |
 | --- | --- | --- |
 | POST | `/api/auth/register` | `username`, `password`, optional `nickname` |
