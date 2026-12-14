@@ -3,11 +3,14 @@ package com.readingagent.modules.readingagent.model;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Request body for {@code POST /api/agent/proposals/confirm}.
  */
 public record ConfirmAgentProposalRequest(
         @NotBlank(message = "type is required") String type,
-        @NotNull(message = "payload is required") Map<String, Object> payload) {
+        @NotNull(message = "payload is required") Map<String, Object> payload,
+        UUID requestId,
+        Integer actionIndex) {
 }

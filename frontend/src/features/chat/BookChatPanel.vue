@@ -620,11 +620,12 @@ function actionCardKey(requestId: string, action: AgentActionProposal, idx: numb
   return `${requestId}-${action.type}-${action.proposalId ?? idx}`
 }
 
-async function confirmActionCard(key: string, action: AgentActionProposal): Promise<void> {
+async function confirmActionCard(requestId: string, action: AgentActionProposal, index: number): Promise<void> {
   if (!action.payload) return
+  const key = actionCardKey(requestId, action, index)
   actionCardState.value[key] = { status: 'confirming' }
   try {
-    const result = await confirmAgentProposal(action.type, action.payload)
+    const result = await confirmAgentProposal(action.type, action.payload, requestId, index)
     actionCardState.value[key] = { status: 'confirmed', message: result.message || '已保存' }
     if (action.type === 'SAVE_ANNOTATION') {
       await queryClient.invalidateQueries({ queryKey: ['book-notes', props.bookId] })
@@ -853,7 +854,7 @@ onBeforeUnmount(() => active.value?.abort())
                     class="focus-ring h-7 rounded bg-[#1A1918] px-3 text-xs text-white disabled:opacity-60"
                     :disabled="actionCardState[actionCardKey(message.requestId, action, idx)]?.status === 'confirming'"
                     data-testid="book-agent-proposal-confirm"
-                    @click="confirmActionCard(actionCardKey(message.requestId, action, idx), action)"
+                    @click="confirmActionCard(message.requestId, action, idx)"
                   >
                     {{ actionCardState[actionCardKey(message.requestId, action, idx)]?.status === 'confirming' ? '保存中…' : '确认保存' }}
                   </button>

@@ -668,11 +668,12 @@ function cardKey(turnKey: string, action: AgentActionProposal, idx: number): str
   return `${turnKey}-${action.type}-${action.proposalId ?? idx}`
 }
 
-async function confirmCard(key: string, action: AgentActionProposal): Promise<void> {
+async function confirmCard(turn: Turn, action: AgentActionProposal, index: number): Promise<void> {
   if (!action.payload) return
+  const key = cardKey(turn.key, action, index)
   actionCardState.value[key] = { status: 'confirming' }
   try {
-    const result = await confirmAgentProposal(action.type, action.payload)
+    const result = await confirmAgentProposal(action.type, action.payload, turn.requestId, index)
     actionCardState.value[key] = { status: 'confirmed', message: result.message || '已保存' }
     if (action.type === 'GRAPH_LINK') {
       await queryClient.invalidateQueries({ queryKey: ['knowledge-graph'] })
@@ -1190,7 +1191,7 @@ onBeforeUnmount(() => {
                         class="focus-ring h-8 rounded bg-[#1A1918] px-4 text-xs text-white disabled:opacity-60"
                         :disabled="actionCardState[cardKey(turn.key, action, actionIdx)]?.status === 'confirming'"
                         data-testid="assistant-agent-proposal-confirm"
-                        @click="confirmCard(cardKey(turn.key, action, actionIdx), action)"
+                        @click="confirmCard(turn, action, actionIdx)"
                       >
                         {{ actionCardState[cardKey(turn.key, action, actionIdx)]?.status === 'confirming' ? '保存中…' : '确认保存' }}
                       </button>

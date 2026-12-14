@@ -292,6 +292,8 @@ describe('BookChatPanel', () => {
       method: 'POST',
       url: '/agent/proposals/confirm',
       data: {
+        requestId: expect.any(String),
+        actionIndex: 0,
         type: 'SAVE_ANNOTATION',
         payload: {
           bookId: 7,
