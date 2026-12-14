@@ -19,7 +19,8 @@ final class RetrievalComparison {
                 .append(first.pipelineVersion()).append("`；查询前缀：").append(instruction).append("。\n\n");
         md.append("同一 PostgreSQL 实例、切片与查询向量。单书带同章邻块，书架不扩展。")
                 .append("VECTOR 关闭词法分支，TRGM 使用 pg_trgm，PHRASE 使用原 PGroonga 查询，")
-                .append("BIGRAM 对长中文词追加相邻双字词。后三组均使用向量融合。\n\n");
+                .append("BIGRAM 对长中文词追加相邻双字词。TRGM、PHRASE、BIGRAM 均使用向量融合。")
+                .append("LEXICAL 与 LEXICAL_BIGRAM 分别测试不使用向量的原查询和双字扩展。\n\n");
         md.append("| 范围 | 策略 | 题数 | Hit@1 | Hit@5 | Recall@5 | Recall@10 | MRR@10 | 字符@5 |\n")
                 .append("|---|---|---:|---:|---:|---:|---:|---:|---:|\n");
         for (String group : first.metricsByGroup().keySet()) {
@@ -42,11 +43,12 @@ final class RetrievalComparison {
                     guarded.stream().filter(QuestionResult::leakAt10).count(), guarded.size(),
                     times[(times.length - 1) / 2] / 1000.0, times[(int) Math.ceil(times.length * .95) - 1] / 1000.0));
         }
-        var baseline = arms.stream().filter(r -> r.label().equals("PHRASE")).findFirst().orElseThrow();
-        md.append("\n## 对比 PHRASE 的 Recall@5 变化\n\n");
+        md.append("\n## Recall@5 变化（排除边界题）\n\n");
         for (var arm : arms) {
+            String reference = arm.label().startsWith("LEXICAL") ? "LEXICAL" : "PHRASE";
+            var baseline = arms.stream().filter(r -> r.label().equals(reference)).findFirst().orElseThrow();
             if (arm == baseline) continue;
-            md.append("- ").append(arm.label()).append(" 提升：").append(changes(baseline, arm, 1))
+            md.append("- ").append(arm.label()).append(" 相对 ").append(reference).append(" 提升：").append(changes(baseline, arm, 1))
                     .append("；退化：").append(changes(baseline, arm, -1)).append("。\n");
         }
         Files.writeString(directory.resolve("comparison.md"), md);

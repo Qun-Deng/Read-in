@@ -158,7 +158,7 @@ class RetrievalEvaluationTest {
         }
     }
 
-    private enum Arm { VECTOR, TRGM, PHRASE, BIGRAM }
+    private enum Arm { VECTOR, TRGM, PHRASE, BIGRAM, LEXICAL, LEXICAL_BIGRAM }
 
     // Work on one immutable index and one query embedding. Rotate the first arm by
     // question so that one method does not always pay for the first access.
@@ -176,8 +176,8 @@ class RetrievalEvaluationTest {
                 Arm arm = arms.get((i + start) % arms.size());
                 String query = switch (arm) {
                     case VECTOR, TRGM -> "";
-                    case PHRASE -> PgroongaQuerySanitizer.toQuery(q.question());
-                    case BIGRAM -> PgroongaQuerySanitizer.expandedPassageQuery(q.question());
+                    case PHRASE, LEXICAL -> PgroongaQuerySanitizer.toQuery(q.question());
+                    case BIGRAM, LEXICAL_BIGRAM -> PgroongaQuerySanitizer.expandedPassageQuery(q.question());
                 };
                 results.get(arm.name()).add(score(q, k -> candidates(arm, q, k, bound, vector, query, bookIds, bookNames)));
             }
@@ -197,6 +197,16 @@ class RetrievalEvaluationTest {
                                        Map<String, Long> bookIds, Map<Long, String> bookNames) {
         Long user = UserContext.getUserId();
         String model = embeddings.modelName();
+        if (arm == Arm.LEXICAL || arm == Arm.LEXICAL_BIGRAM) {
+            if (q.libraryScope()) {
+                return chunks.retrieveCrossBookPgroongaLexical(user, null, q.question(), lexicalQuery, k).stream()
+                        .map(r -> new Retrieved(bookNames.get(r.bookId()), r.content())).toList();
+            }
+            Long book = bookIds.get(q.book());
+            var hits = chunks.retrievePgroongaLexical(user, book, q.question(), lexicalQuery, k, bound);
+            if (hits.isEmpty()) hits = chunks.retrieveLexical(user, book, q.question(), k, bound);
+            return hits.stream().map(r -> new Retrieved(bookNames.get(r.getBookId()), r.getContent())).toList();
+        }
         // In the PGroonga mapper an empty lexical query disables lex_hits (including
         // its literal boost). The pure vector arm therefore keeps identical neighbours.
         if (q.libraryScope()) {
