@@ -116,6 +116,7 @@ public class ReadingAgentEngine {
     private final EntityRecall entityRecall;
     private final CrossBookComparison comparison;
     private final DirectReadingStats directStats;
+    private final LinkedReading linkedReading;
 
     public ReadingAgentEngine(
             Optional<ChatModel> chatModel,
@@ -130,7 +131,7 @@ public class ReadingAgentEngine {
             int maxDecisionRounds,
             int maxToolCalls) {
         this(chatModel, toolBinder, contextAssembler, positionResolver, jdbc, memoryService,
-                router, entityRecall, comparison, Optional.empty(), maxDecisionRounds, maxToolCalls);
+                router, entityRecall, comparison, Optional.empty(), null, maxDecisionRounds, maxToolCalls);
     }
 
     @Autowired
@@ -145,6 +146,7 @@ public class ReadingAgentEngine {
             EntityRecall entityRecall,
             CrossBookComparison comparison,
             Optional<DirectReadingStats> directStats,
+            LinkedReading linkedReading,
             @Value("${readingagent.max-decision-rounds:3}") int maxDecisionRounds,
             @Value("${readingagent.max-tool-calls:6}") int maxToolCalls) {
         this.chatModel = chatModel == null ? Optional.empty() : chatModel;
@@ -159,6 +161,7 @@ public class ReadingAgentEngine {
         this.entityRecall = entityRecall;
         this.comparison = comparison;
         this.directStats = directStats == null ? null : directStats.orElse(null);
+        this.linkedReading = linkedReading;
     }
 
     public ResolvedScope resolveScope(long userId, ReadingAgentRequest request, ZoneId zoneId) {
@@ -249,6 +252,23 @@ public class ReadingAgentEngine {
         RunBudget budget = new RunBudget(task, maxDecisionRounds, maxToolCalls, cancelled, deadline);
         budget.checkActive();
         RunState run = new RunState(scope, task, budget, listener);
+        if (task == Task.LINKED_READING) {
+            return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()), () -> {
+                var tools = toolBinder.bindMap(scope.level());
+                if (!tools.containsKey("search_passages") || request.readingLink().useHighlights()
+                        && !tools.containsKey(ReaderKnowledgeTools.SEARCH_NOTES)) {
+                    throw new BusinessException(403, "当前范围不允许跨书检索");
+                }
+                String text = linkedReading.answer(run, request, chatModel.orElse(null));
+                var envelope = contextAssembler.assemble(scope, request.question(), null, List.of(),
+                        run.registry, null, null, List.of());
+                run.budget.checkActive();
+                if (!envelope.hydratedEvidence().containsAll(run.registry.allEvidence())) {
+                    throw new BusinessException(409, "依据不完整，请重新发起联想。");
+                }
+                return result(run, envelope, Flux.just(text));
+            });
+        }
         if (task == Task.RESUME_READING) {
             return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()),
                     () -> executeRecap(run, request));
@@ -270,7 +290,7 @@ public class ReadingAgentEngine {
             case CROSS_BOOK_COMPARE -> executeComparison(run, effective, model, questionId, reply);
             case LEGACY -> executeLegacy(run, sessionId, request, history, model);
             case ENTITY_RECALL, EXPLAIN_SELECTION -> executeReadingTask(run, request, decision.subject(), model);
-            case DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING -> throw new IllegalStateException("Task already handled");
+            case DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING, LINKED_READING -> throw new IllegalStateException("Task already handled");
         });
     }
 

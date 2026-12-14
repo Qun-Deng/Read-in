@@ -20,12 +20,13 @@ final class RunBudget {
             case DIRECT_STATS -> 1;
             case ENTITY_RECALL, RESUME_READING -> Math.min(2, tools);
             case CROSS_BOOK_COMPARE -> Math.min(6, tools);
+            case LINKED_READING -> Math.min(3, tools);
             case LEGACY -> tools;
         };
         remainingChat = switch (task) {
             case DIRECT_STATS, HISTORY_UNAVAILABLE -> 0;
             case EXPLAIN_SELECTION, RESUME_READING -> 1;
-            case ENTITY_RECALL -> Math.min(2, decisions);
+            case ENTITY_RECALL, LINKED_READING -> Math.min(2, decisions);
             case CROSS_BOOK_COMPARE -> Math.min(2, decisions) + 1;
             case LEGACY -> decisions + 1;
         };

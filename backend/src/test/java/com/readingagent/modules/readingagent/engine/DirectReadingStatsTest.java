@@ -100,6 +100,7 @@ class DirectReadingStatsTest {
                 null,
                 null,
                 Optional.of(directStats),
+                null,
                 3,
                 6);
 

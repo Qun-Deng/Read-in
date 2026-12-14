@@ -33,17 +33,19 @@ public class AgentActionProposalService {
     private final KnowledgeLinkWriter knowledgeLinkWriter;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    private final AgentConversationStore conversations;
 
     public AgentActionProposalService(
             NoteService noteService,
             ReflectionService reflectionService,
             KnowledgeLinkWriter knowledgeLinkWriter,
-            JdbcTemplate jdbc, ObjectMapper json) {
+            JdbcTemplate jdbc, ObjectMapper json, AgentConversationStore conversations) {
         this.noteService = noteService;
         this.reflectionService = reflectionService;
         this.knowledgeLinkWriter = knowledgeLinkWriter;
         this.jdbc = jdbc;
         this.json = json;
+        this.conversations = conversations;
     }
 
     @Transactional
@@ -53,8 +55,9 @@ public class AgentActionProposalService {
             throw new BusinessException(401, "Unauthorized");
         }
         String type = request.type().trim().toUpperCase(Locale.ROOT);
+        boolean linked = Boolean.TRUE.equals(request.payload().get("linked"));
         // Older clients did not send the originating message. Never deduplicate by text alone.
-        if (request.requestId() == null && request.actionIndex() == null) {
+        if (!linked && request.requestId() == null && request.actionIndex() == null) {
             return apply(userId, type, request.payload());
         }
         Integer index = request.actionIndex();
@@ -76,6 +79,7 @@ public class AgentActionProposalService {
             if (cards.isEmpty()) throw new BusinessException(409, "提案不存在或内容已变化");
             Card card = cards.getFirst();
             if (card.receipt() != null) return json.readValue(card.receipt(), ConfirmAgentProposalResponseVO.class);
+            if (linked) conversations.requireActiveDraft(userId, card.answerId());
             var result = apply(userId, type, request.payload());
             jdbc.update("""
                     UPDATE chat_messages SET agent_action_receipts = COALESCE(agent_action_receipts, '{}'::jsonb)

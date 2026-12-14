@@ -167,7 +167,8 @@ public class ReadingAgentStreamService {
         AiCallContext.runWith(runContext, () -> {
             try {
                 if (stream.cancelled()) return;
-                List<HistoryMessage> history = store.history(scope, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
+                List<HistoryMessage> history = request.readingLink() == null
+                        ? store.history(scope, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES) : List.of();
                 ReadingAgentEngine.ExecutionResult execution = engine.execute(
                         scope,
                         turn.sessionId(),
@@ -209,6 +210,7 @@ public class ReadingAgentStreamService {
                     context.put("comparisonOutcome", execution.comparisonOutcome());
                 }
                 if (execution.entityOutcome() != null) context.put("entityOutcome", execution.entityOutcome());
+                if (request.readingLink() != null) context.put("linkStep", request.readingLink().step());
                 stream.send("context", context);
 
                 if (stream.cancelled()) return;
@@ -315,7 +317,8 @@ public class ReadingAgentStreamService {
         try {
             if (execution.task() == TaskRouter.Task.DIRECT_STATS || execution.task() == TaskRouter.Task.HISTORY_UNAVAILABLE
                     || execution.task() == TaskRouter.Task.ENTITY_RECALL
-                    || execution.task() == TaskRouter.Task.RESUME_READING) return;
+                    || execution.task() == TaskRouter.Task.RESUME_READING
+                    || execution.task() == TaskRouter.Task.LINKED_READING) return;
             if (execution.comparisonOutcome() != null && !"COMPLETE".equals(execution.comparisonOutcome())) return;
             String original = turn.reply() == null ? question : turn.reply().question();
             if ("LIBRARY".equals(turn.sessionScope())) {

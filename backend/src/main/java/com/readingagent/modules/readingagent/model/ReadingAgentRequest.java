@@ -16,7 +16,13 @@ public record ReadingAgentRequest(
         @Size(max = 2000, message = "question must not exceed 2000 characters") String question,
         @Size(max = 64) String intentHint,
         @Valid ReadingScope scope,
-        UUID replyTo) {
+        UUID replyTo,
+        @Valid ReadingLink readingLink) {
+
+    public ReadingAgentRequest(Long sessionId, UUID requestId, String question, String intentHint,
+                               ReadingScope scope, UUID replyTo) {
+        this(sessionId, requestId, question, intentHint, scope, replyTo, null);
+    }
 
     public ReadingAgentRequest(Long sessionId, UUID requestId, String question, String intentHint, ReadingScope scope) {
         this(sessionId, requestId, question, intentHint, scope, null);
