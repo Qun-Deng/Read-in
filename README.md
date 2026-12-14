@@ -15,6 +15,9 @@ Planning (中文): [改进路线与验收标准](docs/improvement-roadmap.md) ·
   (a bottom sheet on mobile). Inspect a source, return to the original page or continue in the same conversation.
 - **Resume recap**: after at least 48 hours away, a restored in-progress book offers a skippable recap.
   Only the reader's explicit request starts generation. See [reader behavior and limits](docs/inline-reading.md).
+- **Linked reading**: branch a cited passage or verified selection into a separate, explicitly authorized
+  shelf conversation. Pick another book, compare passages with optional highlights, and review a
+  reflection draft before saving it to the original book. See [workflow and limits](docs/linked-reading.md).
 - **Book companion**: per-book conversations with history, deletion, scope-specific quick prompts, and a
   spoiler guard that withholds later chapters and page positions.
 - **Library assistant**: cross-book Q&A, notes, graph exploration and plans. It can be narrowed to one book
