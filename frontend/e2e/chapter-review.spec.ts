@@ -146,7 +146,7 @@ async function openChapter(page: Page, status = 'READY', openDrawer = true, epub
 }
 
 function mockBrief(page: Page) {
-  const requests: { sessionId?: number, scope: { level: string }, intentHint?: string }[] = []
+  const requests: { requestId: string, sessionId?: number, scope: { level: string }, intentHint?: string }[] = []
   const install = async () => {
     await page.route('**/api/agent/stream**', route => {
       const req = route.request().postDataJSON()
@@ -202,9 +202,7 @@ test('offers a resume recap without calling the model, returns from the source a
   expect(saves).not.toContain(1)
 })
 
-test('shows an anchored identity answer without losing the page or resending on expand', async ({ page }, info) => {
-  const { requests, install } = mockBrief(page)
-  await install()
+async function openIdentity(page: Page) {
   const epub = buildStoredZip(entries.map(({ name, content }) => ({
     name, content: content.replace('清晨，车站的钟响了。', '清晨，车站的值班员林舟敲响了钟。')
       .replace('我把钟收进抽屉', '我见林舟把钟收进抽屉'),
@@ -224,6 +222,13 @@ test('shows an anchored identity answer without losing the page or resending on 
   await page.getByTestId('highlight-ask-who').click()
   const brief = page.getByTestId('reading-brief')
   await expect(brief).toContainText('值班员林舟')
+  return brief
+}
+
+test('shows an anchored identity answer without losing the page or resending on expand', async ({ page }, info) => {
+  const { requests, install } = mockBrief(page)
+  await install()
+  const brief = await openIdentity(page)
   expect(requests[0]).toMatchObject({ intentHint: 'WHO_IS_THIS',
     scope: { level: 'SELECTION', spoilerGuard: true, pageAnchorExcerpt: expect.stringMatching(/我见林舟$/), selection: { quote: '林舟' } } })
   const rect = await brief.boundingBox()
@@ -233,6 +238,76 @@ test('shows an anchored identity answer without losing the page or resending on 
   await brief.getByRole('button', { name: '继续追问' }).click()
   await expect(page.getByRole('dialog')).toContainText('值班员林舟')
   expect(requests).toHaveLength(1)
+})
+
+test('linked reading asks permission, keeps the pair and only saves a confirmed draft', async ({ page }, info) => {
+  const { requests, install } = mockBrief(page)
+  await install()
+  const brief = await openIdentity(page)
+  const links: { readingLink: { step: string }, requestId: string, replyTo?: string, sessionId?: number }[] = []
+  let saves = 0
+  let closed = 0
+  const payload = { linked: true, bookId: 7, content: '值班员和守夜人都在等待。' }
+  await page.route('**/api/agent/links/81/close', route => {
+    closed++
+    return route.fulfill({ json: { code: 200, data: true } })
+  })
+  await page.route('**/api/agent/proposals/confirm', route => {
+    saves++
+    expect(route.request().postDataJSON()).toEqual({
+      type: 'DRAFT_REFLECTION', requestId: links[2]!.requestId, actionIndex: 0, payload,
+    })
+    return route.fulfill({ json: { code: 200, data: { message: '已保存', resourceId: 3 } } })
+  })
+  await page.route('**/api/agent/stream**', route => {
+    const req = route.request().postDataJSON()
+    links.push(req)
+    const step = req.readingLink.step
+    const citations = [
+      { label: 'C1', type: 'PASSAGE', refId: 5, bookId: 7, bookTitle: '窗边的时间', excerpt: '车站的值班员林舟' },
+      { label: 'C2', type: 'PASSAGE', refId: 6, bookId: 8, bookTitle: '夜间图书馆', chapterTitle: '夜班', excerpt: '图书馆的守夜人' },
+    ]
+    const done = {
+      requestId: req.requestId, sessionId: 81, citations, scopeLevel: 'LIBRARY', spoilerGuard: false,
+      content: step === 'DISCOVER' ? '《夜间图书馆》的守夜人 [C2]，同样默默地值守。' :
+        step === 'COMPARE' ? '值班员 [C1] 与守夜人 [C2] 的不同之处在于时间。' : payload.content,
+      actions: step === 'DRAFT' ? [{ type: 'DRAFT_REFLECTION', summary: '保存到《窗边的时间》', payload }] : [],
+    }
+    return route.fulfill({ contentType: 'text/event-stream', body: 'event:done\ndata:' + JSON.stringify(done) + '\n\n' })
+  })
+  await brief.getByRole('button', { name: '跨书联想' }).click()
+  const linked = page.getByTestId('linked-reading')
+  await expect(linked).toContainText('可能包含未读内容')
+  await linked.getByRole('button', { name: '取消' }).click()
+  expect(links).toHaveLength(0)
+  const drawer = page.getByRole('dialog')
+  await drawer.getByRole('textbox').fill('我以前读过类似的人物吗？')
+  await drawer.getByRole('button', { name: '发送', exact: true }).click()
+  await expect(linked).toContainText('允许并查找')
+  expect(links).toHaveLength(0)
+  await linked.getByRole('button', { name: '允许并查找' }).click()
+  await expect(linked.getByRole('radio')).toBeChecked()
+  expect(links[0]).toMatchObject({ scope: { level: 'LIBRARY', spoilerGuard: false },
+    readingLink: { step: 'DISCOVER', sourceBookId: 7, originRequestId: requests[0]!.requestId, allowShelf: true, useHighlights: false } })
+  expect(links[0]?.sessionId).toBeUndefined()
+  await linked.getByRole('checkbox').check()
+  await page.screenshot({ path: info.outputPath('linked.png'), scale: 'css' })
+  await linked.getByRole('button', { name: '比较', exact: true }).click()
+  await expect(linked).toContainText('不同之处')
+  expect(links[1]).toMatchObject({ replyTo: links[0]!.requestId, sessionId: 81,
+    readingLink: { step: 'COMPARE', targetBookId: 8, useHighlights: true } })
+  await linked.getByRole('button', { name: '整理成札记' }).click()
+  await expect(linked).toContainText('都在等待')
+  expect(links[2]).toMatchObject({ replyTo: links[1]!.requestId, sessionId: 81,
+    readingLink: { step: 'DRAFT', targetBookId: 8, useHighlights: true } })
+  expect(saves).toBe(0)
+  await linked.getByRole('button', { name: '确认保存札记' }).click()
+  await expect(linked).toContainText('札记已保存到本书')
+  expect(saves).toBe(1)
+  await linked.getByRole('button', { name: '返回本书' }).click()
+  await expect.poll(() => closed).toBe(1)
+  await expect(drawer).toContainText('值班员林舟')
+  await expect(drawer).not.toContainText('守夜人')
 })
 
 test('dismissed resume suggestions never generate an answer', async ({ page }) => {
