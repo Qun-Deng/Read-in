@@ -184,6 +184,21 @@ class ReadingAgentStreamIntegrationTest {
     }
 
     @Test
+    void disconnectAfterCommitKeepsCompletedAnswerAndDoesNotRepeatOnRetry() throws Exception {
+        var login = registerReader();
+        String token = login.path("token").asText();
+        var id = UUID.randomUUID();
+        var payload = Map.<String, Object>of("question", "今天读了多久？", "requestId", id);
+        var async = startStream(token, payload);
+        org.awaitility.Awaitility.await().atMost(10, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertTurn(id, "COMPLETED", "COMPLETED"));
+        async.complete();
+        assertThat(performSse(token, payload)).contains("event:done", "direct-stats").doesNotContain("event:error");
+        assertTurn(id, "COMPLETED", "COMPLETED");
+        org.mockito.Mockito.verifyNoInteractions(chatModel, embeddingClient);
+    }
+
+    @Test
     void disconnectDuringPlanningSettlesTurnBeforeBlockedModelReturns() throws Exception {
         var login = registerReader();
         var entered = new CountDownLatch(1);
