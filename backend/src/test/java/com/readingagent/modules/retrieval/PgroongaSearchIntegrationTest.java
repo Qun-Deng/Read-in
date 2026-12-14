@@ -90,10 +90,14 @@ class PgroongaSearchIntegrationTest {
         assertThat(lexicalCapability.passageQuery(question)).contains("管理 OR", "书架");
         assertThat(ragRetrieval.retrieve(bookId, question, 2, 0)).extracting(h -> h.chunkId()).containsExactly(first);
         assertThat(libraryRetrieval.search(question, null, 2)).extracting(h -> h.chunkId()).contains(second);
-        jdbc.update("UPDATE parse_jobs SET embedding_model='lexical-only' WHERE book_id=?", bookId);
-        jdbc.update("UPDATE book_chunks SET embedding_model='lexical-only', embedding=NULL WHERE book_id=?", bookId);
-        assertThat(ragRetrieval.retrieve(bookId, question, 1, null)).extracting(h -> h.chunkId()).containsExactly(second);
-        assertThat(ragRetrieval.retrieve(bookId, question, 1, 0)).extracting(h -> h.chunkId()).doesNotContain(second);
+        // Separate edition: do not mutate the job already loaded in this MyBatis session.
+        Long lexical = seedBook(userId, "纯词法版");
+        seedChunk(userId, lexical, 0, 1, "第一章", "BODY", "一路只有雨声。", vector(0f, 1f));
+        Long match = seedChunk(userId, lexical, 1, 2, "第二章", "BODY", "管理员在夜间整理了书架。", vector(1f, 0f));
+        jdbc.update("UPDATE parse_jobs SET embedding_model='lexical-only' WHERE book_id=?", lexical);
+        jdbc.update("UPDATE book_chunks SET embedding_model='lexical-only', embedding=NULL WHERE book_id=?", lexical);
+        assertThat(ragRetrieval.retrieve(lexical, question, 1, null)).extracting(h -> h.chunkId()).containsExactly(match);
+        assertThat(ragRetrieval.retrieve(lexical, question, 1, 0)).extracting(h -> h.chunkId()).doesNotContain(match);
     }
 
     @Test
