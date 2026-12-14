@@ -8,6 +8,7 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
+import com.readingagent.modules.assistant.agent.CitationFilter;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.readingagent.context.SpoilerBoundary;
@@ -47,16 +48,40 @@ final class LinkedReading {
         UUID prior = request.replyTo() == null ? link.originRequestId() : request.replyTo();
         var material = evidence(run.scope.userId(), prior);
         var source = passage(material, link.sourceBookId());
+        if (source == null && link.step() == ReadingLink.Step.DISCOVER) source = verifiedSelection(run.scope.userId(), link);
         run.step("tool:search_passages", "核对本轮引用的原文", elapsed(start));
         if (source == null) {
             if (link.step() != ReadingLink.Step.DISCOVER) throw expired();
-            return "上一轮没有可核验的本书原文。请先选中一段有出处的文字，再发起联想。";
+            return "无法在已读正文中核对上一轮选句。请选中较短的一段原文后再试。";
         }
         if (link.step() == ReadingLink.Step.DISCOVER) return discover(run, model, source, request.question());
         var target = passage(material, link.targetBookId());
         if (target == null) throw expired();
         if (link.step() == ReadingLink.Step.DRAFT) return draft(run, request, source, target, material);
         return compare(run, model, request, source, target);
+    }
+
+    // A selection explanation may have no citation. Only promote a literal match inside
+    // the server-resolved visible prefix, never a client-provided free-form description.
+    private EvidenceItem verifiedSelection(long user, ReadingLink link) {
+        return jdbc.query("""
+                SELECT q.selection_quote, q.agent_visible_chars, k.content, k.id, k.chapter_title,
+                    (k.anchor_json->>'spineIndex')::int AS spine, b.title
+                FROM chat_messages q JOIN chat_sessions s ON s.id=q.session_id AND s.user_id=q.user_id
+                JOIN books b ON b.id=s.book_id AND b.user_id=s.user_id
+                JOIN book_chunks k ON k.book_id=b.id AND k.user_id=b.user_id AND k.chunk_index=q.max_chunk_index
+                JOIN parse_jobs j ON j.user_id=b.user_id AND j.book_id=b.id AND j.embedding_model=k.embedding_model
+                WHERE q.user_id=? AND q.request_id=? AND s.book_id=? AND q.role='USER' AND q.scope_level='SELECTION'
+                  AND q.spoiler_guard AND q.agent_visible_chars IS NOT NULL AND k.created_at <= q.created_at
+                  AND j.status='READY' AND k.section_role='BODY' AND length(q.selection_quote) BETWEEN 2 AND 150
+                """, rs -> {
+            if (!rs.next()) return null;
+            String text = rs.getString("content"), quote = rs.getString("selection_quote");
+            int end = rs.getInt("agent_visible_chars");
+            if (end > text.length() || !text.substring(0,end).stripTrailing().endsWith(quote)) return null;
+            return new EvidenceItem(null, EvidenceType.PASSAGE, null, null, rs.getLong("id"), link.sourceBookId(),
+                    rs.getString("title"), rs.getString("chapter_title"), quote, null, rs.getInt("spine"));
+        }, user, link.originRequestId(), link.sourceBookId());
     }
 
     private static EvidenceItem passage(List<EvidenceItem> items, long book) {
@@ -85,6 +110,13 @@ final class LinkedReading {
     }
 
     private String discover(RunState run, ChatModel model, EvidenceItem source, String question) {
+        long user = run.scope.userId();
+        Boolean hasOther = jdbc.queryForObject("""
+                SELECT EXISTS (SELECT FROM books b JOIN parse_jobs j ON j.book_id=b.id AND j.user_id=b.user_id
+                  WHERE b.user_id=? AND b.id<>? AND j.status='READY' AND (b.reading_status <> 'UNREAD'
+                  OR EXISTS (SELECT FROM reading_sessions s WHERE s.user_id=b.user_id AND s.book_id=b.id)))
+                """, Boolean.class, user, source.bookId());
+        if (!Boolean.TRUE.equals(hasOther)) return "书架上暂时没有另一本已读且解析完成的书。";
         String topic = source.text();
         if (run.budget.canDecide()) {
             var rewrite = ask(run, model, AiPhase.REWRITE,
@@ -94,7 +126,6 @@ final class LinkedReading {
             if (!key.isEmpty() && key.length() <= 48) topic = key;
         }
         long start = reserve(run);
-        long user = run.scope.userId();
         String query = topic;
         var found = UserContext.callAs(user, () -> library.search(query, source.bookId(), 16));
         List<Long> ids = found.stream().map(m -> m.chunkId()).distinct().toList();
@@ -192,7 +223,7 @@ final class LinkedReading {
             if (item.type() == EvidenceType.NOTE && !request.readingLink().useHighlights()) throw expired();
             if (!run.registry.registerItem(item).item().label().equals(item.label())) throw expired();
         }
-        if (!com.readingagent.modules.assistant.agent.CitationFilter.apply(previous, material).text().equals(previous))
+        if (!CitationFilter.apply(previous, material).text().equals(previous))
             throw expired();
         String body = "《" + a.bookTitle() + "》与《" + b.bookTitle() + "》\n\n" + previous;
         String content = body.replaceAll(" \\[[CN]\\d+]", "").replace("**", "");
