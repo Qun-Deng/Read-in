@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 
 import App from './App.vue'
+import { draftOwner } from './shared/useDraft'
 import { router } from './app/router'
 import { setAuthTokenProvider, setUnauthorizedHandler } from './shared/api/http'
 import { installAuthGuard } from './app/router/auth-guard'
@@ -23,11 +24,19 @@ const queryClient = new QueryClient({
 
 app.use(pinia)
 const session = useSessionStore(pinia)
+app.provide(draftOwner, () => session.user?.userId)
 setAuthTokenProvider(() => session.token)
-watch(() => session.token, () => queryClient.clear(), { flush: 'sync' })
+watch(() => session.user?.userId, () => queryClient.clear(), { flush: 'sync' })
+
+for (const event of ['pointerdown', 'keydown', 'wheel']) {
+  window.addEventListener(event, session.markActivity, { passive: true })
+}
+window.setInterval(session.renewIfDue, 30_000)
+document.addEventListener('visibilitychange', session.renewIfDue)
+watch(() => session.hasSession, () => session.renewIfDue())
 
 setUnauthorizedHandler(() => {
-  session.clear()
+  session.expire(router.currentRoute.value.fullPath)
   if (router.currentRoute.value.name !== 'login') {
     void router.replace('/login')
   }

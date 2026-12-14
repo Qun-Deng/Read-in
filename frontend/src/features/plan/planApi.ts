@@ -1,6 +1,20 @@
 import { queryOptions } from '@tanstack/vue-query'
 
 import { apiRequest } from '@/shared/api/http'
+import { listBooks } from '@/features/book/book-api'
+
+export async function planCandidates() {
+  const [limit, first] = await Promise.all([
+    apiRequest<number>({ method: 'GET', url: '/plans/book-limit' }),
+    listBooks({ page: 1, size: 100 }),
+  ])
+  const books = new Map(first.records.map(book => [book.id, book]))
+  for (let page = 2; page <= first.pages; page++) {
+    const next = await listBooks({ page, size: 100 })
+    for (const book of next.records) books.set(book.id, book)
+  }
+  return { limit, records: [...books.values()] }
+}
 
 export type PlanIntensity = 'LIGHT' | 'BALANCED' | 'INTENSE'
 export type PlanProposalKind = 'INITIAL' | 'REPLAN'

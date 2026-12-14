@@ -57,7 +57,7 @@ const refreshTone = ref<'success' | 'error'>('success')
 let refreshRequestId: string | null = null
 const errorMessage = computed(() => (
   error.value instanceof ApiError
-    ? error.value.message
+    ? error.value.userMessage
     : '读者画像暂时无法加载'
 ))
 
@@ -71,7 +71,7 @@ function apiMessage(cause: unknown, fallback: string): string {
   if (cause.code === 409 && /too many explicit profile preferences/i.test(cause.message)) {
     return '最多可保存 50 条明确偏好'
   }
-  return cause.message || fallback
+  return cause.userMessage || fallback
 }
 
 function refreshErrorMessage(cause: unknown): string {
@@ -80,7 +80,7 @@ function refreshErrorMessage(cause: unknown): string {
   if (cause.code === 409) return '画像正在刷新，请稍后重试'
   if (cause.code === 503) return '画像服务尚未配置'
   if (cause.code === 504) return '画像推断超时，请重试'
-  return cause.message || '画像刷新失败，请稍后重试'
+  return cause.userMessage || '画像刷新失败，请稍后重试'
 }
 
 function openCreate(): void {
@@ -212,7 +212,7 @@ async function refreshInferred(): Promise<void> {
         <article
           v-for="facet in profile.explicitPreferences"
           :key="facet.id"
-          class="grid gap-3 border-b border-[#E5E2DC] py-4 sm:grid-cols-[110px_minmax(0,1fr)_60px_auto] sm:items-center"
+          class="grid gap-3 border-b border-[#E5E2DC] py-4 grid-cols-[110px_minmax(0,1fr)_60px_auto] items-center"
         >
           <p class="text-[11px] tracking-[0.08em] text-[#8C8881]">{{ FACET_TYPE_LABELS[facet.type] }}</p>
           <p class="min-w-0 break-words font-serif text-xl">{{ facet.value }}</p>
@@ -222,7 +222,7 @@ async function refreshInferred(): Promise<void> {
           >
             {{ STANCE_LABELS[facet.stance] }}
           </span>
-          <div class="flex items-center gap-1 sm:justify-end">
+          <div class="flex items-center gap-1 justify-end">
             <button
               type="button"
               class="focus-ring grid size-8 place-items-center text-[#8C8881] hover:text-[#1A1918]"
@@ -299,7 +299,7 @@ async function refreshInferred(): Promise<void> {
           :key="facet.id"
           class="border-b border-[#E5E2DC] py-5"
         >
-          <div class="grid gap-3 sm:grid-cols-[120px_minmax(0,1fr)]">
+          <div class="grid gap-3 grid-cols-[120px_minmax(0,1fr)]">
             <div>
               <p class="text-[11px] tracking-[0.08em] text-[#8C8881]">{{ FACET_TYPE_LABELS[facet.type] }}</p>
               <p v-if="confidencePercent(facet.confidence) !== null" class="mt-2 text-[10px] tabular-nums text-[#9A968F]">

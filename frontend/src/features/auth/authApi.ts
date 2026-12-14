@@ -30,3 +30,7 @@ export function login(request: Credentials): Promise<LoginResponse> {
 export function getCurrentUser(): Promise<UserInfo> {
   return apiRequest({ method: 'GET', url: '/auth/me' })
 }
+
+export function renewLogin(): Promise<string | null> {
+  return apiRequest({ method: 'POST', url: '/auth/renew' })
+}

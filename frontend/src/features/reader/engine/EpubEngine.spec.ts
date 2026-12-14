@@ -80,6 +80,22 @@ beforeEach(() => {
 })
 
 describe('EpubEngine.open', () => {
+  it('leaves the reader during the first layout and disposes the book only after display settles', async () => {
+    const { book, rendition } = createMockBook()
+    epubFactory.mockReturnValue(book)
+    let finish!: () => void
+    rendition.display.mockImplementation(() => new Promise<void>(resolve => { finish = resolve }))
+    const engine = new EpubEngine()
+    const opening = engine.open(new ArrayBuffer(8), document.createElement('div'))
+    await vi.waitFor(() => expect(rendition.display).toHaveBeenCalled())
+    engine.destroy()
+    expect(book.destroy).not.toHaveBeenCalled()
+    expect(rendition.destroy).not.toHaveBeenCalled()
+    finish()
+    await opening
+    expect(book.destroy).toHaveBeenCalledTimes(1)
+  })
+
   it('ends the reading anchor at the visible CFI and never falls back to the chapter body', async () => {
     const { book, rendition, listeners } = createMockBook()
     epubFactory.mockReturnValue(book)

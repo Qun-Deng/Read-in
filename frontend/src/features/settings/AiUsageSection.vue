@@ -167,7 +167,7 @@ onMounted(load)
     <p v-else-if="!summary && loading" role="status" class="mt-4 text-sm text-[#7A7770]">正在读取用量账本…</p>
 
     <template v-if="summary">
-      <div class="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div class="mt-5 grid grid-cols-4 gap-3">
         <div class="rounded border border-[#E5E2DC] bg-[#FCFBF9] p-3.5">
           <p class="text-xs text-[#7A7770]">近 {{ summary.windowDays }} 天调用</p>
           <p class="mt-1.5 text-xl font-medium tabular-nums">{{ formatNumber(summary.totalCalls) }}</p>
@@ -224,7 +224,7 @@ onMounted(load)
           <p v-if="budget.softDegraded" role="status" class="mt-2.5 text-xs text-[#8B4940]">
             今日用量已接近上限，系统已自动跳过非核心后台任务（自动标题、记忆整理、章节摘要），前台问答不受影响。
           </p>
-          <div class="mt-3 grid gap-3 sm:grid-cols-3">
+          <div class="mt-3 grid gap-3 grid-cols-3">
             <div>
               <div class="flex items-center justify-between text-xs tabular-nums">
                 <span class="text-[#7A7770]">今日 Token</span>

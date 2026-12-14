@@ -48,7 +48,7 @@ async function confirmDelete(): Promise<void> {
     deleteTarget.value = null
     await refresh()
   } catch (error) {
-    deleteError.value = error instanceof ApiError ? error.message : '删除失败，请稍后重试'
+    deleteError.value = error instanceof ApiError ? error.userMessage : '删除失败，请稍后重试'
   } finally {
     deleting.value = false
   }
@@ -74,7 +74,7 @@ async function confirmDelete(): Promise<void> {
     </div>
 
     <template v-else>
-      <div class="grid gap-4 lg:grid-cols-2">
+      <div class="grid gap-4 grid-cols-2">
         <ReflectionCard v-for="reflection in reflections" :key="reflection.id" :reflection="reflection">
           <template #actions>
             <button type="button" class="focus-ring grid size-7 place-items-center text-[#9A968F] hover:text-[#1A1918]" :aria-label="`修改札记 ${reflection.id}`" @click="editing = reflection">

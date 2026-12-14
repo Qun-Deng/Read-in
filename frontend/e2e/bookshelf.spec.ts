@@ -28,8 +28,7 @@ async function authenticate(page: import('@playwright/test').Page): Promise<void
   await page.route('**/api/auth/me', (route) => route.fulfill({ json: { code: 200, data: user } }))
 }
 
-test('renders the editorial bookshelf and sends search, status and paging queries', async ({ page, isMobile }, testInfo) => {
-  test.skip(isMobile, 'This stage is intentionally desktop-only.')
+test('renders the editorial bookshelf and sends search, status and paging queries', async ({ page }, testInfo) => {
   await authenticate(page)
   const queries: URLSearchParams[] = []
   await page.route('**/api/books**', async (route) => {
@@ -135,8 +134,51 @@ test('renders the editorial bookshelf and sends search, status and paging querie
   await page.screenshot({ path: testInfo.outputPath('bookshelf.png') })
 })
 
-test('shows a quiet empty state without inventing book data', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'This stage is intentionally desktop-only.')
+test('returns from reading with the shelf filters, pagination and inner scroll intact', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.stack ?? error.message))
+  await authenticate(page)
+  await page.setViewportSize({ width: 1024, height: 720 })
+  await page.route('**/api/books**', route => {
+    const url = new URL(route.request().url())
+    const ok = (data: unknown) => route.fulfill({ json: { code: 200, data } })
+    if (url.pathname === '/api/books') {
+      const part = Number(url.searchParams.get('page'))
+      const records = Array.from({ length: 10 }, (_, i) => ({ ...books[0], title: '阅读 ' + part + '-' + i, id: part * 10 + i }))
+      return ok({ records, total: 20, pages: 2, page: part, size: 10 })
+    }
+    if (url.pathname.endsWith('/file')) return route.fulfill({ path: 'public/night-library.epub' })
+    if (url.pathname.endsWith('/notes')) return ok({ records: [] })
+    if (url.pathname.endsWith('/parse-status')) return ok({ status: 'READY' })
+    if (url.pathname === '/api/books/29') return ok({ id: 29, title: '阅读 2-9' })
+    return ok(null)
+  })
+  await page.goto('/books')
+  await page.getByRole('searchbox').fill('阅读')
+  await page.waitForRequest(req => new URL(req.url()).searchParams.get('keyword') === '阅读')
+  await page.getByRole('button', { name: '在读', exact: true }).click()
+  await page.getByRole('button', { name: '下一页' }).click()
+  const link = page.getByRole('link', { name: '阅读《阅读 2-9》' })
+  await link.scrollIntoViewIfNeeded()
+  const scroll = () => page.locator('[data-shell-scroll]').evaluate(el => el.scrollTop)
+  const offset = await scroll()
+  expect(offset).toBeGreaterThan(0)
+  await link.click()
+  await expect(page.getByRole('button', { name: '伴读助手', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: '返回书架' }).click()
+  await expect(page.getByRole('searchbox')).toHaveValue('阅读')
+  await expect(page.getByRole('button', { name: '在读', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(link).toBeVisible()
+  await expect.poll(scroll).toBe(offset)
+  // A second entry can use the cached book while the new iframe is still being laid out.
+  await link.click()
+  await page.getByRole('button', { name: '返回书架' }).click()
+  await expect(page).toHaveURL(/\/books$/)
+  expect(errors).toEqual([])
+  await expect(link).toBeVisible()
+})
+
+test('shows a quiet empty state without inventing book data', async ({ page }) => {
   await authenticate(page)
   await page.route('**/api/books**', (route) => route.fulfill({
     json: { code: 200, data: { records: [], page: 1, size: 10, total: 0, pages: 0 } },
@@ -148,8 +190,7 @@ test('shows a quiet empty state without inventing book data', async ({ page, isM
   await expect(page.getByRole('navigation', { name: '书架分页' })).toHaveCount(0)
 })
 
-test('uploads, updates and confirms deletion of a book', async ({ page, isMobile }, testInfo) => {
-  test.skip(isMobile, 'This stage is intentionally desktop-only.')
+test('uploads, updates and confirms deletion of a book', async ({ page }, testInfo) => {
   await authenticate(page)
   let currentBooks = [books[0]]
   await page.route('**/api/books**', async (route) => {

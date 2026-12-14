@@ -51,7 +51,7 @@ async function confirmDelete(): Promise<void> {
     emit('deleted', deleteTarget.value.id)
     deleteTarget.value = null
   } catch (error) {
-    deleteError.value = error instanceof ApiError ? error.message : '删除失败，请稍后重试'
+    deleteError.value = error instanceof ApiError ? error.userMessage : '删除失败，请稍后重试'
   } finally {
     deleting.value = false
   }
@@ -64,7 +64,7 @@ async function exportNotes(): Promise<void> {
   try {
     await exportBookNotes(props.bookId)
   } catch (error) {
-    exportError.value = error instanceof ApiError ? error.message : '导出失败，请稍后重试'
+    exportError.value = error instanceof ApiError ? error.userMessage : '导出失败，请稍后重试'
   } finally {
     exporting.value = false
   }

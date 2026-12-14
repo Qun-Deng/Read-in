@@ -12,6 +12,14 @@ export function getStoredToken(): string | null {
   return read('sessionStorage') || read('localStorage')
 }
 
+export function replaceStoredToken(previous: string, renewed: string): void {
+  for (const store of ['sessionStorage', 'localStorage'] as const) {
+    if (read(store) !== previous) continue
+    try { window[store].setItem(TOKEN_KEY, renewed) } catch { /* Continue in memory. */ }
+    return
+  }
+}
+
 export function setStoredToken(token: string, remember = false): void {
   clearStoredToken()
   try {

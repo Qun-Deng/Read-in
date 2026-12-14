@@ -21,20 +21,24 @@ export function savedScope(bookId: number): BookDrawerScopeLevel {
   }
 }
 
-export function resumeGap(progress: ReadingProgress | null, current: RelocateEvent, now = Date.now()): number | null {
-  if (!progress?.cfi || !current.cfi || !progress.spineIndex || progress.spineIndex !== current.spineIndex
-    || !(progress.progressPercent > 0 && progress.progressPercent < 99)) return null
-  const last = Date.parse(progress.lastReadAt ?? progress.clientUpdatedAt)
+export function daysAway(progress: { spineIndex?: number | null; progressPercent: number | null; lastReadAt?: string | null; clientUpdatedAt?: string }, now = Date.now()): number | null {
+  if (!progress.spineIndex || !progress.progressPercent || progress.progressPercent <= 0 || progress.progressPercent >= 99) return null
+  const last = Date.parse(progress.lastReadAt ?? progress.clientUpdatedAt ?? '')
   const days = Math.floor((now - last) / 86_400_000)
   return Number.isFinite(days) && days >= 2 ? days : null
+}
+
+export function resumeGap(progress: ReadingProgress | null, current: RelocateEvent, now = Date.now()): number | null {
+  if (!progress?.cfi || !current.cfi || progress.spineIndex !== current.spineIndex) return null
+  return daysAway(progress, now)
 }
 
 export function briefPosition(brief: ReadingBrief, width: number, height: number) {
   const margin = 14
   const panel = Math.min(width - margin * 2, brief.kind === 'resume' ? 456 : 396)
   const base = { width: panel + 'px', maxHeight: Math.min(height - 28, 480) + 'px' }
-  if (width < 640 || brief.kind === 'resume') {
-    return { ...base, left: (width - panel) / 2 + 'px', bottom: 'max(16px, env(safe-area-inset-bottom))' }
+  if (brief.kind === 'resume') {
+    return { ...base, left: (width - panel) / 2 + 'px', bottom: '16px' }
   }
   const { x, y, width: w, height: h } = brief.selection
   const left = Math.max(margin, Math.min(width - panel - margin, x + w / 2 - panel / 2))

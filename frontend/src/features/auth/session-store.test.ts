@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { ApiError } from '@/shared/api/api-error'
-import { getCurrentUser } from './authApi'
+import { getCurrentUser, renewLogin } from './authApi'
 import { useSessionStore } from './session-store'
 
-vi.mock('./authApi', () => ({ getCurrentUser: vi.fn() }))
+vi.mock('./authApi', () => ({ getCurrentUser: vi.fn(), renewLogin: vi.fn() }))
 const user = { userId: 1, username: 'reader', nickname: null }
 const response = { ...user, token: 'jwt-token' }
 const key = 'readin.auth.token'
@@ -30,6 +30,29 @@ describe('session store', () => {
     expect(session.user).toBeNull()
     expect(localStorage.getItem(key)).toBeNull()
     expect(sessionStorage.getItem(key)).toBeNull()
+  })
+
+  it('renews once and keeps the selected persistence mode', async () => {
+    const session = useSessionStore()
+    const now = Math.floor(Date.now() / 1000)
+    const token = 'test.' + btoa(JSON.stringify({ exp: now + 60, iat: now - 3540 })) + '.test'
+    session.start({ ...response, token }, false)
+    vi.mocked(renewLogin).mockResolvedValue('renewed')
+    await Promise.all([session.renewIfDue(), session.renewIfDue()])
+    expect(renewLogin).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem(key)).toBe('renewed')
+    expect(localStorage.getItem(key)).toBeNull()
+  })
+
+  it('returns only the same reader to the interrupted page', () => {
+    const session = useSessionStore()
+    session.start(response, false)
+    session.expire('/read/7')
+    session.start(response, false)
+    expect(session.afterLogin()).toBe('/read/7')
+    session.expire('/read/7')
+    session.start({ ...response, userId: 2 }, false)
+    expect(session.afterLogin()).toBe('/')
   })
 
   it('restores a stored session once even with concurrent callers', async () => {

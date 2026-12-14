@@ -56,7 +56,7 @@ function submit(): void {
       </button>
     </div>
 
-    <div class="mt-4 grid gap-4 md:grid-cols-[180px_minmax(0,1fr)_auto] md:items-end">
+    <div class="mt-4 grid gap-4 grid-cols-[180px_minmax(0,1fr)_auto] items-end">
       <label class="block min-w-0">
         <span class="text-[11px] text-[#7A7770]">类型</span>
         <select v-model="type" class="focus-ring mt-2 h-10 w-full border border-[#E5E2DC] bg-transparent px-3 text-sm" :disabled="busy">

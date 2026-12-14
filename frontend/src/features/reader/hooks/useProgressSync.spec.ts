@@ -10,7 +10,7 @@ vi.mock('../readerApi', () => ({ updateProgress: vi.fn() }))
 
 const Harness = defineComponent({
   setup() {
-    return { sync: useProgressSync(7) }
+    return { sync: useProgressSync(7, () => 42) }
   },
   template: '<div />',
 })
@@ -18,6 +18,7 @@ const Harness = defineComponent({
 describe('useProgressSync', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    localStorage.clear()
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-06T08:00:00.000Z'))
     vi.mocked(updateProgress).mockResolvedValue({
@@ -30,6 +31,64 @@ describe('useProgressSync', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  function open() {
+    return mount(Harness, { global: { plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]] } })
+  }
+
+  it('drains a newer position even when its debounce elapsed during the first save', async () => {
+    const view = open()
+    let finish!: () => void
+    vi.mocked(updateProgress).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ cfi: 'a', progressPercent: 1, clientUpdatedAt: new Date().toISOString() })
+    }))
+    view.vm.sync.schedule('a', 1, 1)
+    const saving = view.vm.sync.flush()
+    view.vm.sync.schedule('b', 2, 1)
+    await vi.advanceTimersByTimeAsync(3200)
+    finish()
+    await saving
+    expect(updateProgress).toHaveBeenLastCalledWith(7, expect.objectContaining({ cfi: 'b' }))
+    expect(localStorage.getItem('readin.progress.42.7')).toBeNull()
+    view.unmount()
+  })
+
+  it('restores a failed position on reopen with its original timestamp and ignores stale positions', async () => {
+    const view = open()
+    vi.mocked(updateProgress).mockRejectedValue(new Error('offline'))
+    view.vm.sync.schedule('offline', 35, 5)
+    await view.vm.sync.flush()
+    view.unmount()
+    await flushPromises()
+    vi.mocked(updateProgress).mockClear()
+    await vi.advanceTimersByTimeAsync(60000)
+    const next = open()
+    expect(next.vm.sync.restore(null)?.cfi).toBe('offline')
+    expect(updateProgress).toHaveBeenCalledWith(7, expect.objectContaining({ clientUpdatedAt: '2026-12-06T08:00:00.000Z' }))
+    await flushPromises()
+    next.unmount()
+    await flushPromises()
+    const fresh = open()
+    const newer = { cfi: 'other', progressPercent: 50, clientUpdatedAt: new Date().toISOString() }
+    expect(fresh.vm.sync.restore(newer)).toBe(newer)
+    expect(localStorage.getItem('readin.progress.42.7')).toBeNull()
+    fresh.unmount()
+  })
+
+  it('bounds automatic retries and resumes on reconnect', async () => {
+    const view = open()
+    vi.mocked(updateProgress).mockRejectedValue(new Error('offline'))
+    view.vm.sync.schedule('latest', 42, 5)
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(updateProgress).toHaveBeenCalledTimes(4)
+    expect(view.vm.sync.unsynced.value).toBe(true)
+    vi.mocked(updateProgress).mockResolvedValue({ cfi: 'latest', progressPercent: 42, clientUpdatedAt: new Date().toISOString() })
+    window.dispatchEvent(new Event('online'))
+    await flushPromises()
+    expect(updateProgress).toHaveBeenCalledTimes(5)
+    expect(view.vm.sync.unsynced.value).toBe(false)
+    view.unmount()
   })
 
   it('coalesces five relocations into one request with the last CFI', async () => {

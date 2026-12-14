@@ -11,10 +11,10 @@ import {
 } from 'lucide-vue-next'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 
-import { listBooks } from '@/features/book/book-api'
 import { ApiError } from '@/shared/api/api-error'
 import {
   activePlanQuery,
+  planCandidates,
   confirmPlanProposal,
   createInitialPlanProposal,
   createReplanProposal,
@@ -47,7 +47,7 @@ const {
 } = useQuery(activePlanQuery())
 const booksQuery = useQuery({
   queryKey: ['plan-candidate-books'],
-  queryFn: () => listBooks({ page: 1, size: 100 }),
+  queryFn: planCandidates,
   enabled: computed(() => !isPending.value && !isError.value && activePlan.value === null),
   staleTime: 30_000,
 })
@@ -70,7 +70,7 @@ const skippedCount = computed(() => activePlan.value?.items.filter(item => item.
 const errorMessage = computed(() => planErrorMessage(error.value))
 const booksError = computed(() => (
   booksQuery.error.value instanceof ApiError
-    ? booksQuery.error.value.message
+    ? booksQuery.error.value.userMessage
     : booksQuery.isError.value ? '书架暂时无法加载' : ''
 ))
 const bookTitles = computed(() => {
@@ -322,6 +322,7 @@ async function loadBasePlan(): Promise<void> {
   <InitialPlanForm
     v-else-if="showInitialForm && !activePlan"
     :books="books"
+    :limit="booksQuery.data.value?.limit ?? 0"
     :books-loading="booksQuery.isPending.value"
     :books-error="booksError"
     :busy="proposalBusy"

@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { apiRequest, http, setAuthTokenProvider, setUnauthorizedHandler } from './http'
 import { getStoredToken } from './token'
+import { ApiError } from './api-error'
 import { useSessionStore } from '@/features/auth/session-store'
 
 const defaultAdapter = http.defaults.adapter
@@ -14,6 +15,14 @@ afterEach(() => {
 })
 
 describe('apiRequest', () => {
+  it('localizes messages without breaking domain conflict detection', () => {
+    const error = new ApiError('An active plan already exists', 409)
+    expect(error.message).toBe('An active plan already exists')
+    expect(error.userMessage).toContain('已存在')
+    expect(new ApiError('Book not found', 404).userMessage).toContain('不存在')
+    expect(new ApiError('服务维护中', 503).userMessage).toBe('服务维护中')
+  })
+
   it('unwraps Result data', async () => {
     http.defaults.adapter = async (config) => ({
       data: { code: 200, message: 'ok', data: { id: 7 } },

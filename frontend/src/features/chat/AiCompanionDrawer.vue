@@ -183,7 +183,7 @@ onBeforeUnmount(() => {
 }
 .reader-brief::backdrop { background: rgb(26 25 24 / 4%); }
 .reader-brief.inspecting {
-  bottom: max(16px, env(safe-area-inset-bottom));
+  bottom: 16px;
   left: 50%;
   transform: translateX(-50%);
   width: max-content;

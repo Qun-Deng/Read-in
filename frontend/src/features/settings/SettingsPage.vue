@@ -64,7 +64,7 @@ onMounted(async () => {
 
     <section id="reader" class="scroll-mt-6 border-b border-[#E5E2DC] py-7" aria-labelledby="reader-heading">
       <h2 id="reader-heading" class="font-serif text-2xl">阅读器默认</h2>
-      <div class="mt-5 grid gap-6 sm:grid-cols-2">
+      <div class="mt-5 grid gap-6 grid-cols-2">
         <div>
           <p class="text-xs text-[#7A7770]">字号</p>
           <div class="mt-3 flex items-center gap-3">

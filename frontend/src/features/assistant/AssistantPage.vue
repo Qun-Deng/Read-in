@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDraft } from '@/shared/useDraft'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   ArrowUp,
@@ -184,7 +185,7 @@ const groupedSessions = computed<SessionGroup[]>(() => {
 
 const sidebarCollapsed = ref(readSidebarPreference())
 const turns = ref<Turn[]>([])
-const question = ref('')
+const { text: question } = useDraft(() => 'assistant.' + (sessionId.value ?? 'new'))
 const pendingIntentHint = ref<string>()
 const allowExternalKnowledge = ref(false)
 const mcpPreferenceTouched = ref(false)
@@ -225,13 +226,12 @@ const externalKnowledgeHint = computed(() => {
 
 // Inline rename state (shared across sidebar and top bar)
 const editingSessionId = ref<number | null>(null)
-const editingScope = ref<'sidebar' | 'header' | 'mobile' | null>(null)
+const editingScope = ref<'sidebar' | 'header' | null>(null)
 const editingTitle = ref('')
 const renaming = ref(false)
 const renameError = ref('')
 const sidebarRenameInput = ref<HTMLInputElement[] | null>(null)
-const desktopHeaderRenameInput = ref<HTMLInputElement | null>(null)
-const mobileHeaderRenameInput = ref<HTMLInputElement | null>(null)
+const headerRenameInput = ref<HTMLInputElement | null>(null)
 
 // Delete confirmation modal state
 const deletingSession = ref<AssistantSession | null>(null)
@@ -381,22 +381,13 @@ function newConversation(): void {
   void router.replace({ query: {} })
 }
 
-function pickSession(value: string): void {
-  if (!value) newConversation()
-  else void router.replace({ query: { session: value } })
-}
-
-async function startRename(session: AssistantSession, scope: 'sidebar' | 'header' | 'mobile'): Promise<void> {
+async function startRename(session: AssistantSession, scope: 'sidebar' | 'header'): Promise<void> {
   editingSessionId.value = session.id
   editingScope.value = scope
   editingTitle.value = sessionDisplayTitle(session)
   renameError.value = ''
   await nextTick()
-  const input = scope === 'header'
-    ? desktopHeaderRenameInput.value
-    : scope === 'mobile'
-      ? mobileHeaderRenameInput.value
-      : sidebarRenameInput.value?.[0]
+  const input = scope === 'header' ? headerRenameInput.value : sidebarRenameInput.value?.[0]
   input?.focus()
   input?.select()
 }
@@ -430,7 +421,7 @@ async function submitRename(): Promise<void> {
     )
     cancelRename()
   } catch (error) {
-    renameError.value = error instanceof ApiError ? error.message : '重命名失败，请稍后再试'
+    renameError.value = error instanceof ApiError ? error.userMessage : '重命名失败，请稍后再试'
   } finally {
     renaming.value = false
   }
@@ -465,7 +456,7 @@ async function confirmDelete(): Promise<void> {
     deletingSession.value = null
     await queryClient.invalidateQueries({ queryKey: ['assistant-sessions'] })
   } catch (error) {
-    deleteError.value = error instanceof ApiError ? error.message : '删除失败，请稍后再试'
+    deleteError.value = error instanceof ApiError ? error.userMessage : '删除失败，请稍后再试'
   } finally {
     deleteBusy.value = false
   }
@@ -516,7 +507,7 @@ async function send(text = question.value, replyTo?: string): Promise<void> {
   if (!trimmed || streaming.value) return
   const wasUntitled = activeSession.value === null || !activeSession.value.title
   let resolvedSessionId: number | null = sessionId.value
-  question.value = ''
+  if (text === question.value) question.value = ''
   errorMessage.value = ''
   streaming.value = true
   stickToBottom.value = true
@@ -617,7 +608,7 @@ function friendly(error: ApiError): string {
   if (error.code === 503) return '还没有配置语言模型，伴读助手暂时不能回答'
   if (error.code === 504) return '回答超时了，换个更具体的问题试试'
   if (error.code === 500 || error.code === 502) return '伴读助手暂时无法回答，请稍后再试'
-  return error.message
+  return error.userMessage
 }
 
 function stop(): void {
@@ -681,7 +672,7 @@ async function confirmCard(turn: Turn, action: AgentActionProposal, index: numbe
   } catch (error) {
     actionCardState.value[key] = {
       status: 'error',
-      message: error instanceof ApiError ? error.message : '保存失败，请稍后重试',
+      message: error instanceof ApiError ? error.userMessage : '保存失败，请稍后重试',
     }
   }
 }
@@ -769,11 +760,11 @@ onBeforeUnmount(() => {
 
     <div
       class="mt-6 grid gap-4 transition-[grid-template-columns] duration-200"
-      :class="sidebarCollapsed ? 'lg:grid-cols-1' : 'lg:grid-cols-[204px_minmax(0,1fr)]'"
+      :class="sidebarCollapsed ? 'grid-cols-1' : 'grid-cols-[204px_minmax(0,1fr)]'"
     >
       <aside
         v-if="!sidebarCollapsed"
-        class="hidden lg:flex lg:h-[calc(100dvh-160px)] lg:flex-col"
+        class="flex h-[calc(100dvh-160px)] flex-col"
         aria-label="历史对话"
         data-testid="assistant-sidebar"
       >
@@ -892,9 +883,9 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <section class="flex min-h-[560px] flex-col rounded border border-[#E5E2DC] bg-[#FCFBF9] lg:h-[calc(100dvh-160px)]" aria-label="对话">
+      <section class="flex min-h-[560px] flex-col rounded border border-[#E5E2DC] bg-[#FCFBF9] h-[calc(100dvh-160px)]" aria-label="对话">
         <!-- Desktop workspace toolbar -->
-        <div class="hidden items-center justify-between gap-3 border-b border-[#EFECE6] px-4 py-2.5 lg:flex">
+        <div class="flex items-center justify-between gap-3 border-b border-[#EFECE6] px-4 py-2.5">
           <div class="flex min-w-0 flex-1 items-center gap-2">
             <template v-if="sidebarCollapsed">
               <button
@@ -923,7 +914,7 @@ onBeforeUnmount(() => {
               @submit.prevent="submitRename"
             >
               <input
-                ref="desktopHeaderRenameInput"
+                ref="headerRenameInput"
                 v-model="editingTitle"
                 type="text"
                 :maxlength="TITLE_MAX"
@@ -976,79 +967,16 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <!-- Mobile session bar -->
-        <div class="flex items-center justify-between gap-2 border-b border-[#EFECE6] px-4 py-2.5 text-[11px] text-[#8C8881] lg:hidden">
-          <form
-            v-if="activeSession && editingSessionId === activeSession.id && editingScope === 'mobile'"
-            class="flex min-w-0 flex-1 items-center gap-1.5"
-            @submit.prevent="submitRename"
-          >
-            <input
-              ref="mobileHeaderRenameInput"
-              v-model="editingTitle"
-              type="text"
-              :maxlength="TITLE_MAX"
-              aria-label="对话标题"
-              class="focus-ring h-7 min-w-0 flex-1 rounded border border-[#B8894A] bg-white px-2 text-xs text-[#1A1918]"
-              :disabled="renaming"
-              @keydown.escape.prevent="cancelRename"
-            />
-            <button type="submit" class="focus-ring grid size-7 shrink-0 place-items-center rounded text-[#5F7F6A]" aria-label="保存标题" :disabled="renaming">
-              <Check :size="14" aria-hidden="true" />
-            </button>
-            <button type="button" class="focus-ring grid size-7 shrink-0 place-items-center rounded text-[#7A7770]" aria-label="取消重命名" :disabled="renaming" @click="cancelRename">
-              <X :size="14" aria-hidden="true" />
-            </button>
-          </form>
-
-          <template v-else>
-            <select
-              v-if="sessions.length"
-              :value="sessionId ?? ''"
-              aria-label="历史对话"
-              class="focus-ring min-w-0 flex-1 truncate rounded border border-[#E5E2DC] bg-transparent px-2 py-1 text-[11px] text-[#1A1918]"
-              @change="pickSession(($event.target as HTMLSelectElement).value)"
-            >
-              <option value="">新对话</option>
-              <option v-for="session in sessions" :key="session.id" :value="session.id">{{ sessionDisplayTitle(session) }}</option>
-            </select>
-            <span v-else>新对话</span>
-            <div class="flex shrink-0 items-center gap-1">
-              <button
-                v-if="activeSession"
-                type="button"
-                class="focus-ring grid size-7 place-items-center rounded text-[#7A7770] hover:bg-[#F3F1EC] hover:text-[#1A1918]"
-                aria-label="重命名当前对话"
-                @click="startRename(activeSession, 'mobile')"
-              >
-                <Pencil :size="12" aria-hidden="true" />
-              </button>
-              <button
-                v-if="activeSession"
-                type="button"
-                class="focus-ring grid size-7 place-items-center rounded text-[#7A7770] hover:bg-[#F3E5E2] hover:text-[#8B4940]"
-                aria-label="删除当前对话"
-                @click="requestDelete(activeSession)"
-              >
-                <Trash2 :size="12" aria-hidden="true" />
-              </button>
-              <button v-if="sessionId" type="button" class="focus-ring flex items-center gap-1 rounded px-1.5 py-1 text-[#5F5C56]" @click="newConversation">
-                <MessageSquarePlus :size="12" aria-hidden="true" />新对话
-              </button>
-            </div>
-          </template>
-        </div>
-
         <div
           ref="scroller"
-          class="thin-scrollbar flex-1 space-y-6 overflow-y-auto px-5 py-6 pb-8 sm:px-7"
+          class="thin-scrollbar flex-1 space-y-6 overflow-y-auto px-7 pt-6 pb-8"
           aria-live="polite"
           @scroll="handleScroll"
         >
           <div v-if="turns.length === 0" class="mx-auto max-w-2xl py-12 text-center" data-testid="assistant-welcome">
             <Sparkles :size="22" class="mx-auto text-[#B8894A]" aria-hidden="true" />
             <p class="mt-3 font-serif text-xl">今天想聊哪本书？</p>
-            <div class="mt-6 grid gap-2.5 sm:grid-cols-2">
+            <div class="mt-6 grid gap-2.5 grid-cols-2">
               <button
                 v-for="suggestion in SUGGESTIONS"
                 :key="suggestion"
@@ -1124,7 +1052,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
 
-              <ul v-if="turn.citations.length" class="mt-4 grid gap-2 sm:grid-cols-2" aria-label="回答依据">
+              <ul v-if="turn.citations.length" class="mt-4 grid gap-2 grid-cols-2" aria-label="回答依据">
                 <li v-for="citation in turn.citations" :id="`cite-${turn.key}-${citation.label}`" :key="citation.label">
                   <RouterLink :to="citationLocation(citation)" class="focus-ring block h-full rounded border border-[#EFECE6] p-3 hover:border-[#D8D4CC]">
                     <span class="flex items-center gap-1.5 text-[10px] text-[#8C8881]">
@@ -1208,7 +1136,7 @@ onBeforeUnmount(() => {
           </article>
         </div>
 
-        <form class="border-t border-[#EFECE6] bg-[#FCFBF9] p-3 sm:p-4" @submit.prevent="send()">
+        <form class="border-t border-[#EFECE6] bg-[#FCFBF9] p-4" @submit.prevent="send()">
           <p v-if="errorMessage" role="alert" class="mb-2 text-xs text-[#8B4940]">{{ errorMessage }}</p>
           <div v-if="enabledMcpServers.length > 0" class="mb-2 flex justify-end">
             <button

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   BookOpen,
   ChevronLeft,
@@ -12,6 +12,7 @@ import {
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
+import { useAuthSession } from '@/features/auth/useAuthSession'
 import type { PageResult } from '@/shared/types/api'
 import AppShell from '@/shared/components/AppShell.vue'
 import PageHeader from '@/shared/components/PageHeader.vue'
@@ -29,10 +30,24 @@ type Notice = { tone: 'success' | 'error'; message: string }
 
 const pageSize = 10
 const queryClient = useQueryClient()
-const page = ref(1)
-const searchInput = ref('')
-const debouncedKeyword = ref('')
-const statusFilter = ref<StatusFilter>('ALL')
+const shelfKey = 'readin.shelf.' + useAuthSession().session.user?.userId
+const shelf = ref<HTMLElement | null>(null)
+function savedView() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(shelfKey) ?? 'null')
+    if (saved && Number.isSafeInteger(saved.page) && saved.page > 0 && typeof saved.search === 'string'
+        && ['ALL', 'READING', 'UNREAD', 'FINISHED'].includes(saved.status)) {
+      return { page: Number(saved.page), search: String(saved.search), status: saved.status as StatusFilter,
+        scroll: Number(saved.scroll) || 0 }
+    }
+  } catch { /* The shelf also works without browser storage. */ }
+  return { page: 1, search: '', status: 'ALL' as const, scroll: 0 }
+}
+const saved = savedView()
+const page = ref(saved.page)
+const searchInput = ref(saved.search)
+const debouncedKeyword = ref(saved.search.trim())
+const statusFilter = ref<StatusFilter>(saved.status)
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
 const uploadProgress = ref(0)
@@ -82,6 +97,18 @@ const booksQuery = useQuery({
 const books = computed<Book[]>(() => booksQuery.data.value?.records ?? [])
 const total = computed(() => booksQuery.data.value?.total ?? 0)
 const totalPages = computed(() => booksQuery.data.value?.pages ?? 0)
+watch(booksQuery.data, async data => {
+  if (!data || booksQuery.isPlaceholderData.value) return
+  if (page.value > Math.max(1, data.pages)) {
+    page.value = Math.max(1, data.pages)
+    return
+  }
+  if (!saved.scroll) return
+  await nextTick()
+  const scroller = shelf.value?.closest('[data-shell-scroll]')
+  if (scroller) scroller.scrollTop = saved.scroll
+  saved.scroll = 0
+}, { immediate: true, flush: 'post' })
 const filtered = computed(() => statusFilter.value !== 'ALL' || Boolean(debouncedKeyword.value))
 
 const paginationItems = computed<PaginationItem[]>(() => {
@@ -100,7 +127,7 @@ const paginationItems = computed<PaginationItem[]>(() => {
 
 const errorMessage = computed(() => {
   const error = booksQuery.error.value
-  return error instanceof ApiError ? error.message : '书架暂时无法加载'
+  return error instanceof ApiError ? error.userMessage : '书架暂时无法加载'
 })
 
 function clearSearch(): void {
@@ -116,7 +143,7 @@ function showNotice(tone: Notice['tone'], message: string): void {
 }
 
 function apiErrorMessage(error: unknown, fallback: string): string {
-  return error instanceof ApiError && error.code !== 0 ? error.message : fallback
+  return error instanceof ApiError && error.code !== 0 ? error.userMessage : fallback
 }
 
 function openFilePicker(): void {
@@ -279,6 +306,13 @@ function nextPage(): void {
 }
 
 onBeforeUnmount(() => {
+  try {
+    sessionStorage.setItem(shelfKey, JSON.stringify({
+      page: searchInput.value.trim() === debouncedKeyword.value ? page.value : 1,
+      search: searchInput.value, status: statusFilter.value,
+      scroll: shelf.value?.closest('[data-shell-scroll]')?.scrollTop ?? 0,
+    }))
+  } catch { /* Best effort for the current tab. */ }
   window.clearTimeout(searchTimer)
   window.clearTimeout(noticeTimer)
 })
@@ -303,7 +337,7 @@ onBeforeUnmount(() => {
 
     <PageHeader eyebrow="YOUR LIBRARY" title="我的书架">共 {{ total }} 本</PageHeader>
 
-    <section class="mt-5 flex items-center gap-8 border-b border-[#E5E2DC] pb-4" aria-label="书架筛选">
+    <section ref="shelf" class="mt-5 flex items-center gap-8 border-b border-[#E5E2DC] pb-4" aria-label="书架筛选">
       <label class="relative min-w-0 max-w-[320px] flex-1">
         <span class="sr-only">搜索书名</span>
         <Search class="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-[#8C8881]" :size="17" aria-hidden="true" />
@@ -398,7 +432,7 @@ onBeforeUnmount(() => {
 
     <template v-else>
       <div
-        class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
+        class="mt-5 grid grid-cols-3 gap-4 xl:grid-cols-4 2xl:grid-cols-5"
         :class="{ 'opacity-70': booksQuery.isFetching.value }"
         :aria-busy="booksQuery.isFetching.value"
       >

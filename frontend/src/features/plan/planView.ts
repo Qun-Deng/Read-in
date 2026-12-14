@@ -203,7 +203,7 @@ export function planErrorMessage(cause: unknown, bookTitles: string[] = []): str
   if (message.includes('did not produce any future changes')) return '本次评估没有产生需要确认的调整'
   if (message.includes('base plan version is no longer active')) return '基础计划版本已变化，请重新评估'
   if (message.includes('plan proposal is no longer pending')) return '提案已失效，请查看最新状态'
-  return cause.message || '计划操作失败'
+  return cause.userMessage || '计划操作失败'
 }
 
 export function replacePlanItem(plan: ReadingPlan, item: PlanItem): ReadingPlan {

@@ -22,7 +22,7 @@ async function mountPage(path = '/progress') {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }], router],
       stubs: {
-        AppSidebar: true, MobileNav: true,
+        AppSidebar: true,
         RouterLink: { props: ['to'], template: '<a><slot /></a>' },
         StatsPanel: { template: '<p>stats-panel</p>' },
       },

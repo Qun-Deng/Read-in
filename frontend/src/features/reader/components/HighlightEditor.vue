@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Trash2, X } from 'lucide-vue-next'
 
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
+import { useDraft } from '@/shared/useDraft'
 import { ApiError } from '@/shared/api/api-error'
 
 import type { BookNote } from '@/features/note/noteApi'
@@ -22,7 +23,9 @@ const emit = defineEmits<{
   jump: [cfi: string]
 }>()
 
-const noteContent = ref(props.note.noteContent ?? '')
+const { text: noteContent, retained, clear: clearDraft } = useDraft(
+  () => 'note.' + props.note.bookId + '.' + props.note.id, () => props.note.noteContent ?? '',
+)
 const selectedColor = ref<HighlightColor>(props.note.color)
 const saving = ref(false)
 const errorMessage = ref('')
@@ -31,7 +34,6 @@ const deleting = ref(false)
 const deleteError = ref('')
 
 watch(() => props.note, (note) => {
-  noteContent.value = note.noteContent ?? ''
   selectedColor.value = note.color
   errorMessage.value = ''
 })
@@ -56,10 +58,11 @@ async function save(): Promise<void> {
       noteContent: noteContent.value.trim() || null,
       color: selectedColor.value,
     })
+    clearDraft()
     emit('updated', updated)
     emit('close')
   } catch (error) {
-    errorMessage.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试'
+    errorMessage.value = error instanceof ApiError ? error.userMessage : '保存失败，请稍后重试'
   } finally {
     saving.value = false
   }
@@ -71,11 +74,12 @@ async function confirmDelete(): Promise<void> {
   deleteError.value = ''
   try {
     await deleteNote(props.note.id)
+    clearDraft()
     emit('deleted', props.note.id)
     deleteOpen.value = false
     emit('close')
   } catch (error) {
-    deleteError.value = error instanceof ApiError ? error.message : '删除失败，请稍后重试'
+    deleteError.value = error instanceof ApiError ? error.userMessage : '删除失败，请稍后重试'
   } finally {
     deleting.value = false
   }
@@ -127,6 +131,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
       <textarea
         v-model="noteContent"
+        :disabled="saving || deleting"
         rows="4"
         maxlength="10000"
         class="focus-ring mt-4 block w-full resize-none rounded-lg border border-[#E5E2DC] bg-white/80 p-3 text-xs leading-5 outline-none placeholder:text-[#9A968F]"
@@ -143,7 +148,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
           删除
         </button>
         <div class="flex gap-3">
-          <button type="button" class="focus-ring h-9 rounded border border-[#E5E2DC] px-4 text-xs text-[#7A7770]" @click="emit('close')">取消</button>
+          <button type="button" class="focus-ring h-9 rounded border border-[#E5E2DC] px-4 text-xs text-[#7A7770]" :disabled="saving" @click="clearDraft(); emit('close')">{{ retained ? '丢弃草稿' : '取消' }}</button>
           <button type="button" class="focus-ring h-9 rounded bg-[#1A1918] px-5 text-xs text-white disabled:opacity-60" :disabled="saving" @click="save">
             {{ saving ? '保存中' : '保存' }}
           </button>

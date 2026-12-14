@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Feather, History, LoaderCircle, X } from 'lu
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/shared/api/api-error'
+import { useSessionStore } from '@/features/auth/session-store'
 import { useParsePolling } from '@/features/book/useParsePolling'
 import AiCompanionDrawer from '@/features/chat/AiCompanionDrawer.vue'
 import type { AssistantCitation } from '@/features/assistant/assistantApi'
@@ -26,6 +27,12 @@ import './engine/highlights.css'
 const route = useRoute()
 const router = useRouter()
 const bookId = Number(route.params.bookId)
+const previous = router.options.history.state.back
+const fromDetail = typeof previous === 'string' && /^\/books\/\d+(?:[?#]|$)/.test(previous)
+const backLabel = previous === '/' ? '返回首页' : fromDetail ? '返回书籍详情' : '返回书架'
+// The home action is a one-time request, not a URL that can generate again on refresh.
+let requestRecap = previous === '/' && window.history.state?.readinRecap === bookId
+if (requestRecap) window.history.replaceState({ ...window.history.state, readinRecap: null }, '')
 const requestedCfi = typeof route.query.cfi === 'string' ? route.query.cfi : null
 const requestedSpineValue = typeof route.query.spine === 'string' ? Number(route.query.spine) : NaN
 const requestedSpine = Number.isInteger(requestedSpineValue) && requestedSpineValue > 0
@@ -66,9 +73,24 @@ const parsePolling = useParsePolling(bookId)
 const reflectionPrompts = useReflectionPrompts(bookId)
 const writingReflection = ref<ReflectionPrompt | null>(null)
 const reflectionSaved = ref(false)
-const progressSync = useProgressSync(bookId)
+const session = useSessionStore()
+const progressSync = useProgressSync(bookId, () => session.user?.userId)
+const progressFailed = ref(false)
+const notesFailed = ref(false)
+let notesRevision = 0
 const readingTimer = useReadingTimer(bookId, readingActive)
 const parseStatus = computed(() => parsePolling.status.value)
+watch([loading, location, resumeDays, parseStatus], ([busy, position, days, status]) => {
+  if (!requestRecap || busy || !position) return
+  if (!days || status === 'FAILED' || errorMessage.value) {
+    requestRecap = false
+    return
+  }
+  if (status === 'READY') {
+    requestRecap = false
+    openRecap()
+  }
+})
 const backgroundColor = computed(() => ({
   paper: '#FCFBF9',
   antique: '#F3F1EC',
@@ -82,7 +104,12 @@ watch(fontPx, value => {
   tocPageMap.value = engine.getTocPageMap()
 })
 
-onMounted(async () => {
+onMounted(() => openReader())
+
+async function openReader(fromStart = false) {
+  loading.value = true
+  errorMessage.value = ''
+  progressFailed.value = false
   await nextTick()
   if (!viewer.value || !Number.isFinite(bookId) || bookId <= 0) {
     loading.value = false
@@ -92,13 +119,11 @@ onMounted(async () => {
 
   loadAbortController = new AbortController()
   try {
-    // Hydrate notes asynchronously so highlights never block opening the first page.
-    const notesPromise = listNotes(bookId).catch(() => null)
     const bookPromise = getBookInfo(bookId).then((info) => {
       if (!unmounted) bookTitle.value = info.title
       return info
     })
-    const progressPromise = getProgress(bookId).catch(() => null)
+    const progressPromise = fromStart ? Promise.resolve(null) : getProgress(bookId)
     const filePromise = getBookArrayBuffer(bookId, loadAbortController.signal)
 
     const [bookResult, progressResult, fileResult] = await Promise.allSettled([
@@ -109,7 +134,13 @@ onMounted(async () => {
     if (unmounted) return
     if (bookResult.status === 'rejected') throw bookResult.reason
     const book = bookResult.value
-    const progress = progressResult.status === 'fulfilled' ? progressResult.value : null
+    if (progressResult.status === 'rejected') {
+      progressFailed.value = true
+      loading.value = false
+      errorMessage.value = '无法读取上次的阅读位置。可重试，或从头打开，翻页后才会保存新进度。'
+      return
+    }
+    const progress = fromStart ? null : progressSync.restore(progressResult.value)
     bookTitle.value = book.title
     percentage.value = Number(progress?.progressPercent ?? 0)
     if (fileResult.status === 'rejected') throw fileResult.reason
@@ -132,10 +163,14 @@ onMounted(async () => {
       if (current.cfi === restoredCfi) return
       restoredCfi = null
       if (current.page != null || current.percentage > 0) percentage.value = current.percentage
-      if (loading.value || (!previous && resumeDays.value)) return
+      // The first layout can report the same page twice. Reopening for a recap
+      // is not a reading turn and must not replace the original progress timestamp.
+      if (previous?.cfi === current.cfi && previous.spineIndex === current.spineIndex) return
+      if (loading.value || (!previous && (resumeDays.value || fromStart))) return
       if (previous && previous.cfi !== current.cfi) resumeDays.value = null
       reflectionPrompts.observe(previous, current)
       readingTimer.markActivity()
+      session.markActivity()
       progressSync.schedule(current.cfi, percentage.value, current.spineIndex)
       selectionEvent.value = null
     })
@@ -144,11 +179,12 @@ onMounted(async () => {
       selectionEvent.value = selection
     })
     unsubscribeContentPointer = nextEngine.onContentPointerDown(() => {
+      session.markActivity()
       selectionEvent.value = null
     })
     await nextEngine.open(epubBuffer, viewer.value, {
-      initialCfi: requestedCfi || progress?.cfi,
-      initialSpine: requestedCfi ? null : requestedSpine,
+      initialCfi: fromStart ? undefined : requestedCfi || (requestedSpine ? undefined : progress?.cfi),
+      initialSpine: fromStart || requestedCfi ? null : requestedSpine,
       cacheKey: `${bookId}:${book.fileSize ?? 0}`,
       onStage: (stage) => {
         if (!unmounted) {
@@ -161,23 +197,44 @@ onMounted(async () => {
     loading.value = false
     readingActive.value = true
 
-    void notesPromise.then((notesPage) => {
-      if (unmounted || engine !== nextEngine || !notesPage) return
-      bookNotes.value = notesPage.records ?? []
-      renderHighlights()
-    })
+    void loadHighlights()
   } catch (error) {
     if (unmounted) return
     loading.value = false
     if (error instanceof ApiError) {
-      errorMessage.value = error.message
-    } else if (error instanceof Error && error.message) {
+      errorMessage.value = error.code === 404 ? '书籍不存在或已从书架删除' : error.userMessage
+    } else if (error instanceof Error && /\p{Script=Han}/u.test(error.message)) {
       errorMessage.value = error.message
     } else {
       errorMessage.value = '无法打开这本书'
     }
   }
-})
+}
+
+async function loadHighlights() {
+  notesFailed.value = false
+  try {
+    // Inserts and deletes shift page offsets. Restart rather than apply a stale page
+    // over annotations edited while this book was opening.
+    while (!unmounted) {
+      const revision = notesRevision
+      const notes = new Map<number, BookNote>()
+      for (let page = 1; ; page++) {
+        const batch = await listNotes(bookId, page)
+        if (unmounted) return
+        if (revision !== notesRevision) break
+        for (const note of batch.records) notes.set(note.id, note)
+        if (!batch.records.length || page >= (batch.pages ?? 1) || notes.size >= batch.total) break
+      }
+      if (revision !== notesRevision) continue
+      bookNotes.value = [...notes.values()]
+      renderHighlights()
+      return
+    }
+  } catch {
+    if (!unmounted) notesFailed.value = true
+  }
+}
 
 onBeforeUnmount(() => {
   unmounted = true
@@ -288,6 +345,7 @@ async function goTo(item: TocItem): Promise<void> {
 }
 
 function handleHighlightCreated(note: BookNote): void {
+  notesRevision++
   bookNotes.value = [note, ...bookNotes.value.filter((item) => item.id !== note.id)]
   renderHighlights()
   selectionEvent.value = null
@@ -311,12 +369,14 @@ function openEditor(note: BookNote): void {
 }
 
 function handleNoteUpdated(note: BookNote): void {
+  notesRevision++
   bookNotes.value = bookNotes.value.map((item) => item.id === note.id ? note : item)
   engine?.removeHighlight(note.cfiRange)
   engine?.addHighlight(note.cfiRange, note.color, () => openEditor(note))
 }
 
 function handleNoteDeleted(noteId: number): void {
+  notesRevision++
   const removed = bookNotes.value.find((note) => note.id === noteId)
   bookNotes.value = bookNotes.value.filter((note) => note.id !== noteId)
   if (removed) engine?.removeHighlight(removed.cfiRange)
@@ -338,7 +398,8 @@ async function exitReader(): Promise<void> {
     progressSync.flush(),
     readingTimer.flush(true),
   ])
-  await router.push('/books')
+  if (previous === '/books' || previous === '/' || fromDetail) router.back()
+  else await router.replace('/books')
 }
 
 function changeTheme(value: ReaderTheme): void {
@@ -369,6 +430,7 @@ function retry(): void {
       </defs>
     </svg>
     <ReaderTopBar
+      :back-label="backLabel"
       :book-title="bookTitle"
       :percentage="percentage"
       :location="location"
@@ -382,8 +444,12 @@ function retry(): void {
       @theme-change="changeTheme"
     />
 
-    <section class="relative min-h-0 flex-1">
-      <div ref="viewer" class="absolute inset-y-0 left-1/2 w-[70%] max-w-[860px] -translate-x-1/2" aria-label="EPUB 阅读区域" />
+    <div v-if="progressSync.unsynced.value || notesFailed" role="status" class="flex justify-center gap-6 border-b py-2 text-sm">
+      <span v-if="progressSync.unsynced.value">进度未同步 <button type="button" class="underline" @click="progressSync.retry">重试同步</button></span>
+      <span v-if="notesFailed">划线加载失败 <button type="button" class="underline" @click="loadHighlights">重新加载划线</button></span>
+    </div>
+    <section class="reader-stage relative min-h-0 flex-1">
+      <div ref="viewer" class="absolute inset-y-0 left-1/2 w-(--page-width) -translate-x-1/2" aria-label="EPUB 阅读区域" />
 
       <div v-if="loading" class="absolute inset-0 z-20 grid place-items-center" :style="{ backgroundColor }" role="status">
         <div class="text-center">
@@ -401,16 +467,18 @@ function retry(): void {
               type="button"
               class="focus-ring rounded px-5 py-2.5 text-sm"
               :class="theme === 'night' ? 'bg-[#E8E4DB] text-[#18181B]' : 'bg-[#1A1918] text-white'"
-              @click="retry"
+              @click="progressFailed ? openReader() : retry()"
             >
               重试
             </button>
-            <RouterLink
-              to="/books"
+            <button v-if="progressFailed" type="button" class="focus-ring text-sm underline" @click="openReader(true)">从头打开</button>
+            <button
+              type="button"
+              @click="exitReader"
               class="focus-ring rounded border border-[#D8D4CC] px-5 py-2.5 text-sm text-[#5F5C56] hover:border-[#1A1918]"
             >
-              返回书架
-            </RouterLink>
+              {{ backLabel }}
+            </button>
           </div>
         </div>
       </div>
@@ -418,7 +486,7 @@ function retry(): void {
       <button
         v-if="!loading && !errorMessage"
         type="button"
-        class="focus-ring absolute inset-y-0 left-0 z-10 grid w-[15%] place-items-center text-[#8C8881] opacity-0 transition hover:opacity-100 focus:opacity-100"
+        class="focus-ring absolute inset-y-0 left-0 z-10 grid w-(--turn-width) place-items-center text-[#8C8881] opacity-0 transition hover:opacity-100 focus:opacity-100"
         aria-label="上一页"
         @click="previousPage"
       >
@@ -427,7 +495,7 @@ function retry(): void {
       <button
         v-if="!loading && !errorMessage"
         type="button"
-        class="focus-ring absolute inset-y-0 right-0 z-10 grid w-[15%] place-items-center text-[#8C8881] opacity-0 transition hover:opacity-100 focus:opacity-100"
+        class="focus-ring absolute inset-y-0 right-0 z-10 grid w-(--turn-width) place-items-center text-[#8C8881] opacity-0 transition hover:opacity-100 focus:opacity-100"
         aria-label="下一页"
         @click="nextPage"
       >
@@ -531,3 +599,11 @@ function retry(): void {
     />
   </main>
 </template>
+
+<style scoped>
+.reader-stage {
+  --page-width: min(70%, 860px);
+  /* Include the side gutter and the outer 3% padding of the EPUB page. */
+  --turn-width: calc((100% - var(--page-width)) / 2 + var(--page-width) * 0.03);
+}
+</style>

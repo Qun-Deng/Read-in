@@ -110,7 +110,7 @@ const PAGED_EPUB = buildStoredZip(entries.map(({ name, content }) => {
   return { name, content }
 }))
 
-async function openChapter(page: Page, status = 'READY', openDrawer = true, epub = TEST_EPUB, gapDays?: number) {
+async function mockChapter(page: Page, status: string, epub: Buffer, gapDays?: number) {
   await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
   await page.route('**/api/auth/me', route => route.fulfill({
     json: { code: 200, data: { userId: 7, username: 'reader' } },
@@ -138,6 +138,10 @@ async function openChapter(page: Page, status = 'READY', openDrawer = true, epub
     }
     return route.fulfill({ json: { code: 200, data: responses[path] ?? null } })
   })
+}
+
+async function openChapter(page: Page, status = 'READY', openDrawer = true, epub = TEST_EPUB, gapDays?: number) {
+  await mockChapter(page, status, epub, gapDays)
   await page.goto(gapDays === undefined ? '/read/7?spine=2' : '/read/7')
   if (!openDrawer) return
   await page.getByRole('button', { name: '伴读助手' }).click({ timeout: 12000 })
@@ -310,6 +314,69 @@ test('linked reading asks permission, keeps the pair and only saves a confirmed 
   await expect(drawer).not.toContainText('守夜人')
 })
 
+test('refuses to overwrite a position when progress could not be loaded', async ({ page }) => {
+  await openChapter(page, 'READY', false)
+  let writes = 0
+  await page.route('**/api/books/7/progress', route => {
+    if (route.request().method() === 'PUT') writes++
+    return route.fulfill({ status: 503, json: { code: 503, message: 'unavailable' } })
+  })
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText('无法读取上次的阅读位置')
+  await page.getByRole('button', { name: '从头打开' }).click()
+  await expect(page.frameLocator('iframe').first().locator('h1')).toHaveText('序')
+  await page.getByRole('button', { name: '返回书架' }).click()
+  await expect(page).toHaveURL(/\/books$/)
+  expect(writes).toBe(0)
+})
+
+test('loads highlights beyond the first hundred and retries a failed second page', async ({ page }) => {
+  await openChapter(page, 'READY', false, PAGED_EPUB)
+  let fail = true
+  await page.route('**/api/books/7/notes?*', route => {
+    const part = Number(new URL(route.request().url()).searchParams.get('page'))
+    if (fail && part === 2) {
+      fail = false
+      return route.fulfill({ status: 503 })
+    }
+    const records = Array.from({ length: part === 1 ? 100 : 1 }, (_, i) => {
+      const id = (part - 1) * 100 + i + 1
+      return {
+        id, bookId: 7, color: 'YELLOW', quoteText: '原文第' + id + '处',
+        cfiRange: 'epubcfi(/6/2!/4/' + (id + 1) * 2 + '/1,:0,:1)',
+        createdAt: '2026-12-01T12:00:00Z', updatedAt: '2026-12-01T12:00:00Z',
+      }
+    })
+    return route.fulfill({ json: { code: 200, data: { records, total: 101, pages: 2, page: part, size: 100 } } })
+  })
+  await page.reload()
+  await page.getByRole('button', { name: '重新加载划线' }).click()
+  await expect(page.getByText('划线加载失败')).toHaveCount(0)
+  await page.getByRole('button', { name: '目录', exact: true }).click()
+  await page.getByRole('tab', { name: '划线笔记 (101)' }).click()
+  await expect(page.getByText('原文第101处')).toBeAttached()
+})
+
+test('home recap uses the restored page exactly once, including across reload', async ({ page }) => {
+  const { requests, install } = mockBrief(page)
+  await install()
+  await mockChapter(page, 'READY', TEST_EPUB, 4)
+  await page.route('**/api/home**', route => route.fulfill({ json: { code: 200, data: {
+    continueReading: [{ bookId: 7, title: '窗边的时间', status: 'READING', progressPercent: 47, spineIndex: 2,
+      parseStatus: 'READY', lastReadAt: new Date(Date.now() - 4 * 86_400_000).toISOString() }],
+    counts: { books: 1 }, rhythm: { todaySeconds: 0, weekSeconds: 0 }, recentNotes: [], topConcepts: [],
+  } } }))
+  await page.route('**/api/plans/active', route => route.fulfill({ json: { code: 200, data: null } }))
+  await page.goto('/')
+  await page.getByRole('button', { name: '回顾前文' }).click()
+  await expect(page.getByTestId('reading-brief')).toContainText('清晨')
+  expect(requests).toEqual([expect.objectContaining({ intentHint: 'RESUME_READING' })])
+  expect(await page.evaluate(() => localStorage.getItem('readin.progress.7.7'))).toBeNull()
+  await page.reload()
+  await expect(page.getByRole('button', { name: '回顾前文' })).toBeVisible()
+  expect(requests).toHaveLength(1)
+})
+
 test('dismissed resume suggestions never generate an answer', async ({ page }) => {
   const { requests, install } = mockBrief(page)
   await install()
@@ -363,6 +430,19 @@ test('advances the book page on every page turn and re-estimates it with the fon
   await page.reload()
   await expect(progress).toHaveText(/^第 \d+ \/ \d+ 页 · [\d.]+%$/)
   await expect(progress).toHaveText(new RegExp(`· ${before.percent}%$`))
+})
+
+test('turns pages from both expanded side margins', async ({ page }) => {
+  await openChapter(page, 'READY', false, PAGED_EPUB)
+  const progress = page.getByLabel('阅读进度')
+  await expect(progress).toHaveText(/^第 /)
+  const before = parseProgress(await progress.innerText()).page
+  const viewer = (await page.getByLabel('EPUB 阅读区域').boundingBox())!
+  const y = viewer.y + viewer.height / 2
+  await page.mouse.click(viewer.x + viewer.width * 0.98, y)
+  await expect.poll(async () => parseProgress(await progress.innerText()).page).toBe(before + 1)
+  await page.mouse.click(viewer.x + viewer.width * 0.02, y)
+  await expect.poll(async () => parseProgress(await progress.innerText()).page).toBe(before)
 })
 
 test('resizing mid-chapter does not save a new reading position', async ({ page }) => {
