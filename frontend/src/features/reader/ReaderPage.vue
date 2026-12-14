@@ -220,6 +220,8 @@ function handleAskSelection(request: SelectionAskRequest): void {
 }
 
 function closeCompanion(): void {
+  sourcePreview.value = null
+  origin = null
   companionOpen.value = false
   brief.value = null
   pendingSelectionAsk.value = null
@@ -227,7 +229,7 @@ function closeCompanion(): void {
 
 function openRecap(): void {
   if (!resumeDays.value || !location.value || parseStatus.value !== 'READY') return
-  brief.value = { kind: 'resume', days: resumeDays.value, beforePage: location.value.beforePageExcerpt,
+  brief.value = { kind: 'resume', days: resumeDays.value, beforePage: engine?.excerptBeforePage(),
     chapter: location.value.chapterTitle || '此前读到的地方' }
   openCompanion()
 }
@@ -258,7 +260,7 @@ async function returnFromSource(): Promise<void> {
     origin = null
     sourcePreview.value = null
   } catch {
-    sourcePreview.value = { busy: false, label: '返回失败，请重试' }
+    sourcePreview.value = { busy: false, returnFailed: true, label: '返回失败，请重试' }
   }
 }
 

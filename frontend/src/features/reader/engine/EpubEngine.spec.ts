@@ -88,7 +88,11 @@ describe('EpubEngine.open', () => {
     const range = doc.createRange()
     range.setStart(doc.body.firstChild!, '已经读完这里。'.length)
     range.collapse(true)
-    const contents = { document: doc, sectionIndex: 1, range: (cfi: string) => cfi === 'end' ? range : null }
+    const atStart = range.cloneRange()
+    atStart.setStart(doc.body.firstChild!, 4)
+    atStart.collapse(true)
+    const contents = { document: doc, sectionIndex: 1,
+      range: (cfi: string) => cfi === 'end' ? range : cfi === 'start' ? atStart : null }
     rendition.getContents.mockReturnValue([contents])
     const engine = new EpubEngine()
     const events: RelocateEvent[] = []
@@ -97,6 +101,7 @@ describe('EpubEngine.open', () => {
     const start = { cfi: 'start', index: 1, href: 'chapter-2.xhtml', displayed: { page: 1, total: 2 } }
     listeners.get('relocated')?.({ start, end: { cfi: 'end', index: 1 } })
     expect(events.at(-1)?.pageAnchorExcerpt).toBe('已经读完这里。')
+    expect(engine.excerptBeforePage()).toBe('已经读完')
     listeners.get('relocated')?.({ start, end: { cfi: 'missing', index: 1 } })
     expect(events.at(-1)?.pageAnchorExcerpt).toBeUndefined()
     engine.destroy()

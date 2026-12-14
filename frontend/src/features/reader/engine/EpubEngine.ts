@@ -51,7 +51,6 @@ export interface RelocateEvent {
   chapterTitle: string
   chapterFraction?: number
   pageAnchorExcerpt?: string
-  beforePageExcerpt?: string
 }
 
 export interface TocItem {
@@ -204,6 +203,12 @@ export class EpubEngine {
     } catch {
       return null
     }
+  }
+
+  // Only a reader who asks for a recap needs the text before the page, not its visible end.
+  excerptBeforePage(): string | undefined {
+    const here = this.lastLocation
+    return here ? this.extractPageAnchorExcerpt(here.cfi, here.spineIndex - 1, true) : undefined
   }
 
   getToc(): TocItem[] {
@@ -529,7 +534,6 @@ export class EpubEngine {
     this.cancelReflow()
     const end = location.end?.index === location.start.index ? location.end.cfi : undefined
     const pageAnchorExcerpt = this.extractPageAnchorExcerpt(end || cfi, location.start.index)
-    const beforePageExcerpt = this.extractPageAnchorExcerpt(cfi, location.start.index)
     this.publishLocation({
       cfi,
       spineIndex: location.start.index + 1,
@@ -537,7 +541,6 @@ export class EpubEngine {
       percentage: Math.min(100, Math.max(0, Math.round(percentage * 100) / 100)),
       ...chapter,
       ...(pageAnchorExcerpt ? { pageAnchorExcerpt } : {}),
-      ...(beforePageExcerpt ? { beforePageExcerpt } : {}),
     })
   }
 
@@ -569,7 +572,7 @@ export class EpubEngine {
     for (const callback of this.selectCallbacks) callback(event)
   }
 
-  private extractPageAnchorExcerpt(endCfi: string, index: number): string | undefined {
+  private extractPageAnchorExcerpt(cfi: string, index: number, before = false): string | undefined {
     try {
       const contentsList = (this.rendition?.getContents() as unknown as Contents[] | undefined) ?? []
       if (!Array.isArray(contentsList) || contentsList.length === 0) return undefined
@@ -577,11 +580,12 @@ export class EpubEngine {
         try {
           const doc = contents.document
           if (!doc?.body || contents.sectionIndex !== index) continue
-          const range = contents.range(endCfi)
+          const range = contents.range(cfi)
           if (range) {
             const prefix = doc.createRange()
             prefix.selectNodeContents(doc.body)
-            prefix.setEnd(range.endContainer, range.endOffset)
+            if (before) prefix.setEnd(range.startContainer, range.startOffset)
+            else prefix.setEnd(range.endContainer, range.endOffset)
             const normalized = prefix.toString().replace(/\s+/g, ' ').trim().slice(-220)
             if (normalized) return normalized
           }

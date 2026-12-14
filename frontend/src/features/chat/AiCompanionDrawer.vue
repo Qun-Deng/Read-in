@@ -44,7 +44,7 @@ const position = computed(() => props.brief && !props.preview
   ? briefPosition(props.brief, viewport.value.width, viewport.value.height) : undefined)
 
 function dismiss() {
-  if (!props.preview) emit('close')
+  if (!props.preview || props.preview.returnFailed) emit('close')
   else if (!props.preview.busy) emit('return')
 }
 async function expand() {
@@ -83,10 +83,11 @@ onBeforeUnmount(() => {
     @click.self="dismiss"
   >
     <button v-if="preview" type="button" class="focus-ring flex w-full items-center gap-3 px-4 py-3 text-sm"
-      :disabled="preview.busy" @click="dismiss">
+      :disabled="preview.busy" @click="emit('return')">
       <ArrowLeft :size="16" class="shrink-0" /><span class="shrink-0">返回阅读位置</span>
       <span class="min-w-0 truncate border-l border-current/20 pl-3 text-xs opacity-70">{{ preview.label }}</span>
     </button>
+    <button v-if="preview?.returnFailed" type="button" class="focus-ring w-full pb-3 text-xs" @click="emit('close')">留在此处</button>
     <div v-show="!preview" class="flex min-h-0 flex-col" :class="brief ? 'max-h-[inherit]' : 'h-full'">
       <header v-if="!brief" class="flex shrink-0 items-center justify-between gap-3 border-b border-[#E5E2DC] px-5 py-4">
         <div class="min-w-0">

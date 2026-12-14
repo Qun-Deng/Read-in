@@ -9,6 +9,7 @@ export type ReadingBrief =
 export interface SourcePreview {
   label: string
   busy: boolean
+  returnFailed?: boolean
 }
 
 export function savedScope(bookId: number): BookDrawerScopeLevel {
