@@ -68,6 +68,12 @@ chat:
   stream:
     timeout-ms: 5000
 
+# Exercise recovery explicitly in integration tests, not from cached contexts after
+# their per-class Testcontainers database has stopped.
+readingagent:
+  recovery:
+    initial-delay-ms: 86400000
+
 graph:
   backfill:
     enabled: false
