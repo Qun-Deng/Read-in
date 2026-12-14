@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 
-/** Everything the 仪表盘 shows in one round trip. Lists are short and newest first. */
+/** Everything the reading desk shows in one round trip. Lists are short and newest first. */
 public record HomeVO(
         List<ContinueBook> continueReading,
         Rhythm rhythm,
@@ -12,11 +12,17 @@ public record HomeVO(
         List<RecentNote> recentNotes,
         RecentReflection latestReflection,
         List<ConceptGlance> topConcepts,
-        long linksThisWeek) {
+        long linksThisWeek,
+        FinishedBook lastFinished,
+        BookPair latestPair) {
+
+    public record FinishedBook(Long bookId, String title) {}
+    public record BookPair(String sourceTitle, String targetTitle) {}
 
     /** progressPercent is null for a book never opened; lastReadAt likewise. */
     public record ContinueBook(Long bookId, String title, String author, String status,
-                               BigDecimal progressPercent, OffsetDateTime lastReadAt) {
+                               BigDecimal progressPercent, OffsetDateTime lastReadAt,
+                               Integer spineIndex, String chapterTitle, String parseStatus) {
     }
 
     /** Seconds read today and over the last seven local days; streak counts days up to today or yesterday. */
