@@ -195,6 +195,22 @@ class PlanReadToolsIntegrationTest {
     }
 
     @Test
+    void planSelectionIsAppliedBeforeTheOutlineLimit() {
+        long user = seedUser("selection");
+        long chosen = seedBook(user, "Selected");
+        for (int i = 0; i < 11; i++) seedBook(user, "Later " + i);
+        jdbc.update("UPDATE books SET reading_status = 'UNREAD' WHERE user_id = ?", user);
+        long reading = seedBook(user, "Reading");
+        UserContext.setUserId(user);
+        var result = outlineTool.execute(new PlanBookOutlineTool.Query(2, 10, List.of(chosen)));
+        assertThat(result.books()).extracting(PlanBookOutlineTool.BookOutline::bookId)
+                .containsExactly(reading, chosen);
+        assertThat(result.booksTruncated()).isFalse();
+        assertThat(outlineTool.execute(new PlanBookOutlineTool.Query(1, 10, List.of(chosen)))
+                .booksTruncated()).isTrue();
+    }
+
+    @Test
     void emptyUsersReceiveEmptySnapshotsWithoutFallbackData() {
         long user = seedUser("empty");
         LocalDate asOf = LocalDate.of(2026, 12, 7);

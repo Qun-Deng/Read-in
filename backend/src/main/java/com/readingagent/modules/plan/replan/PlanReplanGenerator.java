@@ -145,9 +145,6 @@ public class PlanReplanGenerator {
 
         PlanProfileTool.Snapshot profile = budget.call(
                 profileTool, new PlanProfileTool.Query(20));
-        PlanBookOutlineTool.Snapshot outline = budget.call(
-                outlineTool, new PlanBookOutlineTool.Query(bookLimit, chaptersPerBook));
-
         List<ReadingPlanItem> planItems = store.items(basePlan.id());
         if (planItems.stream().anyMatch(item -> item.bookId() == null)) {
             throw new BusinessException(
@@ -156,6 +153,11 @@ public class PlanReplanGenerator {
         Set<Long> selectedBookIds = planItems.stream()
                 .map(ReadingPlanItem::bookId)
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        PlanBookOutlineTool.Snapshot outline = budget.call(
+                outlineTool, new PlanBookOutlineTool.Query(bookLimit, chaptersPerBook, List.copyOf(selectedBookIds)));
+        if (outline.booksTruncated()) {
+            throw new BusinessException(409, "在读与原计划书籍合计不能超过 " + bookLimit + " 本");
+        }
         List<PlanBookOutlineTool.BookOutline> candidates =
                 validator.eligibleBooks(selectedBookIds, outline);
         if (candidates.isEmpty()) {

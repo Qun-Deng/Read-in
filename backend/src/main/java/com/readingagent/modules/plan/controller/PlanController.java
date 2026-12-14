@@ -8,6 +8,7 @@ import com.readingagent.modules.plan.model.vo.ReadingPlanVO;
 import com.readingagent.modules.plan.replan.PlanReplanService;
 import com.readingagent.modules.plan.service.PlanProposalService;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -20,10 +21,18 @@ import org.springframework.web.bind.annotation.RestController;
 public class PlanController {
     private final PlanProposalService plans;
     private final PlanReplanService replans;
+    private final int bookLimit;
 
-    public PlanController(PlanProposalService plans, PlanReplanService replans) {
+    public PlanController(PlanProposalService plans, PlanReplanService replans,
+                          @Value("${plan.agent.book-limit:10}") int bookLimit) {
         this.plans = plans;
         this.replans = replans;
+        this.bookLimit = bookLimit;
+    }
+
+    @GetMapping("/book-limit")
+    public Result<Integer> bookLimit() {
+        return Result.success(bookLimit);
     }
 
     @PostMapping("/proposals")

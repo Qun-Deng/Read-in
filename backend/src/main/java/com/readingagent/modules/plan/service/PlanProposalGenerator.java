@@ -65,7 +65,15 @@ public class PlanProposalGenerator {
         PlanReadingBehaviorTool.Snapshot behavior = budget.call(
                 behaviorTool, new PlanReadingBehaviorTool.Query(java.time.LocalDate.now(), 28));
         PlanBookOutlineTool.Snapshot outline = budget.call(
-                outlineTool, new PlanBookOutlineTool.Query(bookLimit, chaptersPerBook));
+                outlineTool, new PlanBookOutlineTool.Query(bookLimit, chaptersPerBook, input.selectedBookIds()));
+        if (outline.booksTruncated()) {
+            throw new BusinessException(409, "在读与手选书籍合计不能超过 " + bookLimit + " 本");
+        }
+        for (var book : outline.books()) {
+            if ("READING".equals(book.readingStatus()) && !"READY".equals(book.parseStatus())) {
+                throw new BusinessException(409, "《" + book.title() + "》尚未解析完成，暂时不能生成计划");
+            }
+        }
 
         List<PlanBookOutlineTool.BookOutline> candidates =
                 validator.eligibleBooks(input, outline);

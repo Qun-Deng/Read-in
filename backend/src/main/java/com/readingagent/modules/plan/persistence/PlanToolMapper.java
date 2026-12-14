@@ -62,6 +62,7 @@ public interface PlanToolMapper {
             @Param("endDate") LocalDate endDate);
 
     @Select("""
+            <script>
             SELECT b.id, b.title, b.reading_status,
                    rp.progress_percent, rp.spine_index, pj.status AS parse_status
             FROM books b
@@ -70,6 +71,14 @@ public interface PlanToolMapper {
             LEFT JOIN parse_jobs pj
               ON pj.book_id = b.id AND pj.user_id = b.user_id
             WHERE b.user_id = #{userId}
+            <if test="selected != null">
+              AND (b.reading_status = 'READING'
+                <if test="!selected.isEmpty()">
+                  OR (b.reading_status = 'UNREAD' AND b.id IN
+                    <foreach collection="selected" item="id" open="(" separator="," close=")">#{id}</foreach>)
+                </if>
+              )
+            </if>
             ORDER BY CASE b.reading_status
                          WHEN 'READING' THEN 0
                          WHEN 'UNREAD' THEN 1
@@ -77,9 +86,11 @@ public interface PlanToolMapper {
                      END,
                      b.updated_at DESC, b.id DESC
             LIMIT #{limit}
+            </script>
             """)
     List<BookOutlineRow> bookOutlines(
-            @Param("userId") Long userId, @Param("limit") int limit);
+            @Param("userId") Long userId, @Param("limit") int limit,
+            @Param("selected") List<Long> selected);
 
     @Select("""
             <script>
