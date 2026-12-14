@@ -45,11 +45,25 @@ export interface McpServerStatus {
 
 export interface ReadingAgentRequest {
   replyTo?: string
+  readingLink?: ReadingLink
   sessionId?: number
   requestId: string
   question: string
   intentHint?: string
   scope: ReadingScope
+}
+
+export interface ReadingLink {
+  step: 'DISCOVER' | 'COMPARE' | 'DRAFT'
+  originRequestId: string
+  sourceBookId: number
+  targetBookId?: number
+  allowShelf: boolean
+  useHighlights: boolean
+}
+
+export function closeReadingLink(sessionId: number) {
+  return apiRequest<boolean>({ method: 'POST', url: `/agent/links/${sessionId}/close` })
 }
 
 export type AgentActionType = 'PLAN_PROPOSAL' | 'SAVE_ANNOTATION' | 'DRAFT_REFLECTION' | 'GRAPH_LINK' | string
@@ -69,7 +83,8 @@ export interface ReadingAgentMeta {
 }
 
 export interface ReadingAgentContextEvent {
-  task?: 'LEGACY' | 'EXPLAIN_SELECTION' | 'ENTITY_RECALL' | 'CROSS_BOOK_COMPARE' | 'DIRECT_STATS' | 'HISTORY_UNAVAILABLE' | 'RESUME_READING'
+  task?: 'LEGACY' | 'EXPLAIN_SELECTION' | 'ENTITY_RECALL' | 'CROSS_BOOK_COMPARE' | 'DIRECT_STATS' | 'HISTORY_UNAVAILABLE' | 'RESUME_READING' | 'LINKED_READING'
+  linkStep?: ReadingLink['step']
   comparisonOutcome?: 'COMPLETE' | 'PARTIAL' | 'CLARIFY' | 'ABSTAIN'
   entityOutcome?: 'EXACT' | 'CANDIDATE' | 'MENTION' | 'CLARIFY' | 'NO_POSITION' | 'EMPTY' | 'UNAVAILABLE'
   scopeLevel: ScopeLevel

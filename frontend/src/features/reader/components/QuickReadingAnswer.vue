@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ArrowUpRight, BookOpen, History, LoaderCircle, MessageCircle, Quote, ShieldCheck, X } from 'lucide-vue-next'
+import { ArrowUpRight, BookOpen, History, Library, LoaderCircle, MessageCircle, Quote, ShieldCheck, X } from 'lucide-vue-next'
 import type { ReadingAgentDone } from '@/features/agent/agentApi'
 import type { AssistantCitation } from '@/features/assistant/assistantApi'
 import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
@@ -17,6 +17,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   expand: []
+  link: []
   retry: []
   preview: [source: AssistantCitation]
 }>()
@@ -73,8 +74,13 @@ function previewLabel(label: string) {
     </div>
     <footer class="flex shrink-0 items-center justify-between gap-2 border-t border-current/10 px-5 py-3">
       <span class="inline-flex items-center gap-1 text-xs opacity-75"><ShieldCheck :size="14" />已读防剧透</span>
-      <button v-if="answer" type="button" class="focus-ring inline-flex items-center gap-2 rounded bg-[var(--ink)] px-3 py-2 text-xs text-[var(--paper)]"
-        @click="emit('expand')"><MessageCircle :size="14" />继续追问</button>
+      <div v-if="answer" class="flex flex-wrap items-center justify-end gap-2">
+        <button v-if="sources.some(c => c.type === 'PASSAGE') || (brief.kind === 'explain' && title.length >= 2 && title.length <= 150)" type="button"
+          class="focus-ring inline-flex items-center gap-1 py-2 text-xs text-[var(--accent)]"
+          @click="emit('link')"><Library :size="14" />跨书联想</button>
+        <button type="button" class="focus-ring inline-flex items-center gap-2 rounded bg-[var(--ink)] px-3 py-2 text-xs text-[var(--paper)]"
+          @click="emit('expand')"><MessageCircle :size="14" />继续追问</button>
+      </div>
       <button v-else class="focus-ring py-2 text-xs" type="button" @click="emit('close')">{{ error ? '返回阅读' : '停止生成' }}</button>
     </footer>
   </div>
