@@ -497,6 +497,160 @@ class ReadingAgentStreamIntegrationTest {
         assertThat(prompts.toString()).contains("同块未读标记", "同章未读标记", "同章未读批注");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void linkedReadingUsesOnlyApprovedMaterialAndSavesOneConfirmedDraft(boolean cancelFirst) throws Exception {
+        var login = registerReader();
+        String token = login.path("token").asText();
+        long user = login.path("userId").asLong();
+        var books = new AgentCorpus(jdbc, json).seed(user);
+        long a = books.get("A"), b = books.get("B");
+        var sourceId = UUID.randomUUID();
+        var req = new ReadingAgentRequest(null, sourceId, "林舟是谁？", "WHO_IS_THIS",
+                new ReadingScope(ScopeLevel.READ_SO_FAR, a, 2, true, null, "读者小满在书上写道", null, null, null));
+        var scope = engine.resolveScope(user, req, ZoneOffset.UTC);
+        var turn = store.startTurn(scope, req);
+        long chunk = jdbc.queryForObject("SELECT id FROM book_chunks WHERE book_id=? AND chunk_index=0", Long.class, a);
+        var origin = new EvidenceRegistry().registerPassage(chunk, a, "夜间图书馆", "夜间的书架", "管理员林舟说", 1, 0, "BODY");
+        store.complete(user, turn, "林舟是管理员 [C1]", List.of(origin.item()), List.of());
+        jdbc.update("UPDATE books SET reading_status='READING' WHERE id=?", b);
+        jdbc.update("UPDATE reading_notes SET quote='管理员林舟',content='私密评论不发给模型' WHERE book_id=?", a);
+        float[] vector = new float[1536];
+        vector[0] = 1;
+        when(embeddingClient.modelName()).thenReturn(MODEL);
+        when(embeddingClient.embed(any())).thenReturn(List.of(vector));
+        var discovery = new HashMap<String, Object>();
+        discovery.put("question", "其他书里有类似的观点吗？");
+        discovery.put("requestId", UUID.randomUUID());
+        discovery.put("scope", Map.of("level", "LIBRARY"));
+        var link = new HashMap<String, Object>();
+        link.put("sourceBookId", a);
+        link.put("originRequestId", sourceId);
+        link.put("step", "DISCOVER");
+        discovery.put("readingLink", link);
+        assertThat(performSse(token, discovery)).contains("event:error", "400");
+        link.put("allowShelf", true);
+        link.put("sourceBookId", b);
+        assertThat(performSse(token, discovery)).contains("event:error", "409");
+        link.put("sourceBookId", a);
+        discovery.put("scope", Map.of("level", "READ_SO_FAR", "bookId", a, "spineIndex", 2));
+        assertThat(performSse(token, discovery)).contains("event:error", "400");
+        discovery.put("scope", Map.of("level", "LIBRARY"));
+        verify(chatModel, times(0)).call(any(Prompt.class));
+        verify(chatModel, times(0)).stream(any(Prompt.class));
+        var prompts = new java.util.ArrayList<String>();
+        when(chatModel.call(any(Prompt.class))).thenAnswer(inv -> {
+            String input = inv.<Prompt>getArgument(0).getUserMessage().getText();
+            prompts.add(input);
+            var payload = json.readTree(input);
+            String result;
+            if (payload.has("candidates")) {
+                var candidates = payload.get("candidates");
+                int selected = -1;
+                for (int i=0; i<candidates.size(); i++) {
+                    if (candidates.get(i).asText().contains("阅读节奏")) selected = i;
+                }
+                result = """
+                        {"matches":[{"index":0,"quote":"伪造的引文","reason":"无效"},
+                          {"index":%d,"quote":"真正有效的阅读节奏，往往来自重复。","reason":"关于如何阅读"}]}
+                        """.formatted(selected);
+            } else if (payload.has("first")) {
+                result = "{\"common\":\"阅读的过程\",\"difference\":\"角度不同\"}";
+            } else {
+                result = "{\"topic\":\"阅读节奏\"}";
+            }
+            return new ChatResponse(List.of(new Generation(new AssistantMessage(result))));
+        });
+        String first = performSse(token, discovery);
+        assertThat(first).contains("event:done", "LINKED_READING", "管理员林舟说", "真正有效的阅读节奏")
+                .doesNotContain("伪造的引文", "紫色邮票", "私密评论");
+        assertThat(prompts).hasSize(2).allSatisfy(input -> assertThat(input).contains("管理员林舟说")
+                .doesNotContain("书架并不替我们", "银色钥匙", "紫色邮票", "私密评论"));
+        var firstDone = doneEvent(first);
+        long session = firstDone.required("sessionId").asLong();
+        assertThat(session).isNotEqualTo(turn.sessionId());
+        var next = new HashMap<>(discovery);
+        next.put("sessionId", session);
+        next.put("replyTo", discovery.get("requestId"));
+        next.put("requestId", UUID.randomUUID());
+        next.put("question", "结合我的划线比较一下");
+        link.put("step", "COMPARE");
+        link.put("useHighlights", true);
+        link.put("targetBookId", 999999);
+        assertThat(performSse(token, next)).contains("event:error", "409");
+        link.put("targetBookId", b);
+        String comparison = performSse(token, next);
+        assertThat(comparison).contains("相似处", "角度不同", "[C1]", "[C2]", "[N1]").doesNotContain("私密评论");
+        assertThat(prompts.getLast()).contains("管理员林舟", "真正有效的阅读节奏").doesNotContain("私密评论");
+        var draft = new HashMap<>(next);
+        draft.put("requestId", UUID.randomUUID());
+        draft.put("question", "整理成札记");
+        link.put("step", "DRAFT");
+        assertThat(performSse(token, draft)).contains("event:error", "409");
+        draft.put("replyTo", next.get("requestId"));
+        String answer = performSse(token, draft);
+        assertThat(answer).contains("DRAFT_REFLECTION", "角度不同");
+        assertThat(performSse(token, draft)).contains("DRAFT_REFLECTION");
+        assertThat(prompts).hasSize(3);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM reading_reflections WHERE user_id=?", Integer.class, user)).isZero();
+        var action = doneEvent(answer).required("actions").get(0);
+        var confirm = Map.of("type","DRAFT_REFLECTION","payload",action.required("payload"),
+                "requestId",draft.get("requestId"),"actionIndex",0);
+        if (cancelFirst) {
+            mvc.perform(post("/api/agent/links/{id}/close", session).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isOk());
+            mvc.perform(post("/api/agent/proposals/confirm").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(confirm)))
+                    .andExpect(status().isConflict());
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM reading_reflections WHERE user_id=?", Integer.class, user)).isZero();
+            return;
+        }
+        for (int i=0; i<2; i++) {
+            mvc.perform(post("/api/agent/proposals/confirm").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(confirm)))
+                    .andExpect(status().isOk());
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM reading_reflections WHERE user_id=? AND book_id=?",
+                Integer.class, user, a)).isOne();
+        mvc.perform(post("/api/agent/links/{id}/close", session).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk());
+        assertThat(performSse(token, draft)).contains("event:error", "409").doesNotContain("DRAFT_REFLECTION");
+        assertThat(store.history(scope, turn.sessionId(), Long.MAX_VALUE, 6)).extracting(HistoryMessage::content)
+                .containsExactly("林舟是谁？", "林舟是管理员 [C1]");
+    }
+
+    private JsonNode doneEvent(String body) throws Exception {
+        return json.readTree(body.split("event:done\\s+data:")[1].split("\\R")[0]);
+    }
+
+    @Test
+    void unreferencedSelectionMustMatchTheVisiblePrefixAndAnEmptyShelfSkipsModels() throws Exception {
+        var login = registerReader();
+        String token = login.path("token").asText();
+        long user = login.path("userId").asLong();
+        var books = new AgentCorpus(jdbc, json).seed(user);
+        UUID origin = UUID.randomUUID();
+        String quote = "读者小满在书上写道";
+        var input = new ReadingScope(ScopeLevel.SELECTION, books.get("A"), 2, true, null, quote, null,
+                new com.readingagent.modules.readingagent.model.SelectionAnchor(quote, null, null, null), null);
+        var request = new ReadingAgentRequest(null, origin, "解释一下", "EXPLAIN_SELECTION", input);
+        var turn = store.startTurn(engine.resolveScope(user, request, ZoneOffset.UTC), request);
+        store.complete(user, turn, "只是解释，不是原文", List.of(), List.of());
+        var link = Map.of("sourceBookId", books.get("A"), "step", "DISCOVER", "originRequestId", origin, "allowShelf", true);
+        var body = new HashMap<String, Object>(Map.of("requestId", UUID.randomUUID(), "question", "类似观点",
+                "scope", Map.of("level", "LIBRARY"), "readingLink", link));
+        assertThat(performSse(token, body)).contains("没有另一本已读");
+        jdbc.update("UPDATE chat_messages SET selection_quote='银色钥匙' WHERE id=?", turn.questionId());
+        body.put("requestId", UUID.randomUUID());
+        assertThat(performSse(token, body)).contains("无法在已读正文中核对").doesNotContain("银色钥匙");
+        jdbc.update("UPDATE chat_messages SET updated_at=now()-interval '1 hour' WHERE id=?", turn.answerId());
+        body.put("requestId", UUID.randomUUID());
+        assertThat(performSse(token, body)).contains("event:error", "409");
+        verify(chatModel, times(0)).call(any(Prompt.class));
+        verify(chatModel, times(0)).stream(any(Prompt.class));
+        verify(embeddingClient, times(0)).embed(any());
+    }
+
     @Test
     void recapUsesOnlyVisibleBodyAndVerifiedEarlierHighlightsWithNoHistoryOrPlanning() throws Exception {
         var login = registerReader();

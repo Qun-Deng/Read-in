@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 /** High-confidence shortcuts only. A hint never changes the server-resolved scope. */
 @Component
 public class TaskRouter {
-    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL, CROSS_BOOK_COMPARE, DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING }
+    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL, CROSS_BOOK_COMPARE, DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING, LINKED_READING }
 
     public record Decision(Task task, String subject) {
         Decision(Task task) { this(task, null); }
@@ -52,6 +52,10 @@ public class TaskRouter {
     }
 
     public Decision route(ResolvedScope scope, ReadingAgentRequest request, boolean hasHistory) {
+        if (request.readingLink() != null) {
+            request.readingLink().validate(request, scope);
+            return new Decision(Task.LINKED_READING);
+        }
         String question = request.question().strip();
         String hint = request.intentHint() == null ? "" : request.intentHint().strip();
         boolean plain = hint.isEmpty() || "SELECTION_QA".equals(hint);

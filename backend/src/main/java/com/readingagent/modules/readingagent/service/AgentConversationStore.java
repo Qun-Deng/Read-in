@@ -10,6 +10,7 @@ import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
 import com.readingagent.modules.readingagent.model.AgentActionProposal;
 import com.readingagent.modules.readingagent.model.ComparisonClarification;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
+import com.readingagent.modules.readingagent.model.ReadingLink;
 import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
@@ -52,6 +53,8 @@ public class AgentConversationStore {
         Long sessionId = request.sessionId();
         String question = request.question().strip();
         String expectedSessionScope = scope.level() == ScopeLevel.LIBRARY ? "LIBRARY" : "BOOK";
+        var link = request.readingLink();
+        if (link != null) link.validate(request, scope);
 
         // Serialize only the short create-or-replay transaction, never a model invocation.
         Boolean claimed = jdbc.queryForObject("SELECT pg_try_advisory_xact_lock(hashtextextended(?, ?))",
@@ -63,8 +66,9 @@ public class AgentConversationStore {
         String fingerprintInput = toJson(new Object[] {question, request.intentHint(), request.effectiveScope(),
                 scope.maxChunkIndex(), scope.zoneId().getId()});
         if (request.replyTo() != null) fingerprintInput += ":" + request.replyTo();
+        if (link != null) fingerprintInput += ":" + toJson(link);
         List<Turn> existing = jdbc.query("""
-                SELECT q.session_id, q.id AS question_id, s.scope AS session_scope,
+                SELECT q.session_id, q.id AS question_id, s.scope AS session_scope, s.reading_link_closed,
                        a.id AS answer_id, a.status, a.content, a.actions::text AS actions,
                        a.agent_usage, a.agent_clarification,
                        q.agent_request_hash = sha256(convert_to(?, 'UTF8')) AS matches_request
@@ -74,6 +78,10 @@ public class AgentConversationStore {
                 WHERE q.user_id = ? AND q.request_id = ? AND q.role = 'USER'
                 """, (rs, i) -> {
             long existingSession = rs.getLong("session_id");
+            if (link != null) {
+                if (rs.getBoolean("reading_link_closed")) throw expiredLink();
+                requireOrigin(userId, link);
+            }
             if (!rs.getBoolean("matches_request") || (sessionId != null && sessionId != existingSession)) {
                 throw new BusinessException(409, "Request ID belongs to a different reading context");
             }
@@ -125,8 +133,9 @@ public class AgentConversationStore {
             resolvedSession = sessionId;
         }
 
-        var reply = sessionId == null ? null : previousChoice(scope, request, sessionId);
-        if (request.replyTo() != null && reply == null) {
+        if (link != null) validateLink(userId, request, link);
+        var reply = sessionId == null || link != null ? null : previousChoice(scope, request, sessionId);
+        if (link == null && request.replyTo() != null && reply == null) {
             throw new BusinessException(409, "版本选择已失效，请重新提出比较问题。");
         }
         String selectionQuote = scope.selection() == null || scope.selection().quote() == null
@@ -136,12 +145,12 @@ public class AgentConversationStore {
         long questionId = jdbc.queryForObject("""
                 INSERT INTO chat_messages (
                     session_id, user_id, request_id, role, content, status,
-                    scope_level, spoiler_guard, selection_quote, max_chunk_index, agent_visible_chars, agent_request_hash
-                ) VALUES (?, ?, ?, 'USER', ?, 'COMPLETED', ?, ?, ?, ?, ?, sha256(convert_to(?, 'UTF8'))) RETURNING id
+                    scope_level, spoiler_guard, selection_quote, max_chunk_index, agent_visible_chars, agent_request_hash, reading_link
+                ) VALUES (?, ?, ?, 'USER', ?, 'COMPLETED', ?, ?, ?, ?, ?, sha256(convert_to(?, 'UTF8')), CAST(? AS jsonb)) RETURNING id
                 """, Long.class,
                 resolvedSession, userId, requestId, question,
                 scope.level().name(), scope.spoilerGuard(), selectionQuote, scope.maxChunkIndex(), scope.visibleChars(),
-                fingerprintInput);
+                fingerprintInput, link == null ? null : toJson(link));
 
         long answerId = jdbc.queryForObject("""
                 INSERT INTO chat_messages (session_id, user_id, request_id, role, status)
@@ -149,6 +158,66 @@ public class AgentConversationStore {
                 """, Long.class, resolvedSession, userId, requestId);
 
         return new Turn(resolvedSession, requestId, questionId, answerId, expectedSessionScope, null, reply);
+    }
+
+    private static BusinessException expiredLink() {
+        return new BusinessException(409, "联想已失效，请回到本书重新选择依据。");
+    }
+
+    private void validateLink(long userId, ReadingAgentRequest request, ReadingLink link) {
+        requireOrigin(userId, link);
+        if (link.step() == ReadingLink.Step.DISCOVER) return;
+        // startTurn already holds the session row lock, so only one continuation wins.
+        Boolean valid = jdbc.query("""
+                SELECT q.reading_link FROM chat_sessions s
+                JOIN chat_messages a ON a.session_id=s.id AND a.user_id=s.user_id
+                JOIN chat_messages q ON q.session_id=s.id AND q.user_id=s.user_id AND q.request_id=a.request_id
+                WHERE s.user_id=? AND s.id=? AND NOT s.reading_link_closed
+                  AND q.role='USER' AND a.role='ASSISTANT' AND a.request_id=? AND a.status='COMPLETED'
+                  AND a.updated_at > now() - interval '15 minutes'
+                  AND NOT EXISTS (SELECT FROM chat_messages m WHERE m.session_id=s.id AND m.id>a.id)
+                  AND EXISTS (SELECT FROM chat_message_citations c JOIN book_chunks b ON b.id=c.chunk_id
+                              WHERE c.message_id=a.id AND b.user_id=s.user_id AND b.book_id=?)
+                """, rs -> rs.next() && link.follows(read(rs.getString(1), ReadingLink.class)),
+                userId, request.sessionId(), request.replyTo(), link.targetBookId());
+        if (!Boolean.TRUE.equals(valid)) throw expiredLink();
+    }
+
+    public void requireOrigin(long userId, ReadingLink link) {
+        Boolean valid = jdbc.queryForObject("""
+                SELECT EXISTS (SELECT FROM chat_messages a JOIN chat_sessions s
+                  ON a.user_id=s.user_id AND a.session_id=s.id
+                  WHERE a.user_id=? AND a.request_id=? AND a.role='ASSISTANT' AND a.status='COMPLETED'
+                    AND s.scope='BOOK' AND s.book_id=? AND a.updated_at > now() - interval '30 minutes'
+                    AND NOT EXISTS (SELECT FROM chat_messages m WHERE m.session_id=s.id AND m.id>a.id))
+                """, Boolean.class, userId, link.originRequestId(), link.sourceBookId());
+        if (!Boolean.TRUE.equals(valid)) throw expiredLink();
+    }
+
+    public void closeLink(long userId, long sessionId) {
+        jdbc.update("""
+                UPDATE chat_sessions s SET reading_link_closed=true
+                WHERE id=? AND user_id=? AND scope='LIBRARY'
+                  AND EXISTS (SELECT FROM chat_messages m WHERE m.session_id=s.id AND m.reading_link IS NOT NULL)
+                """, sessionId, userId);
+    }
+
+    // Called from the confirmation transaction. Replays with a saved receipt do not write again.
+    public void requireActiveDraft(long userId, long answerId) {
+        var links = jdbc.query("""
+                SELECT q.reading_link FROM chat_messages a
+                JOIN chat_sessions s ON a.session_id=s.id AND a.user_id=s.user_id
+                JOIN chat_messages q ON a.user_id=q.user_id AND a.session_id=q.session_id AND a.request_id=q.request_id
+                WHERE a.user_id=? AND a.id=? AND q.role='USER' AND NOT s.reading_link_closed
+                    AND q.reading_link->>'step'='DRAFT' AND a.updated_at>now()-interval '15 minutes'
+                    AND NOT EXISTS (SELECT FROM chat_messages m WHERE m.session_id=s.id AND m.id>a.id)
+                    AND (SELECT count(DISTINCT k.book_id) FROM chat_message_citations c
+                         JOIN book_chunks k ON k.id=c.chunk_id AND k.user_id=c.user_id
+                         WHERE c.message_id=a.id AND c.user_id=s.user_id)=2
+                FOR UPDATE OF s
+                """, (rs, i) -> read(rs.getString(1), ReadingLink.class), userId, answerId);
+        if (links.isEmpty()) throw expiredLink();
+        requireOrigin(userId, links.getFirst());
     }
 
     // Called under the session row lock. Never skip an intervening question, even a failed one.
@@ -187,7 +256,7 @@ public class AgentConversationStore {
                     AND a.request_id = q.request_id AND a.role = 'ASSISTANT'
                 WHERE q.user_id = ? AND q.session_id = ? AND q.role = 'USER'
                   AND q.id < ? AND a.id < ? AND q.status = 'COMPLETED' AND a.status = 'COMPLETED'
-                  AND a.agent_clarification IS NULL
+                  AND a.agent_clarification IS NULL AND q.reading_link IS NULL
                   AND (NOT ? OR (
                     q.spoiler_guard IS TRUE AND q.max_chunk_index <= ?
                     AND (q.max_chunk_index < ? OR CAST(? AS INTEGER) IS NULL OR q.agent_visible_chars <= ?)

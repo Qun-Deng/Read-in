@@ -5,6 +5,7 @@ import {
   BookOpen,
   CalendarClock,
   Globe,
+  Library,
   LoaderCircle,
   MessageSquarePlus,
   RefreshCw,
@@ -39,6 +40,7 @@ import type { ParseJobStatus } from '@/features/book/types'
 import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi'
 import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
 import QuickReadingAnswer from '@/features/reader/components/QuickReadingAnswer.vue'
+import LinkedReadingPanel, { type LinkOrigin } from './LinkedReadingPanel.vue'
 import { savedScope, type ReadingBrief } from '@/features/reader/readingBrief'
 import { ApiError } from '@/shared/api/api-error'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
@@ -64,6 +66,7 @@ const props = defineProps<{
   brief?: ReadingBrief | null
 }>()
 const emit = defineEmits<{
+  linkMode: [enabled: boolean]
   close: []
   expand: []
   preview: [source: AssistantCitation]
@@ -154,6 +157,24 @@ const conversation = useQuery({
   staleTime: 30_000,
 })
 const messages = computed(() => conversation.data.value?.messages ?? [])
+const linkOrigin = ref<LinkOrigin | null>(null)
+watch(linkOrigin, value => emit('linkMode', Boolean(value)))
+const explainedSelection = props.brief?.kind === 'explain' ? props.brief.selection.quoteText : ''
+const linkable = computed(() => {
+  const answer = messages.value.at(-1)
+  if (answer?.role !== 'ASSISTANT' || answer.status !== 'COMPLETED') return
+  const source = citationsForMessage(answer).find(c => /^C\d+$/.test(c.label)
+    && (!c.bookId || c.bookId === props.bookId) && c.excerpt)
+  const excerpt = source?.excerpt || (answer.requestId === briefAnswer.value?.requestId ? explainedSelection : '')
+  if (excerpt && selectedScope.value !== 'LIBRARY') return { bookId: props.bookId, requestId: answer.requestId, excerpt }
+})
+
+function beginLink(prompt = '') {
+  const anchor = linkable.value
+  if (!anchor) return
+  linkOrigin.value = { ...anchor, question: prompt }
+  if (props.brief) emit('expand')
+}
 const streaming = computed(() => Boolean(active.value))
 const hasUnresolvedRequest = computed(() => (
   Boolean(pendingQuestion.value) && Boolean(streamError.value)
@@ -555,6 +576,12 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
 function submit(): void {
   const text = question.value.trim()
   if (!text || streaming.value || !ready.value || hasUnresolvedRequest.value) return
+  if (!activeSelection.value && linkable.value
+      && /跨书联想|(?:其他书|其它书|别的书|另一本|别本|以前读|读过的书|书架上).*(?:类似|相似|呼应|相同|关联|像他|像她|这样的)|(?:类似|相似|呼应).*(?:其他书|别的书|另一本|书架)/.test(text)) {
+    question.value = ''
+    beginLink(text)
+    return
+  }
   lastRequest = buildRequest(text)
   question.value = ''
   activeSelection.value = null
@@ -670,9 +697,11 @@ onBeforeUnmount(() => active.value?.abort())
     :ended="attemptEnded"
     @close="emit('close')"
     @preview="emit('preview', $event)"
+    @link="beginLink()"
     @expand="emit('expand')"
     @retry="retry"
   />
+  <LinkedReadingPanel v-else-if="linkOrigin" :origin="linkOrigin" @back="linkOrigin = null" />
   <div v-else class="flex min-h-0 flex-1 flex-col">
     <div class="flex shrink-0 items-center gap-2 border-b border-[#E5E2DC] px-5 py-3">
       <label class="min-w-0 flex-1">
@@ -812,6 +841,11 @@ onBeforeUnmount(() => active.value?.abort())
             </button>
           </div>
 
+          <button v-if="message.role === 'ASSISTANT' && message.requestId === linkable?.requestId && !streaming && !hasUnresolvedRequest"
+            class="focus-ring mt-3 inline-flex items-center gap-1.5 text-xs text-[#365f50] hover:underline" type="button"
+            @click="beginLink()">
+            <Library :size="14" />跨书联想
+          </button>
           <div
             v-for="(action, idx) in (message.role === 'ASSISTANT' ? (messageActions[message.requestId] ?? []) : [])"
             :key="`${message.requestId}-${action.type}-${action.proposalId ?? idx}`"

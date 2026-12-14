@@ -36,6 +36,7 @@ const emit = defineEmits<{
 
 const dialog = ref<HTMLDialogElement>()
 const activeTab = ref<'chat' | 'review'>('chat')
+const linking = ref(false)
 const viewport = ref({ width: window.innerWidth, height: window.innerHeight })
 function measure() {
   viewport.value = { width: window.innerWidth, height: window.innerHeight }
@@ -91,7 +92,7 @@ onBeforeUnmount(() => {
     <div v-show="!preview" class="flex min-h-0 flex-col" :class="brief ? 'max-h-[inherit]' : 'h-full'">
       <header v-if="!brief" class="flex shrink-0 items-center justify-between gap-3 border-b border-[#E5E2DC] px-5 py-4">
         <div class="min-w-0">
-          <h2 id="companion-heading" class="font-serif text-2xl">伴读助手<span class="ml-2 align-middle font-sans text-[11px] text-[#8C8881]">本书模式</span></h2>
+          <h2 id="companion-heading" class="font-serif text-2xl">伴读助手<span class="ml-2 align-middle font-sans text-[11px] text-[#8C8881]">{{ linking ? '书架对话' : '本书模式' }}</span></h2>
           <p class="mt-1 truncate text-xs text-[#7A7770]">{{ chapterTitle || '当前章节' }}</p>
         </div>
         <button type="button" class="focus-ring grid size-9 shrink-0 place-items-center" aria-label="关闭伴读助手" @click="emit('close')">
@@ -99,7 +100,7 @@ onBeforeUnmount(() => {
         </button>
       </header>
 
-      <div v-if="!brief" class="grid shrink-0 grid-cols-2 border-b border-[#E5E2DC]" role="tablist" aria-label="伴读助手功能">
+      <div v-if="!brief && !linking" class="grid shrink-0 grid-cols-2 border-b border-[#E5E2DC]" role="tablist" aria-label="伴读助手功能">
         <button
           type="button"
           role="tab"
@@ -126,8 +127,9 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div id="book-chat-panel" v-show="activeTab === 'chat'" class="flex min-h-0 flex-1 flex-col" :role="brief ? undefined : 'tabpanel'">
+      <div id="book-chat-panel" v-show="activeTab === 'chat'" class="flex min-h-0 flex-1 flex-col" :role="brief || linking ? undefined : 'tabpanel'">
         <BookChatPanel
+          @link-mode="linking = $event"
           :brief="brief"
           @close="dismiss"
           @expand="expand"

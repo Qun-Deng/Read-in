@@ -10,6 +10,7 @@ import com.readingagent.modules.readingagent.model.ConfirmAgentProposalRequest;
 import com.readingagent.modules.readingagent.model.ConfirmAgentProposalResponseVO;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.service.AgentActionProposalService;
+import com.readingagent.modules.readingagent.service.AgentConversationStore;
 import com.readingagent.modules.readingagent.service.ReadingAgentStreamService;
 import jakarta.validation.Valid;
 import java.time.DateTimeException;
@@ -21,6 +22,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -36,6 +38,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/api/agent")
 public class ReadingAgentController {
     private final ReadingAgentStreamService streamService;
+    private final AgentConversationStore store;
     private final Optional<AgentActionProposalService> proposalService;
     private final Optional<McpToolInvoker> mcpToolInvoker;
     private final Optional<AiRateLimiter> rateLimiter;
@@ -44,11 +47,13 @@ public class ReadingAgentController {
     @Autowired
     public ReadingAgentController(
             ReadingAgentStreamService streamService,
+            AgentConversationStore store,
             Optional<AgentActionProposalService> proposalService,
             Optional<McpToolInvoker> mcpToolInvoker,
             Optional<AiRateLimiter> rateLimiter,
             @Value("${reading.default-zone:Asia/Shanghai}") String defaultZone) {
         this.streamService = streamService;
+        this.store = store;
         this.proposalService = proposalService == null ? Optional.empty() : proposalService;
         this.mcpToolInvoker = mcpToolInvoker == null ? Optional.empty() : mcpToolInvoker;
         this.rateLimiter = rateLimiter == null ? Optional.empty() : rateLimiter;
@@ -73,6 +78,14 @@ public class ReadingAgentController {
             permit.close();
             throw exception;
         }
+    }
+
+    @PostMapping("/links/{sessionId}/close")
+    public Result<Boolean> closeLink(@PathVariable long sessionId) {
+        Long user = UserContext.getUserId();
+        if (user == null) throw new BusinessException(401, "Unauthorized");
+        store.closeLink(user, sessionId);
+        return Result.success(true);
     }
 
     @PostMapping("/proposals/confirm")
