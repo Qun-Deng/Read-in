@@ -17,6 +17,7 @@ export interface ReaderBook {
 }
 
 export interface ReadingProgress {
+  lastReadAt?: string | null
   cfi: string
   progressPercent: number
   spineIndex?: number | null

@@ -10,11 +10,18 @@ public record ReadingProgressVO(
         BigDecimal progressPercent,
         Integer spineIndex,
         OffsetDateTime clientUpdatedAt,
-        OffsetDateTime updatedAt) {
+        OffsetDateTime updatedAt,
+        OffsetDateTime lastReadAt) {
 
     public static ReadingProgressVO from(ReadingProgress progress) {
+        return from(progress, null);
+    }
+
+    public static ReadingProgressVO from(ReadingProgress progress, OffsetDateTime lastSessionEnd) {
+        var lastRead = progress.getClientUpdatedAt();
+        if (lastSessionEnd != null && (lastRead == null || lastSessionEnd.isAfter(lastRead))) lastRead = lastSessionEnd;
         return new ReadingProgressVO(progress.getBookId(), progress.getCfi(),
                 progress.getProgressPercent(), progress.getSpineIndex(),
-                progress.getClientUpdatedAt(), progress.getUpdatedAt());
+                progress.getClientUpdatedAt(), progress.getUpdatedAt(), lastRead);
     }
 }

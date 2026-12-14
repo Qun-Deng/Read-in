@@ -18,6 +18,12 @@ import org.apache.ibatis.annotations.Select;
 public interface ReadingSessionMapper extends BaseMapper<ReadingSession> {
 
     @Select("""
+            SELECT max(started_at + duration_seconds * interval '1 second')
+            FROM reading_sessions WHERE user_id = #{userId} AND book_id = #{bookId}
+            """)
+    OffsetDateTime lastReadAt(@Param("userId") Long userId, @Param("bookId") Long bookId);
+
+    @Select("""
             INSERT INTO reading_sessions (
                 user_id, book_id, client_session_id, started_at, read_date,
                 local_started_at, duration_seconds
