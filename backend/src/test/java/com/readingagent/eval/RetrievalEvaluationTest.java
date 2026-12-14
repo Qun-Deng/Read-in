@@ -6,6 +6,10 @@ import com.readingagent.eval.EvalDataset.Question;
 import com.readingagent.eval.EvalDataset.Ref;
 import com.readingagent.eval.RetrievalReport.QuestionResult;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.cache.QueryEmbeddingCache;
+import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
+import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
+import com.readingagent.modules.retrieval.service.PgroongaQuerySanitizer;
 import com.readingagent.modules.pipeline.embedding.SpringAiEmbeddingClient;
 import com.readingagent.modules.pipeline.indexing.ChunkIndexWriter;
 import com.readingagent.modules.pipeline.indexing.IndexedChunk;
@@ -26,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.IntFunction;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
@@ -93,6 +98,9 @@ class RetrievalEvaluationTest {
     @Autowired EmbeddingClient embeddings;
     @Autowired RagRetrievalService bookRetrieval;
     @Autowired LibraryPassageRetrievalService libraryRetrieval;
+    @Autowired BookChunkMapper chunks;
+    @Autowired QueryEmbeddingCache queries;
+    @Autowired LexicalSearchCapability lexical;
     @Value("${pipeline.embedding.pipeline-version}") String pipelineVersion;
     @Value("${pipeline.embedding.batch-size}") int embeddingBatch;
 
@@ -103,6 +111,10 @@ class RetrievalEvaluationTest {
 
     @Test
     void evaluateRetrieval() throws Exception {
+        boolean ablation = Boolean.getBoolean("eval.ablation");
+        if (ablation && !lexical.isPgroongaAvailable()) {
+            throw new IllegalStateException("Ablation requires -Deval.pgroonga=true");
+        }
         EvalDataset dataset = EvalDataset.load(evalRoot());
         dataset.verifyBooks();
         Long userId = jdbc.queryForObject("INSERT INTO users (username, password_hash) VALUES (?, ?) RETURNING id",
@@ -127,6 +139,10 @@ class RetrievalEvaluationTest {
         verifyQuotes(dataset, corpus);
 
         UserContext.setUserId(userId);
+        if (ablation) {
+            compare(dataset, stats, bookIds, bookNames, corpus);
+            return;
+        }
         List<QuestionResult> results = new ArrayList<>();
         for (Question question : dataset.questions()) {
             results.add(evaluate(question, bookIds, bookNames, corpus));
@@ -140,6 +156,60 @@ class RetrievalEvaluationTest {
         if (embeddings instanceof EvalEmbeddingClients.Caching caching) {
             System.out.println("Embedding cache misses this run: " + caching.misses());
         }
+    }
+
+    private enum Arm { VECTOR, TRGM, PHRASE, BIGRAM }
+
+    // Work on one immutable index and one query embedding. Rotate the first arm by
+    // question so that one method does not always pay for the first access.
+    private void compare(EvalDataset dataset, List<RetrievalReport.BookStats> stats,
+                         Map<String, Long> bookIds, Map<Long, String> bookNames,
+                         Map<String, List<IndexedText>> corpus) throws Exception {
+        Map<String, List<QuestionResult>> results = new LinkedHashMap<>();
+        List<Arm> arms = List.of(Arm.values());
+        for (Arm arm : arms) results.put(arm.name(), new ArrayList<>());
+        int start = 0;
+        for (Question q : dataset.questions()) {
+            String vector = queries.embedQueryVectorJson(embeddings, q.question());
+            Integer bound = upperBound(q, corpus);
+            for (int i = 0; i < arms.size(); i++) {
+                Arm arm = arms.get((i + start) % arms.size());
+                String query = switch (arm) {
+                    case VECTOR, TRGM -> "";
+                    case PHRASE -> PgroongaQuerySanitizer.toQuery(q.question());
+                    case BIGRAM -> PgroongaQuerySanitizer.expandedPassageQuery(q.question());
+                };
+                results.get(arm.name()).add(score(q, k -> candidates(arm, q, k, bound, vector, query, bookIds, bookNames)));
+            }
+            start++;
+        }
+        var reports = new ArrayList<RetrievalReport>();
+        results.forEach((arm, rows) -> reports.add(new RetrievalReport(arm, embeddings.modelName(), pipelineVersion,
+                stats, rows)));
+        Path dir = Path.of("target", "retrieval-eval", System.getProperty("eval.label", "ablation")
+                .replaceAll("[^A-Za-z0-9_-]", "_"));
+        for (var report : reports) report.write(dir);
+        RetrievalComparison.write(dir, reports, embeddings.queryInstruction());
+        System.out.println("Report written to " + dir);
+    }
+
+    private List<Retrieved> candidates(Arm arm, Question q, int k, Integer bound, String vector, String lexicalQuery,
+                                       Map<String, Long> bookIds, Map<Long, String> bookNames) {
+        Long user = UserContext.getUserId();
+        String model = embeddings.modelName();
+        // In the PGroonga mapper an empty lexical query disables lex_hits (including
+        // its literal boost). The pure vector arm therefore keeps identical neighbours.
+        if (q.libraryScope()) {
+            var hits = arm == Arm.TRGM
+                    ? chunks.retrieveCrossBook(user, null, q.question(), vector, model, k)
+                    : chunks.retrieveCrossBookPgroonga(user, null, q.question(), lexicalQuery, vector, model, k);
+            return hits.stream().map(r -> new Retrieved(bookNames.get(r.bookId()), r.content())).toList();
+        }
+        Long book = bookIds.get(q.book());
+        var hits = arm == Arm.TRGM
+                ? chunks.retrieve(user, book, q.question(), vector, model, k, bound)
+                : chunks.retrievePgroonga(user, book, q.question(), lexicalQuery, vector, model, k, bound);
+        return hits.stream().map(r -> new Retrieved(bookNames.get(r.getBookId()), r.getContent())).toList();
     }
 
     private Long index(Long userId, Book book, Path file) throws Exception {
@@ -193,18 +263,29 @@ class RetrievalEvaluationTest {
         }
     }
 
+    private static Integer upperBound(Question question, Map<String, List<IndexedText>> corpus) {
+        return question.bounded() ? lastChunkContaining(corpus.get(question.readUpTo().book()),
+                question.readUpTo().quote()) : null;
+    }
+
     private QuestionResult evaluate(Question question, Map<String, Long> bookIds, Map<Long, String> bookNames,
                                     Map<String, List<IndexedText>> corpus) {
-        Integer maxChunkIndex = question.bounded() ? lastChunkContaining(corpus.get(question.readUpTo().book()),
-                question.readUpTo().quote()) : null;
+        Integer bound = upperBound(question, corpus);
+        return score(question, k -> retrieve(question, k, bound, bookIds, bookNames));
+    }
+
+    private static QuestionResult score(Question question, IntFunction<List<Retrieved>> search) {
         int firstHit = 0;
         double recallAt5 = 0;
         double recallAt10 = 0;
         boolean leakAt5 = false;
         boolean leakAt10 = false;
         int contextCharsAt5 = 0;
+        long microsAt5 = 0;
         for (int k = 1; k <= MAX_K; k++) {
-            List<Retrieved> retrieved = retrieve(question, k, maxChunkIndex, bookIds, bookNames);
+            long start = System.nanoTime();
+            List<Retrieved> retrieved = search.apply(k);
+            if (k == 5) microsAt5 = (System.nanoTime() - start) / 1_000;
             Set<Ref> found = new HashSet<>();
             for (Ref gold : question.gold()) {
                 if (retrieved.stream().anyMatch(r -> r.book().equals(gold.book()) && r.contains(gold.quote()))) {
@@ -229,7 +310,7 @@ class RetrievalEvaluationTest {
         }
         return new QuestionResult(question.id(), question.type(), question.scope(), question.gold().size(),
                 firstHit, recallAt5, recallAt10, question.bounded(), question.forbidden().size(),
-                leakAt5, leakAt10, contextCharsAt5);
+                leakAt5, leakAt10, contextCharsAt5, microsAt5);
     }
 
     private List<Retrieved> retrieve(Question question, int k, Integer maxChunkIndex,

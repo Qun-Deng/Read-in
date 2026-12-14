@@ -6,6 +6,17 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class PgroongaQuerySanitizerTest {
+    @Test
+    void expandsLongQuestionsOnlyWithBoundedDistinctHanPairs() {
+        String query = PgroongaQuerySanitizer.expandedPassageQuery("哪本书里写到夜间图书馆？");
+        assertThat(query.split(" OR ")).contains("哪本书里写到夜间图书馆", "夜间", "图书", "书馆")
+                .doesNotContain("哪本", "本书", "书里").doesNotHaveDuplicates();
+        assertThat(PgroongaQuerySanitizer.expandedPassageQuery("火车站 诗集")).isEqualTo("火车站 OR 诗集");
+        assertThat(PgroongaQuerySanitizer.expandedPassageQuery("alpha +beta -OR")).isEqualTo("alpha OR beta");
+        assertThat(PgroongaQuerySanitizer.expandedPassageQuery("一二三四五六七八九十春夏秋冬日月星辰").split(" OR "))
+                .hasSize(12);
+    }
+
 
     @Test
     void preservesSingleCjkPhraseAndStripsPunctuation() {

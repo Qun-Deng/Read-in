@@ -27,7 +27,7 @@ record RetrievalReport(String label, String embeddingModel, String pipelineVersi
      */
     record QuestionResult(String id, String type, String scope, int goldCount, int firstHitK,
                           double recallAt5, double recallAt10, boolean bounded, int forbiddenCount,
-                          boolean leakAt5, boolean leakAt10, int contextCharsAt5) {
+                          boolean leakAt5, boolean leakAt10, int contextCharsAt5, long microsAt5) {
         boolean answerable() {
             return goldCount > 0;
         }

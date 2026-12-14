@@ -22,6 +22,28 @@ public final class PgroongaQuerySanitizer {
     private PgroongaQuerySanitizer() {
     }
 
+    // Long, unsegmented questions rarely occur verbatim. Keep the phrase, then supply
+    // bounded overlapping Han bigrams as recall hints, not as a new embedding query.
+    public static String expandedPassageQuery(String raw) {
+        String phrase = toQuery(raw);
+        if (phrase.isEmpty()) return phrase;
+        Set<String> terms = new LinkedHashSet<>(List.of(phrase.split(" OR ")));
+        for (String part : List.copyOf(terms)) {
+            int[] chars = part.codePoints().toArray();
+            if (chars.length < 5) continue;
+            for (int i = 0; i + 1 < chars.length && terms.size() < MAX_TERMS; i++) {
+                if (Character.UnicodeScript.of(chars[i]) != Character.UnicodeScript.HAN
+                        || Character.UnicodeScript.of(chars[i + 1]) != Character.UnicodeScript.HAN) continue;
+                String pair = new String(chars, i, 2);
+                if (!QUESTION_WORDS.contains(pair)) terms.add(pair);
+            }
+        }
+        return String.join(" OR ", terms);
+    }
+
+    private static final Set<String> QUESTION_WORDS = Set.of(
+            "什么", "怎么", "哪本", "本书", "书中", "书里", "哪里", "哪儿", "如何", "为何", "为什", "哪些", "怎样", "多少", "的是", "时候");
+
     public static String toQuery(String raw) {
         if (raw == null || raw.isBlank()) {
             return "";
