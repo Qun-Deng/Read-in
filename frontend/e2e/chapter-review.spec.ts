@@ -213,6 +213,41 @@ test('resizing mid-chapter does not save a new reading position', async ({ page 
   expect(writes).toHaveLength(1)
 })
 
+test('confirms deletion inside the companion without closing the drawer', async ({ page }) => {
+  await openChapter(page, 'READY', false)
+  const session = {
+    id: 33, preview: '作者如何看待时间？', questionCount: 1,
+    createdAt: '2026-12-07T08:00:00Z', updatedAt: '2026-12-07T08:01:00Z',
+  }
+  let deletes = 0
+  await page.route('**/api/books/7/chat/sessions', route => route.fulfill({
+    json: { code: 200, data: deletes ? [] : [session] },
+  }))
+  await page.route('**/api/books/7/chat/sessions/33', route => {
+    if (route.request().method() === 'DELETE') deletes++
+    return route.fulfill({ json: { code: 200, data: deletes ? null : { ...session, bookId: 7, messages: [] } } })
+  })
+
+  await page.getByRole('button', { name: '伴读助手' }).click()
+  const trigger = page.getByRole('button', { name: '删除当前对话' })
+  const confirmation = page.getByRole('dialog', { name: '删除这条对话？' })
+  await trigger.click()
+  await expect(confirmation.getByRole('button', { name: '取消' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(confirmation).toBeHidden()
+  await trigger.click()
+  await confirmation.getByRole('button', { name: '取消' }).click()
+  await expect(confirmation).toBeHidden()
+  expect(deletes).toBe(0)
+
+  await trigger.click()
+  await confirmation.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(confirmation).toBeHidden()
+  await expect(page.getByRole('dialog')).toContainText('和这本书聊点什么')
+  await expect(trigger).toBeHidden()
+  expect(deletes).toBe(1)
+})
+
 test('continues a book conversation and jumps from a citation', async ({ page }, info) => {
   await openChapter(page, 'READY', false)
   const requestBodies: unknown[] = []

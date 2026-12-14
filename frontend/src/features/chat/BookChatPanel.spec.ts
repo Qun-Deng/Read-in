@@ -157,9 +157,8 @@ describe('BookChatPanel', () => {
     await wrapper.get('[aria-label="删除当前对话"]').trigger('click')
     await flushPromises()
 
-    const dialog = document.body.querySelector('[role="dialog"]')!
-    const confirm = [...dialog.querySelectorAll('button')].find(button => button.textContent?.trim() === '删除')!
-    confirm.click()
+    const dialog = wrapper.get('[role="dialog"]')
+    await dialog.findAll('button').find(button => button.text() === '删除')!.trigger('click')
     await flushPromises()
 
     expect(apiRequest).toHaveBeenCalledWith(expect.objectContaining({

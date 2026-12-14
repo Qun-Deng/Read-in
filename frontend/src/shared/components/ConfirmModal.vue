@@ -4,6 +4,7 @@ import { X } from 'lucide-vue-next'
 
 const props = withDefaults(defineProps<{
   open: boolean
+  contained?: boolean
   title: string
   description?: string
   confirmLabel?: string
@@ -74,11 +75,12 @@ onBeforeUnmount(cleanup)
 </script>
 
 <template>
-  <Teleport to="body">
+  <Teleport to="body" :disabled="contained">
     <Transition name="modal">
       <div
         v-if="open"
-        class="fixed inset-0 z-50 grid place-items-center bg-[#1A1918]/25 px-6"
+        class="inset-0 z-50 grid place-items-center overflow-y-auto bg-[#1A1918]/25 px-6"
+        :class="contained ? 'absolute' : 'fixed'"
         @mousedown.self="cancel"
       >
         <section

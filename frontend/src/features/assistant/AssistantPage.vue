@@ -766,9 +766,6 @@ onBeforeUnmount(() => {
     <p v-if="selectedBook && selectedBookMode === 'READ_SO_FAR'" class="mt-2 text-[11px] text-[#5F7F6A]">
       仅使用这本书已读进度内的原文与笔记。
     </p>
-    <p v-if="!selectedBook" class="mt-2 text-[11px] text-[#8A6A2F]" data-testid="library-unread-warning">
-      全库检索，可能包含你尚未读到的章节内容。
-    </p>
 
     <div
       class="mt-6 grid gap-4 transition-[grid-template-columns] duration-200"

@@ -1030,6 +1030,7 @@ onBeforeUnmount(() => active.value?.abort())
     </form>
 
     <ConfirmModal
+      contained
       :open="deletingSession"
       title="删除这条对话？"
       description="这条对话及其中的全部问答、引用都会被永久删除，无法恢复。"
