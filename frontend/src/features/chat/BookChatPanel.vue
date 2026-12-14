@@ -577,7 +577,7 @@ function submit(): void {
   const text = question.value.trim()
   if (!text || streaming.value || !ready.value || hasUnresolvedRequest.value) return
   if (!activeSelection.value && linkable.value
-      && /跨书联想|(?:其他书|其它书|别的书|另一本|别本|以前读|读过的书|书架上).*(?:类似|相似|呼应|相同|关联|像他|像她|这样的)/.test(text)) {
+      && /跨书联想|(?:其他书|其它书|别的书|另一本|别本|以前读|读过的书|书架上).*(?:类似|相似|呼应|相同|关联|像他|像她|这样的)|(?:类似|相似|呼应).*(?:其他书|别的书|另一本|书架)/.test(text)) {
     question.value = ''
     beginLink(text)
     return

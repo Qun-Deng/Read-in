@@ -56,6 +56,11 @@ describe('linked reading scope', () => {
     expect(stream.mock.calls[2]![0]).toMatchObject({
       replyTo: 'compare', sessionId: 13, readingLink: { step: 'COMPARE', targetBookId: 9, useHighlights: true },
     })
+    await panel.get('input[type=checkbox]').setValue(false)
+    expect(panel.text()).toContain('范围已变更')
+    await panel.get('input[aria-label="跨书追问"]').setValue('整理成札记')
+    await panel.get('form').trigger('submit')
+    expect(stream).toHaveBeenCalledTimes(3)
     panel.unmount()
     expect(api.closeReadingLink).toHaveBeenCalledExactlyOnceWith(13)
     expect(api.confirmAgentProposal).not.toHaveBeenCalled()

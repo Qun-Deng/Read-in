@@ -38,6 +38,9 @@ const candidates = computed(() => turns.value[0]?.answer.citations.filter(c =>
   c.bookId !== props.origin.bookId && c.type === 'PASSAGE') ?? [])
 const proposal = computed(() => last.value?.answer.actions?.find(a => a.type === 'DRAFT_REFLECTION'))
 const canCompare = computed(() => Boolean(target.value) && !proposal.value)
+const includeRequest = /(?:结合|参考|使用|带上|加上|看看|对照)(?:一下)?(?:我(?:的)?)?(?:这两处的)?(?:划线|摘录)/
+const excludeRequest = /(?:不|别|无须|无需|去掉|排除|忽略|不要).{0,10}(?:划线|摘录)|只看原文/
+const draftRequest = /^(?:请|帮我|请帮我)?(?:把(?:这些|刚才的内容|它们|上面的比较))?(?:整理|生成|写|保存)(?:成|一篇|成一篇|为|为一篇|成一条)?(?:读书)?札记(?:草稿)?[。！!]?$/u
 let closed = false
 
 async function toBottom() {
@@ -99,11 +102,13 @@ function submit(draft = false) {
   const text = question.value.trim()
   const first = !last.value
   if (!first && !canCompare.value) return
-  const makeDraft = last.value?.step === 'COMPARE' && (draft || /^(?:请|帮我|请帮我)?(?:把(?:这些|刚才的内容|它们))?(?:整理|生成|写|保存)(?:成|一篇|成一篇|为|为一篇)?(?:读书)?札记(?:草稿)?[。！!]?$/u.test(text))
+  const makeDraft = last.value?.step === 'COMPARE' && (draft || draftRequest.test(text))
+  if (makeDraft && lastIncluded.value !== include.value) return
   const step = first ? 'DISCOVER' : makeDraft ? 'DRAFT' : 'COMPARE'
   if (first && !text) return
-  if (step === 'COMPARE' && /划线|摘录/.test(text)) {
-    include.value = !/不要|不必|不看|别用|不结合|不用|不含|排除/.test(text)
+  if (step === 'COMPARE') {
+    if (excludeRequest.test(text)) include.value = false
+    else if (includeRequest.test(text)) include.value = true
   }
   void run({
     sessionId: session.value, requestId: crypto.randomUUID(), replyTo: last.value?.answer.requestId,
@@ -208,14 +213,17 @@ async function save() {
           <label class="inline-flex items-center gap-2 text-xs">
             <input v-model="include" class="accent-[#365f50]" type="checkbox" />结合这两处的划线
           </label>
-          <button v-if="last?.step === 'COMPARE' && include === lastIncluded" class="focus-ring inline-flex items-center gap-1 text-xs text-[#365f50]"
+          <span v-if="last?.step === 'COMPARE' && include !== lastIncluded" class="text-xs text-[#777168]">范围已变更，请重新比较</span>
+          <button v-else-if="last?.step === 'COMPARE'" class="focus-ring inline-flex items-center gap-1 text-xs text-[#365f50]"
             type="button" @click="submit(true)"><Feather :size="14" />整理成札记</button>
         </div>
         <form class="flex items-center gap-2" @submit.prevent="submit()">
           <input v-model="question" class="focus-ring min-w-0 flex-1 rounded border border-[#d8d4cc] bg-transparent px-3 py-2 text-sm"
             aria-label="跨书追问" maxlength="500" placeholder="比较这两处原文的异同">
           <button class="focus-ring inline-flex items-center gap-1 rounded bg-[#1a1918] px-3 py-2 text-sm text-white disabled:opacity-50"
-            :disabled="!canCompare" type="submit"><ArrowUp :size="14" />{{ last?.step === 'COMPARE' ? '追问' : '比较' }}</button>
+            :disabled="!canCompare || (last?.step === 'COMPARE' && include !== lastIncluded && draftRequest.test(question.trim()))" type="submit">
+            <ArrowUp :size="14" />{{ last?.step === 'COMPARE' && include === lastIncluded ? '追问' : '比较' }}
+          </button>
         </form>
       </template>
     </footer>
