@@ -2,7 +2,7 @@
 
 ## 从短答继续读
 
-在索引已就绪、范围为「已读防剧透」的书中，选中人名或句子，选择「这是谁？」或选句解释。桌面端在选区附近打开短答，窄屏在底部显示。自由提问、追溯前文以及显式选择其他范围时仍走原抽屉。短答不自动开启外部搜索。
+在索引已就绪、范围为「已读防剧透」的书中，选中人名或句子，选择「这是谁？」或选句解释。桌面端在选区附近打开短答。自由提问、追溯前文以及显式选择其他范围时仍走原抽屉。短答不自动开启外部搜索。
 
 - 短答和完整对话复用 [BookChatPanel](../frontend/src/features/chat/BookChatPanel.vue) 的同一条 SSE 请求、引用、重试状态与会话。短答从新会话开始，不拼入最近一本书聊的历史。点「继续追问」只切展示形式，不重新提交首问。
 - 引用仅可在当前书内预览。有 CFI 时直接定位；否则在对应 spine 内查找唯一的摘录。找不到唯一位置时只打开章节，并明确提示。预览期间不提交翻页进度，不触发章末札记。返回时用原始 CFI 恢复现场。
@@ -26,7 +26,7 @@
 ## 本地验证
 
 - [后端集成测试](../backend/src/test/java/com/readingagent/modules/readingagent/ReadingAgentStreamIntegrationTest.java)：临时 PostgreSQL、真实 SQL 和 SSE、模拟 Chat，检查当前块裁剪、章节起点、个人划线与重放、无材料直答和拒绝扩大范围。
-- [前端单测](../frontend/src/features/reader/readingBrief.spec.ts)：时间阈值、错误恢复位置和小屏宽度。[阅读引擎测试](../frontend/src/features/reader/engine/EpubEngine.spec.ts) 区分页首与页末。
-- [Playwright](../frontend/e2e/chapter-review.spec.ts)：实际 EPUB 排版、模拟 API；桌面和移动端验证划词、跳过、查看依据、恢复原页、展开后继续同一会话。
+- [前端单测](../frontend/src/features/reader/readingBrief.spec.ts)：时间阈值、错误恢复位置和桌面窗口缩放。[阅读引擎测试](../frontend/src/features/reader/engine/EpubEngine.spec.ts) 区分页首与页末。
+- [Playwright](../frontend/e2e/chapter-review.spec.ts)：实际 EPUB 排版、模拟 API；桌面浏览器验证划词、跳过、查看依据、恢复原页、展开后继续同一会话。
 
 这些测试不代表真实模型的回顾质量或线上的首字耗时。

@@ -2,7 +2,8 @@
 
 Spring Boot 3 backend with PostgreSQL, MyBatis-Plus, Flyway, JWT authentication and S3-compatible object storage.
 
-Read-in pairs a paginated EPUB reader with a scope-aware reading agent. The reader always has a visible
+Read-in is a desktop web app for browser windows at least 1024 CSS pixels wide.
+It pairs a paginated EPUB reader with a scope-aware reading agent. The reader always has a visible
 boundary: **已读防剧透** (read so far), **当前章**, **整本书**, or **联查全书架**. The book companion and the
 library assistant share the same streaming agent, evidence registry, citation filter and durable trace.
 
@@ -10,9 +11,14 @@ Planning (中文): [改进路线与验收标准](docs/improvement-roadmap.md) ·
 
 ## Reader Features
 
+- **Reading home**: open the last book, see its chapter when indexed, or upload an EPUB directly.
+  With an empty shelf, opening the bundled three-chapter sample 《夜的图书馆》 explicitly imports it
+  through the normal upload endpoint. This does not seed progress, annotations or chat. Read the
+  first chapter, then select 林舟 in the second chapter to check the earlier introduction.
+  The reader rechecks the 48-hour recap rule against the restored page before starting a requested recap.
 - **EPUB reader**: paginated layout, virtual page numbers, progress restoration and chapter navigation.
-- **Inline companion**: in read-so-far mode the selection shortcuts open a short answer beside the text
-  (a bottom sheet on mobile). Inspect a source, return to the original page or continue in the same conversation.
+- **Inline companion**: in read-so-far mode the selection shortcuts open a short answer beside the text.
+  Inspect a source, return to the original page or continue in the same conversation.
 - **Resume recap**: after at least 48 hours away, a restored in-progress book offers a skippable recap.
   Only the reader's explicit request starts generation. See [reader behavior and limits](docs/inline-reading.md).
 - **Linked reading**: branch a cited passage or verified selection into a separate, explicitly authorized
@@ -88,6 +94,10 @@ npm run dev
 The server listens at `http://localhost:8080`. Flyway applies the migrations in `backend/src/main/resources/db/migration` on startup.
 Keep the same secret across restarts to preserve token validity. Never commit a real secret.
 `JWT_SECRET` is a Base64-encoded random key of at least 32 bytes; `JWT_EXPIRATION` is in seconds (default: 3600).
+The visible desktop client checks for renewal every 30 seconds after recent interaction (within 10 minutes).
+Renewal requires a still-valid login and does not extend the original session beyond eight hours
+(or the configured token lifetime when longer). It does not replay interrupted writes or AI requests.
+After expiry, signing in as the same reader within the running app returns to the interrupted route.
 
 ## Full Stack Container
 
@@ -242,6 +252,7 @@ See [stream lifecycle and failure recovery](docs/agent-lifecycle.md).
 | --- | --- | --- |
 | POST | `/api/auth/register` | `username`, `password`, optional `nickname` |
 | POST | `/api/auth/login` | `username`, `password` |
+| POST | `/api/auth/renew` | Active login required; returns a replacement token or null if no extension is available |
 | GET | `/api/auth/me` | `Authorization: Bearer <token>` header |
 | POST | `/api/books/upload` | Authenticated `multipart/form-data` with EPUB field `file` |
 | GET | `/api/books` | Authenticated paginated bookshelf with `status` and `keyword` filters |
@@ -264,6 +275,7 @@ See [stream lifecycle and failure recovery](docs/agent-lifecycle.md).
 | POST | `/api/profile/refresh` | Refresh evidence-backed inferred profile facets |
 | GET | `/api/profile/advice` | Return the bounded reader-profile context used by agents |
 | POST | `/api/plans/proposals` | Generate an idempotent initial reading-plan proposal |
+| GET | `/api/plans/book-limit` | Combined limit for automatically included reading books and selected unread books |
 | POST | `/api/plans/replan-proposals` | Evaluate adherence and draft a future-only re-plan |
 | GET | `/api/plans/proposals/{proposalId}` | Return one owned proposal and its current status |
 | POST | `/api/plans/proposals/{proposalId}/confirm` | Validate and activate an owned pending proposal |
@@ -287,7 +299,7 @@ See [stream lifecycle and failure recovery](docs/agent-lifecycle.md).
 | POST | `/api/books/{bookId}/chat/stream` | Stream a grounded answer as authenticated SSE events |
 | GET | `/api/books/{bookId}/chat/sessions` | List the authenticated user's recent conversations for one owned book |
 | GET | `/api/books/{bookId}/chat/sessions/{sessionId}` | Return one owned conversation with messages and citations |
-| GET | `/api/home?tz=Asia/Shanghai` | 仪表盘 summary: books to continue, reading rhythm (today, last 7 days, streak) in the reader's zone, counts, latest notes and reflection, top concepts, new relations this week |
+| GET | `/api/home?tz=Asia/Shanghai` | Reading home: recent activity, chapter and indexing state, last finished book when all are finished, notes, reflection, latest cross-book pair, concepts, counts and local reading rhythm |
 | POST | `/api/assistant/stream?tz=` | 伴读助手 (SSE: `meta`, `context`, `token`, `done` \| `error`): one bounded, read-only agent run over the whole library — notes, reflections, passages, reading overview, knowledge graph — answered with `[N#]`/`[R#]`/`[C#]` citations; plan changes come back as a proposal to confirm |
 | GET | `/api/assistant/sessions`, `/api/assistant/sessions/{id}` | 伴读助手 conversations and their messages with citations and proposed actions |
 | PATCH | `/api/assistant/sessions/{id}` | Rename an owned 伴读助手 conversation (`title`, 1–100 chars) |
@@ -333,6 +345,14 @@ The production frontend uses this endpoint; local development keeps the Vite sto
 Reading progress stores an opaque EPUB CFI and completion percentage. Concurrent updates use client timestamps
 for last-write-wins conflict resolution. A positive percentage moves `UNREAD` books to `READING`, while 99% or more
 moves the book to `FINISHED`.
+
+Pending reading positions are kept in local storage by user and book until acknowledged.
+The reader retries failed saves three times, on reconnect, and when reopening the same book.
+It compares the original timestamp against server progress before restoring a pending position.
+If the initial progress request fails, opening at the beginning requires an explicit choice.
+Unsent question text, annotations and reflection drafts are scoped to the user and editing context
+in session storage; these drafts do not follow the reader to a different device or survive closing the tab.
+Both mechanisms depend on browser storage being available.
 
 Reading sessions accept a client-generated UUID, start instant, local `readDate` and 1-7200 second duration.
 Retries with the same UUID are idempotent, while reusing it with different book, duration, date, start instant
