@@ -79,9 +79,14 @@ public class LibraryPassageRetrievalService {
         if (limit < 1 || limit > 20) {
             throw new BusinessException("Passage retrieval limit must be between 1 and 20");
         }
+        boolean usePgroonga = lexicalCapability.isPgroongaAvailable();
+        // A successful but incompatible embedding would otherwise make an entire
+        // lexical-only shelf disappear from the hybrid search.
+        if (chunkMapper.onlyLexicalBooks(userId, excludeBookId)) {
+            return mapRows(lexicalSearch(userId, excludeBookId, query, limit, usePgroonga));
+        }
         EmbeddingClient client = embeddingClient
                 .orElseThrow(() -> new BusinessException(503, "Embedding model is not configured"));
-        boolean usePgroonga = lexicalCapability.isPgroongaAvailable();
         String vectorJson;
         try {
             if (queryEmbeddingCache != null) {
@@ -100,7 +105,7 @@ public class LibraryPassageRetrievalService {
                     exception.getClass().getSimpleName());
             return mapRows(lexicalSearch(userId, excludeBookId, query, limit, usePgroonga));
         }
-        String pgroongaQuery = usePgroonga ? lexicalCapability.passageQuery(query) : "";
+        String pgroongaQuery = usePgroonga ? PgroongaQuerySanitizer.toQuery(query) : "";
         List<CrossBookChunkRow> rows = usePgroonga && !pgroongaQuery.isEmpty()
                 ? chunkMapper.retrieveCrossBookPgroonga(
                         userId, excludeBookId, query, pgroongaQuery, vectorJson, client.modelName(), limit)
@@ -112,7 +117,7 @@ public class LibraryPassageRetrievalService {
     private List<CrossBookChunkRow> lexicalSearch(
             Long userId, Long excludeBookId, String query, int limit, boolean usePgroonga) {
         if (usePgroonga) {
-            String pgroongaQuery = lexicalCapability.passageQuery(query);
+            String pgroongaQuery = lexicalCapability.lexicalPassageQuery(query);
             if (!pgroongaQuery.isEmpty()) {
                 return chunkMapper.retrieveCrossBookPgroongaLexical(
                         userId, excludeBookId, query, pgroongaQuery, limit);

@@ -87,7 +87,7 @@ class PgroongaSearchIntegrationTest {
         Long first = seedChunk(userId, bookId, 0, 1, "第一章", "BODY", "一路只有雨声。", vector(0f, 1f));
         Long second = seedChunk(userId, bookId, 1, 2, "第二章", "BODY", "管理员在夜间整理了书架。", vector(1f, 0f));
         String question = "管理员怎样整理书架？";
-        assertThat(lexicalCapability.passageQuery(question)).contains("管理 OR", "书架");
+        assertThat(lexicalCapability.lexicalPassageQuery(question)).contains("管理 OR", "书架");
         assertThat(ragRetrieval.retrieve(bookId, question, 2, 0)).extracting(h -> h.chunkId()).containsExactly(first);
         assertThat(libraryRetrieval.search(question, null, 2)).extracting(h -> h.chunkId()).contains(second);
         // Separate edition: do not mutate the job already loaded in this MyBatis session.
@@ -96,8 +96,11 @@ class PgroongaSearchIntegrationTest {
         Long match = seedChunk(userId, lexical, 1, 2, "第二章", "BODY", "管理员在夜间整理了书架。", vector(1f, 0f));
         jdbc.update("UPDATE parse_jobs SET embedding_model='lexical-only' WHERE book_id=?", lexical);
         jdbc.update("UPDATE book_chunks SET embedding_model='lexical-only', embedding=NULL WHERE book_id=?", lexical);
+        org.mockito.Mockito.clearInvocations(embeddingClient);
+        assertThat(libraryRetrieval.search(question, bookId, 2)).extracting(h -> h.chunkId()).containsExactly(match);
         assertThat(ragRetrieval.retrieve(lexical, question, 1, null)).extracting(h -> h.chunkId()).containsExactly(match);
         assertThat(ragRetrieval.retrieve(lexical, question, 1, 0)).extracting(h -> h.chunkId()).doesNotContain(match);
+        org.mockito.Mockito.verifyNoInteractions(embeddingClient);
     }
 
     @Test

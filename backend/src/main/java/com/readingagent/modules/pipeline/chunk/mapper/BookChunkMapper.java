@@ -11,6 +11,16 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface BookChunkMapper extends BaseMapper<BookChunk> {
 
+    @Select("""
+            <script>
+            SELECT COALESCE(bool_and(embedding_model = 'lexical-only'), false)
+            FROM parse_jobs
+            WHERE user_id = #{userId} AND status = 'READY'
+              <if test="excludeBookId != null">AND book_id != #{excludeBookId}</if>
+            </script>
+            """)
+    boolean onlyLexicalBooks(@Param("userId") long userId, @Param("excludeBookId") Long excludeBookId);
+
     // Sample across the chapter, keeping its opening and the last permitted passage.
     @Select("""
             <script>

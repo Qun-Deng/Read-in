@@ -34,8 +34,8 @@ public class LexicalSearchCapability {
         return capability;
     }
 
-    /** This strategy applies to passage lookup only, not personal notes or exact names. */
-    public String passageQuery(String raw) {
+    /** Expanded terms improve lexical fallback but can displace vector hits under RRF. */
+    public String lexicalPassageQuery(String raw) {
         return expandPassages ? PgroongaQuerySanitizer.expandedPassageQuery(raw)
                 : PgroongaQuerySanitizer.toQuery(raw);
     }
