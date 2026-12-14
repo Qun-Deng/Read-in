@@ -100,7 +100,7 @@ public class LibraryPassageRetrievalService {
                     exception.getClass().getSimpleName());
             return mapRows(lexicalSearch(userId, excludeBookId, query, limit, usePgroonga));
         }
-        String pgroongaQuery = usePgroonga ? PgroongaQuerySanitizer.toQuery(query) : "";
+        String pgroongaQuery = usePgroonga ? lexicalCapability.passageQuery(query) : "";
         List<CrossBookChunkRow> rows = usePgroonga && !pgroongaQuery.isEmpty()
                 ? chunkMapper.retrieveCrossBookPgroonga(
                         userId, excludeBookId, query, pgroongaQuery, vectorJson, client.modelName(), limit)
@@ -112,7 +112,7 @@ public class LibraryPassageRetrievalService {
     private List<CrossBookChunkRow> lexicalSearch(
             Long userId, Long excludeBookId, String query, int limit, boolean usePgroonga) {
         if (usePgroonga) {
-            String pgroongaQuery = PgroongaQuerySanitizer.toQuery(query);
+            String pgroongaQuery = lexicalCapability.passageQuery(query);
             if (!pgroongaQuery.isEmpty()) {
                 return chunkMapper.retrieveCrossBookPgroongaLexical(
                         userId, excludeBookId, query, pgroongaQuery, limit);

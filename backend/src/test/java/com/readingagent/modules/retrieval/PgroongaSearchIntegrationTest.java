@@ -51,6 +51,7 @@ class PgroongaSearchIntegrationTest {
     @DynamicPropertySource
     static void jwtProperties(DynamicPropertyRegistry registry) {
         registry.add("jwt.secret", () -> Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()));
+        registry.add("retrieval.passage-bigrams", () -> true);
     }
 
     @Autowired JdbcTemplate jdbc;
@@ -78,6 +79,21 @@ class PgroongaSearchIntegrationTest {
     @AfterEach
     void clearUser() {
         UserContext.clear();
+    }
+
+    @Test
+    void longQuestionsRecallPartialTermsWithAndWithoutVectorsButRespectTheReadingBound() throws Exception {
+        Long bookId = seedBook(userId, "夜间图书馆");
+        Long first = seedChunk(userId, bookId, 0, 1, "第一章", "BODY", "一路只有雨声。", vector(0f, 1f));
+        Long second = seedChunk(userId, bookId, 1, 2, "第二章", "BODY", "管理员在夜间整理了书架。", vector(1f, 0f));
+        String question = "管理员怎样整理书架？";
+        assertThat(lexicalCapability.passageQuery(question)).contains("管理 OR", "书架");
+        assertThat(ragRetrieval.retrieve(bookId, question, 2, 0)).extracting(h -> h.chunkId()).containsExactly(first);
+        assertThat(libraryRetrieval.search(question, null, 2)).extracting(h -> h.chunkId()).contains(second);
+        jdbc.update("UPDATE parse_jobs SET embedding_model='lexical-only' WHERE book_id=?", bookId);
+        jdbc.update("UPDATE book_chunks SET embedding_model='lexical-only', embedding=NULL WHERE book_id=?", bookId);
+        assertThat(ragRetrieval.retrieve(bookId, question, 1, null)).extracting(h -> h.chunkId()).containsExactly(second);
+        assertThat(ragRetrieval.retrieve(bookId, question, 1, 0)).extracting(h -> h.chunkId()).doesNotContain(second);
     }
 
     @Test

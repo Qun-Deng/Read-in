@@ -21,7 +21,6 @@ import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.rag.rerank.ChunkReranker;
 import com.readingagent.modules.rag.rerank.NoOpChunkReranker;
 import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
-import com.readingagent.modules.retrieval.service.PgroongaQuerySanitizer;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
@@ -218,7 +217,7 @@ public class RagRetrievalService {
                     userId, bookId, normalizedQuery, limit, maxChunkIndex, usePgroonga);
             return rankVisible(normalizedQuery, lexicalChunks, visible);
         }
-        String pgroongaQuery = usePgroonga ? PgroongaQuerySanitizer.toQuery(normalizedQuery) : "";
+        String pgroongaQuery = usePgroonga ? lexicalCapability.passageQuery(normalizedQuery) : "";
         List<BookChunk> rawChunks = usePgroonga && !pgroongaQuery.isEmpty()
                 ? chunkMapper.retrievePgroonga(
                         userId, bookId, normalizedQuery, pgroongaQuery, vectorJson, model, limit, maxChunkIndex)
@@ -239,7 +238,7 @@ public class RagRetrievalService {
             Long userId, Long bookId, String normalizedQuery, int limit,
             Integer maxChunkIndex, boolean usePgroonga) {
         if (usePgroonga) {
-            String pgroongaQuery = PgroongaQuerySanitizer.toQuery(normalizedQuery);
+            String pgroongaQuery = lexicalCapability.passageQuery(normalizedQuery);
             if (!pgroongaQuery.isEmpty()) {
                 List<BookChunk> hits = chunkMapper.retrievePgroongaLexical(
                         userId, bookId, normalizedQuery, pgroongaQuery, limit, maxChunkIndex);
