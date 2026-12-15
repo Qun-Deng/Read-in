@@ -49,9 +49,9 @@ const visibleSteps = computed(() => (
 ))
 
 const latestStepText = computed(() => {
+  if (props.liveNote) return humanizeText(props.liveNote)
   const last = visibleSteps.value[visibleSteps.value.length - 1]
-  if (last) return last.displayText
-  return humanizeText(props.liveNote) || '正在思考…'
+  return last?.displayText || '正在思考…'
 })
 
 const collapsedSummary = computed(() => {

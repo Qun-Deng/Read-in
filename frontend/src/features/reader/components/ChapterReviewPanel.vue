@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { BookOpen, LoaderCircle, Send, Square } from 'lucide-vue-next'
 
 import type { ParseJobStatus } from '@/features/book/types'
@@ -24,14 +24,23 @@ let lastRequest: ChapterRequest | undefined
 function stop() {
   active.value?.abort()
   active.value = undefined
-  partial.value = ''
   error.value = '已停止生成'
 }
+
+watch(() => [props.bookId, props.spineIndex], () => {
+  stop()
+  lastRequest = undefined
+  thought.value = ''
+  partial.value = ''
+  answer.value = undefined
+  error.value = ''
+})
 
 async function submit() {
   if (active.value || props.parseStatus !== 'READY') return
   const question = thought.value.trim() || '请用中文回顾本章的核心观点，并提出一个值得继续思考的问题。'
   if (lastRequest?.question !== question) {
+    partial.value = ''
     lastRequest = {
       question,
       requestId: crypto.randomUUID(),
@@ -43,12 +52,18 @@ async function submit() {
   active.value = controller
   answer.value = undefined
   error.value = ''
-  partial.value = ''
+  let received = ''
   try {
     const result = await streamChapterReview(props.bookId, lastRequest, controller.signal, (text) => {
-      if (!controller.signal.aborted) partial.value += text
+      if (!controller.signal.aborted && text) {
+        received += text
+        partial.value = received
+      }
     })
-    if (!controller.signal.aborted) answer.value = result
+    if (!controller.signal.aborted) {
+      answer.value = result
+      partial.value = ''
+    }
   } catch (cause) {
     if (controller.signal.aborted) return
     const code = cause instanceof ApiError ? cause.code : 0
@@ -96,7 +111,8 @@ onBeforeUnmount(() => active.value?.abort())
       </form>
 
       <p v-if="error" class="mt-6 text-sm text-[#7A7770]" role="alert">{{ error }}</p>
-      <div v-else-if="active || answer" class="mt-7 border-t border-[#E5E2DC] pt-6">
+      <div v-if="active || answer || partial" class="mt-7 border-t border-[#E5E2DC] pt-6">
+        <p v-if="error && partial" class="mb-3 text-xs text-[#75664e]">未完成的回答</p>
         <p v-if="active" role="status" class="mb-3 flex items-center gap-2 text-xs text-[#7A7770]">
           <LoaderCircle class="animate-spin" :size="14" aria-hidden="true" /> 正在生成
         </p>

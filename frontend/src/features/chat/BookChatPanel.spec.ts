@@ -519,6 +519,59 @@ describe('BookChatPanel', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('重试成功'))
   })
 
+  it('preserves interrupted text, blocks mismatched retries and restores the question for editing', async () => {
+    vi.mocked(apiRequest).mockResolvedValue([])
+    vi.mocked(http.post)
+      .mockResolvedValueOnce({ data: responseStream(
+        'event:token\ndata:{"text":"首段"}\n\nevent:token\ndata:{"text":"和后文"}\n\nevent:error\ndata:{"code":504,"message":"timeout"}\n\n',
+      ) })
+      .mockResolvedValueOnce({ data: responseStream('event:error\ndata:{"code":410,"message":"ended"}\n\n') })
+    const wrapper = mountPanel('READY', { spineIndex: 2 })
+    await flushPromises()
+    const button = (name: string) => wrapper.findAll('button').find(b => b.text() === name)
+    await wrapper.get('textarea').setValue('上次读到哪里？')
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toContain('生成超时'))
+    expect(wrapper.get('[data-testid="book-partial"]').text()).toBe('首段和后文')
+    await button('整本书')!.trigger('click')
+    expect(wrapper.text()).toContain('请恢复原范围后重试')
+    expect(button('重试')).toBeUndefined()
+    await button('已读防剧透')!.trigger('click')
+    await button('重试')!.trigger('click')
+    await vi.waitFor(() => expect(button('重新生成')).toBeDefined())
+    expect(wrapper.get('[data-testid="book-partial"]').text()).toBe('首段和后文')
+    await button('修改问题')!.trigger('click')
+    expect(wrapper.get('textarea').element.value).toBe('上次读到哪里？')
+    expect(http.post).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not force the reader back to the bottom while more text arrives', async () => {
+    vi.mocked(apiRequest).mockResolvedValue([])
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    vi.mocked(http.post).mockResolvedValue({ data: new ReadableStream({ start(c) { controller = c } }) })
+    const wrapper = mountPanel()
+    await flushPromises()
+    const area = wrapper.get('[data-chat-scroll]')
+    Object.defineProperties(area.element, { scrollHeight: { value: 1400 }, clientHeight: { value: 400 } })
+    await wrapper.get('textarea').setValue('解释')
+    await wrapper.get('form').trigger('submit')
+    const push = (text: string) => controller.enqueue(new TextEncoder().encode(
+      'event:token\ndata:' + JSON.stringify({ text }) + '\n\n',
+    ))
+    push('第一段')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('第一段'))
+    area.element.scrollTop = 140
+    await area.trigger('scroll')
+    push('第二段')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('第二段'))
+    expect(area.element.scrollTop).toBe(140)
+    await wrapper.findAll('button').find(b => b.text() === '回到最新')!.trigger('click')
+    expect(area.element.scrollTop).toBe(1400)
+    controller.close()
+    await flushPromises()
+    wrapper.unmount()
+  })
+
   it('requires explicit regeneration after the server confirms a terminal failure', async () => {
     vi.mocked(apiRequest).mockResolvedValue([])
     vi.mocked(http.post)

@@ -749,6 +749,41 @@ test('does not offer generation for an unready index', async ({ page }) => {
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
+test('preserves a stopped book answer and requires the original scope for a retry', async ({ page }, info) => {
+  await page.addInitScript(() => {
+    const original = window.fetch
+    window.fetch = async (input, init) => {
+      if (!(input instanceof Request) || new URL(input.url).pathname !== '/api/agent/stream') return original(input, init)
+      const data = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('event:token\ndata:{"text":"钟声是记忆的线索。"}\n\n'))
+          input.signal.addEventListener('abort', () => controller.error(input.signal.reason), { once: true })
+        },
+      })
+      return new Response(data, { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+  })
+  await mockChapter(page, 'READY', TEST_EPUB)
+  await page.route('**/api/books/7/chat/sessions', route => route.fulfill({ json: { code: 200, data: [] } }))
+  await page.goto('/read/7')
+  await page.getByRole('button', { name: '伴读助手' }).click()
+  const dialog = page.getByRole('dialog')
+  const text = dialog.getByPlaceholder('向这本书提问')
+  await text.fill('钟声有什么作用？')
+  await dialog.getByRole('button', { name: '发送', exact: true }).click()
+  await expect(dialog.getByTestId('book-partial')).toHaveText('钟声是记忆的线索。')
+  await dialog.getByRole('button', { name: '停止生成' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('已停止生成')
+  await expect(dialog.getByTestId('book-partial')).toHaveText('钟声是记忆的线索。')
+  await dialog.getByRole('radio', { name: '整本书' }).click()
+  await expect(dialog.getByRole('button', { name: '重试', exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole('alert')).toContainText('请恢复原范围')
+  await page.screenshot({ path: info.outputPath('interrupted.png') })
+  await dialog.getByRole('button', { name: '修改问题' }).click()
+  await expect(text).toHaveValue('钟声有什么作用？')
+  await expect(text).toBeFocused()
+})
+
 test('stops a live stream on request or drawer close', async ({ page }) => {
   // A buffered route.fulfill cannot keep a response open after the first token.
   await page.addInitScript(() => {
@@ -774,8 +809,10 @@ test('stops a live stream on request or drawer close', async ({ page }) => {
   await expect(dialog.getByText('尚未完成')).toBeVisible()
   await dialog.getByText('停止生成').click()
   await expect(page.locator('html')).toHaveAttribute('data-aborts', '1')
-  await expect(dialog.getByText('尚未完成')).toHaveCount(0)
+  await expect(dialog.getByText('尚未完成')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toHaveText('已停止生成')
   await dialog.getByText('重试').click()
+  await expect(dialog.getByText('停止生成')).toBeVisible()
   await expect(dialog.getByText('尚未完成')).toBeVisible()
   await dialog.getByRole('button', { name: '关闭伴读助手' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-aborts', '2')
