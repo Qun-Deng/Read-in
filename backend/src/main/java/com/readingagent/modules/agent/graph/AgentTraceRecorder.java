@@ -30,7 +30,7 @@ public class AgentTraceRecorder {
                     truncate(agentName, 32, "ASSISTANT"),
                     truncate(mode, 32, "FACT_QA"));
         } catch (RuntimeException exception) {
-            log.warn("Unable to start agent trace run: {}", exception.getMessage());
+            log.warn("Unable to start agent trace requestId={} sessionId={} cause={}", requestId, sessionId, exception.getClass().getSimpleName());
             return null;
         }
     }
@@ -51,7 +51,7 @@ public class AgentTraceRecorder {
                     truncate(step.summary(), 500, step.nodeName()),
                     (int) Math.min(Integer.MAX_VALUE, Math.max(0L, step.durationMs())));
         } catch (RuntimeException exception) {
-            log.warn("Unable to record agent step {}: {}", step.nodeName(), exception.getMessage());
+            log.warn("Unable to record agent step runId={} stepIndex={} cause={}", runId, step.stepIndex(), exception.getClass().getSimpleName());
         }
     }
 
@@ -91,7 +91,7 @@ public class AgentTraceRecorder {
                     runId,
                     userId);
         } catch (RuntimeException exception) {
-            log.warn("Unable to finish agent trace run {}: {}", runId, exception.getMessage());
+            log.warn("Unable to finish agent trace run {}: {}", runId, exception.getClass().getSimpleName());
         }
     }
 

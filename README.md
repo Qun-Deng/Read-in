@@ -1,13 +1,21 @@
 # Read-in
 
-Spring Boot 3 backend with PostgreSQL, MyBatis-Plus, Flyway, JWT authentication and S3-compatible object storage.
-
 Read-in is a desktop web app for browser windows at least 1024 CSS pixels wide.
 It pairs a paginated EPUB reader with a scope-aware reading agent. The reader always has a visible
 boundary: **已读防剧透** (read so far), **当前章**, **整本书**, or **联查全书架**. The book companion and the
 library assistant share the same streaming agent, evidence registry, citation filter and durable trace.
 
-Planning (中文): [改进路线与验收标准](docs/improvement-roadmap.md) · [十项优先工作的实现盘点](docs/implementation-audit.md)
+Start with the bundled **《夜的图书馆》**: read chapter one, select **林舟** in chapter two,
+then check the source without leaving your page. Chapter review is a separate, explicit whole-chapter
+request. A ready book may use lexical-only retrieval if embeddings were unavailable. Guided routes,
+tiered model routing and budget enforcement are experiments, **off by default**.
+
+**Run:** [Requirements](#requirements) · [PowerShell](#run-locally-powershell) ·
+[Linux / macOS](#run-locally-linux--macos) · [Tests](#tests)
+
+**交付文档：** [四分钟演示与独立回归](docs/part6/delivery.md) · [架构与时序](docs/part6/architecture.md) ·
+[接口兼容清册](docs/part6/entrypoints.md) · [对账、限制与开关](docs/part6/operations.md) ·
+[合树后续](docs/part6/integration-followups.md)
 
 ## Reader Features
 
@@ -54,6 +62,7 @@ cleanly and never block application startup.
 ## Requirements
 
 - JDK 21 (set `JAVA_HOME` to the JDK).
+- Node.js 24 and npm for the frontend. Use a separate development environment, not a running production stack.
 - Docker with Linux containers running.
 - RabbitMQ is included in Docker Compose; its management console is available at `http://localhost:15672`.
 - Maven is provided by `backend/mvnw` and `backend/mvnw.cmd`.
@@ -174,14 +183,15 @@ embeds about one 500-character passage every two seconds, so a 100,000-character
 
 ### AI Gateway (Tiered Routing, Usage Ledger & Budgets)
 
-Every chat, streaming, and embedding call passes through `AiGatewayService`, which records real provider token usage
-(or deterministic CJK-aware estimates when omitted, never zeroing missing usage), USD cost, latency, and TTFT into
-`ai_usage_events` (viewable in **个人设置 → AI 用量与预算** and per-reply footers).
+The chat gateway and embedding client record calls in `ai_usage_events`. Provider usage, estimates
+and unknown usage are distinct. A partial failed stream may have incurred costs. Check individual
+events as well as **个人设置 → AI 用量与预算** and reply footers. Per-user rate limiting is local to
+one instance; budget checks read successful ledger entries, not atomic reservations across instances.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AI_GATEWAY_ROUTING_ENABLED` | `false` | Enable `taskKind:phase > phase > default` multi-provider routing and fallback chains |
-| `AI_GATEWAY_BUDGET_ENABLED` | `false` | Enforce per-run, daily, and monthly token/USD limits (returns HTTP 429 on breach) |
+| `AI_GATEWAY_BUDGET_ENABLED` | `false` | Check per-run, daily and monthly limits (429; after stream opening this can be an SSE error) |
 | `AI_GATEWAY_DAILY_TOKEN_LIMIT`, `AI_GATEWAY_DAILY_COST_USD_LIMIT` | `200000`, `2.00` | Per-user daily soft/hard budget limits |
 | `AI_GATEWAY_MONTHLY_COST_USD_LIMIT` | `20.00` | Per-user monthly USD cap |
 | `AI_GATEWAY_PER_RUN_TOKEN_LIMIT`, `AI_GATEWAY_PER_RUN_COST_USD_LIMIT` | `30000`, `0.25` | Single-run token and USD guardrails |
@@ -245,7 +255,9 @@ default to `read_in_rabbit` / `local_dev_only` and must be overridden outside lo
 
 ## Endpoints
 
-The reader and library both use `POST /api/agent/stream`. Retry a lost response with the same
+Book conversations and the library assistant use `POST /api/agent/stream` (`done.content`).
+Chapter review still uses `POST /api/books/{bookId}/chat/stream` (`done.answer`).
+For the unified Agent, retry a lost response with the same
 `requestId` and unchanged input to replay a committed answer without running the model again.
 SSE error 409 signals an active or incompatible request; 410 means that attempt failed and cannot be
 replayed. Only explicit regeneration starts a new attempt. New clients confirming a card through
@@ -455,15 +467,31 @@ With Docker running, execute from `backend`:
 ./mvnw test        # Linux / macOS
 ```
 
-GitHub Actions runs the backend tests and the frontend unit tests and production build on every push and pull request.
+From `frontend` (PowerShell; Windows defaults to Edge, Linux uses Playwright Chromium):
+
+```powershell
+npm ci
+npm test
+node --test ../eval/agent/report.test.mjs
+npm run build
+$env:E2E_PORT = "15316"
+npm run test:e2e -- e2e/stream-contract.spec.ts
+```
+
+Omit the spec path for the full browser suite. [GitHub Actions](.github/workflows/ci.yml) runs
+the Maven suite, frontend unit and report tests, type check, build and mocked Playwright suite
+on pull requests and pushes to main.
 
 The tests use `@SpringBootTest`, MockMvc and disposable PostgreSQL and SeaweedFS Testcontainers, not local services.
 The test JWT key is generated in memory. No `JWT_SECRET` or running Compose database is required for tests.
 Transactional tests roll back automatically; the concurrent-registration test explicitly cleans its user.
 Coverage includes registration, BCrypt, duplicate/concurrent usernames, login, JWT validation, current-user isolation,
 EPUB structure validation, SHA-256 deduplication and upload rollback cleanup.
-AI tests mock the embedding and chat model boundaries; no real model API is called.
+Use mock endpoints for tests, not personal credentials. Some legacy flows can still attempt
+embedding lookup even with a mocked answer generator; see [isolated test setup](docs/part6/delivery.md).
 Chat tests cover scoped retrieval, prompt-injection data fencing, invalid citation removal, empty retrieval,
 request idempotency, cross-user denial, model exceptions, stream timeouts and client-disconnect cancellation.
 The book integration suite also exercises the complete upload, listing, status, download URL and deletion lifecycle
 for two users, including duplicate-content rules and cross-user authorization failures.
+
+Planning (中文): [改进路线与验收标准](docs/improvement-roadmap.md) · [十项优先工作的实现盘点](docs/implementation-audit.md)

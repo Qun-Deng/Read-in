@@ -31,7 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AssistantConversationStore {
     static final int SESSION_LIST_LIMIT = 30;
 
-    /** answerStatus/answer are set when the requestId was already used (a retry). */
+    /** Only the transaction that inserted the question gets a questionId authorizing generation. */
     public record Turn(Long sessionId, UUID requestId, Long questionId, Long answerId,
                        String answerStatus, AssistantMessageVO answer) {
     }
@@ -52,13 +52,18 @@ public class AssistantConversationStore {
 
     @Transactional
     public Turn startTurn(long userId, Long sessionId, UUID requestId, String question) {
+        // Match the unified endpoint's short create-or-replay lock, not the lifetime of a model call.
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT pg_try_advisory_xact_lock(hashtextextended(?, ?))",
+                Boolean.class, requestId.toString(), userId))) {
+            throw new BusinessException(409, "This question is already being answered");
+        }
         List<Turn> existing = jdbc.query("""
-                SELECT q.session_id, q.id AS question_id, a.id AS answer_id, a.status
+                SELECT q.session_id, a.id AS answer_id, a.status
                 FROM chat_messages q
                 JOIN chat_sessions s ON s.id = q.session_id AND s.scope = 'LIBRARY'
                 LEFT JOIN chat_messages a ON a.user_id = q.user_id AND a.request_id = q.request_id AND a.role = 'ASSISTANT'
                 WHERE q.user_id = ? AND q.request_id = ? AND q.role = 'USER'
-                """, (rs, i) -> new Turn(rs.getLong("session_id"), requestId, rs.getLong("question_id"),
+                """, (rs, i) -> new Turn(rs.getLong("session_id"), requestId, null,
                 rs.getLong("answer_id"), rs.getString("status"), null), userId, requestId);
         if (!existing.isEmpty()) {
             Turn turn = existing.getFirst();

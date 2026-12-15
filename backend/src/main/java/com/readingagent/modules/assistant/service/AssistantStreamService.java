@@ -3,6 +3,8 @@ package com.readingagent.modules.assistant.service;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.graph.AgentTraceRecorder;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.assistant.service.AgentSseStream.Stage;
 import com.readingagent.modules.assistant.agent.AssistantAnswerGenerator;
 import com.readingagent.modules.assistant.agent.AssistantSkill;
 import com.readingagent.modules.assistant.agent.CitationFilter;
@@ -17,7 +19,6 @@ import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
 import com.readingagent.modules.memory.service.MemoryService;
 import com.readingagent.modules.plan.model.dto.CreateReplanProposalRequest;
 import com.readingagent.modules.plan.replan.PlanReplanService;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.ZoneId;
@@ -26,19 +27,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import reactor.core.Disposable;
+import reactor.core.publisher.BaseSubscriber;
 
 /**
  * Legacy compatibility SSE service for {@code POST /api/assistant/stream}.
@@ -98,35 +98,14 @@ public class AssistantStreamService {
     }
 
     public SseEmitter start(long userId, AssistantQuestionRequest request, ZoneId zone, Runnable onFinished) {
-        Runnable finishHook = onFinished == null ? () -> {} : onFinished;
         SseEmitter emitter = new SseEmitter(timeoutMs);
-        Stream stream = new Stream(emitter);
-        emitter.onCompletion(() -> {
-            try {
-                stream.cancel();
-            } finally {
-                finishHook.run();
-            }
-        });
-        emitter.onTimeout(() -> {
-            try {
-                stream.timeout();
-            } finally {
-                finishHook.run();
-            }
-        });
-        emitter.onError(exception -> {
-            try {
-                stream.cancel();
-            } finally {
-                finishHook.run();
-            }
-        });
-        executor.execute(() -> asUser(userId, () -> run(userId, request, zone, stream)));
+        var stream = new AgentSseStream(emitter, "Assistant", request.requestId(), request.sessionId(), onFinished);
+        executor.execute(() -> UserContext.runAs(userId, () -> run(userId, request, zone, stream)));
         return emitter;
     }
 
-    private void run(long userId, AssistantQuestionRequest request, ZoneId zone, Stream stream) {
+    private void run(long userId, AssistantQuestionRequest request, ZoneId zone, AgentSseStream stream) {
+        if (stream.cancelled()) return;
         AssistantConversationStore.Turn turn;
         try {
             turn = store.startTurn(userId, request.sessionId(), request.requestId(), request.question());
@@ -134,8 +113,10 @@ public class AssistantStreamService {
             stream.fail(exception);
             return;
         }
+        stream.bind(turn.sessionId(), null);
         stream.send("meta", Map.of("sessionId", turn.sessionId(), "requestId", turn.requestId()));
         if (turn.answer() != null) {
+            stream.stage(Stage.REPLAY);
             var answer = turn.answer();
             stream.done(new AssistantAnswerVO(turn.sessionId(), turn.requestId(), answer.content(),
                     answer.citations(), answer.actions()));
@@ -152,10 +133,22 @@ public class AssistantStreamService {
                 .map(recorder -> recorder.startRun(
                         userId, turn.sessionId(), turn.requestId(), "ASSISTANT", requestedMode.name()))
                 .orElse(null);
+        stream.bind(turn.sessionId(), runId);
 
+        var runContext = AiCallContext.current().withRun(runId, turn.sessionId(), turn.requestId());
+        var current = new AtomicReference<AssistantSkill.Gathered>();
+        Consumer<Throwable> failure = error -> {
+            if (!stream.claimTurn()) return;
+            settleFailure(userId, turn, requestedMode, current.get(), runId, runStart, error);
+            stream.fail(error);
+        };
+        stream.onAbort(failure);
         try {
+            if (stream.cancelled()) return;
+            stream.stage(Stage.HISTORY);
             List<HistoryMessage> history = store.history(userId, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
-            AssistantSkill.Gathered gathered = skill.gather(
+            stream.stage(Stage.EXECUTION);
+            AssistantSkill.Gathered gathered = AiCallContext.callWith(runContext, () -> skill.gather(
                     userId,
                     turn.sessionId(),
                     request.question(),
@@ -169,8 +162,10 @@ public class AssistantStreamService {
                                 "label", stepLabel(step.nodeName()),
                                 "summary", step.summary(),
                                 "durationMs", step.durationMs()));
-                    });
+                    }));
 
+            current.set(gathered);
+            if (stream.cancelled()) return;
             List<String> facts = new ArrayList<>(gathered.context().facts());
             List<AssistantActionVO> actions = new ArrayList<>();
             if (gathered.proposeReplan()) {
@@ -193,47 +188,62 @@ public class AssistantStreamService {
                     "modeLabel", gathered.mode().displayLabel(),
                     "reflectionRounds", gathered.reflectionRounds()));
 
-            if (stream.cancelled()) {
-                store.fail(userId, turn, "Client disconnected");
-                finishTrace(runId, userId, gathered, "CANCELLED", elapsedMs(runStart), "Client disconnected");
-                return;
-            }
-
+            if (stream.cancelled()) return;
+            stream.stage(Stage.ANSWER);
             StringBuilder raw = new StringBuilder();
             StringBuilder pending = new StringBuilder();
-            Disposable subscription = generator.stream(request.question(), history, context)
-                    .timeout(Duration.ofMillis(timeoutMs))
-                    .filter(token -> token != null && !token.isEmpty())
-                    .subscribe(
-                            token -> {
-                                raw.append(token);
-                                pending.append(token);
-                                String safe = CitationFilter.drainCompleteText(context.evidence(), pending);
-                                if (!safe.isEmpty()) {
-                                    stream.send("token", Map.of("text", safe));
-                                }
-                            },
-                            error -> asUser(userId, () -> {
-                                store.fail(userId, turn, error.getClass().getSimpleName());
-                                finishTrace(runId, userId, gathered, "FAILED", elapsedMs(runStart),
-                                        error.getClass().getSimpleName());
-                                stream.fail(error);
-                            }),
-                            () -> asUser(userId, () -> {
-                                String tail = CitationFilter.flushPending(context.evidence(), pending);
-                                if (!tail.isEmpty()) {
-                                    stream.send("token", Map.of("text", tail));
-                                }
-                                finish(userId, turn, request.question(), context, raw.toString(),
-                                        actions, gathered, runId, runStart, stream);
-                            }));
-            stream.subscription(subscription);
+            var subscriber = new BaseSubscriber<String>() {
+                @Override
+                protected void hookOnNext(String token) {
+                    raw.append(token);
+                    String safe = CitationFilter.drainCompleteText(context.evidence(), pending.append(token));
+                    if (!safe.isEmpty()) stream.send("token", Map.of("text", safe));
+                }
+
+                @Override
+                protected void hookOnError(Throwable error) {
+                    failure.accept(error);
+                }
+
+                @Override
+                protected void hookOnComplete() {
+                    UserContext.runAs(userId, () -> AiCallContext.runWith(runContext, () -> {
+                        String tail = CitationFilter.flushPending(context.evidence(), pending);
+                        if (!tail.isEmpty()) stream.send("token", Map.of("text", tail));
+                        if (stream.claimTurn()) {
+                            finish(userId, turn, request.question(), context, raw.toString(),
+                                    actions, gathered, runId, runStart, stream);
+                        }
+                    }));
+                }
+            };
+            stream.subscription(subscriber);
+            if (!stream.cancelled()) {
+                AiCallContext.runWith(runContext, () -> generator.stream(request.question(), history, context)
+                        .timeout(Duration.ofMillis(timeoutMs))
+                        .filter(token -> !token.isEmpty())
+                        .subscribe(subscriber));
+            }
         } catch (Throwable exception) {
-            store.fail(userId, turn, exception.getClass().getSimpleName());
-            traceRecorder.ifPresent(recorder -> recorder.finishRun(
-                    runId, userId, requestedMode.name(), "FAILED", 0, 0, 0,
-                    elapsedMs(runStart), exception.getClass().getSimpleName()));
-            stream.fail(exception);
+            failure.accept(exception);
+        }
+    }
+
+    private void settleFailure(long userId, AssistantConversationStore.Turn turn, AssistantMode mode,
+            AssistantSkill.Gathered gathered, Long runId, long start, Throwable error) {
+        boolean cancelled = error instanceof CancellationException;
+        String reason = cancelled ? "Client disconnected" : error.getClass().getSimpleName();
+        String status = cancelled ? "CANCELLED" : "FAILED";
+        try {
+            store.fail(userId, turn, reason);
+            if (gathered == null) {
+                traceRecorder.ifPresent(recorder -> recorder.finishRun(runId, userId, mode.name(),
+                        status, 0, 0, 0, elapsedMs(start), reason));
+            } else {
+                finishTrace(runId, userId, gathered, status, elapsedMs(start), reason);
+            }
+        } catch (RuntimeException exception) {
+            log.warn("Cannot settle assistant run {}: {}", runId, exception.getClass().getSimpleName());
         }
     }
 
@@ -259,21 +269,25 @@ public class AssistantStreamService {
             AssistantSkill.Gathered gathered,
             Long runId,
             long runStart,
-            Stream stream) {
-        if (stream.cancelled()) {
-            store.fail(userId, turn, "Client disconnected");
-            finishTrace(runId, userId, gathered, "CANCELLED", elapsedMs(runStart), "Client disconnected");
-            return;
-        }
+            AgentSseStream stream) {
+        CitationFilter.Result filtered;
         try {
-            CitationFilter.Result filtered = CitationFilter.apply(raw, context.evidence());
+            stream.stage(Stage.VALIDATION);
+            filtered = CitationFilter.apply(raw, context.evidence());
             if (filtered.text().isBlank()) {
                 throw new BusinessException(502, "The assistant returned an empty answer");
             }
+            stream.stage(Stage.COMMIT);
             store.complete(userId, turn, filtered.text(), filtered.cited(), actions);
-            finishTrace(runId, userId, gathered, "COMPLETED", elapsedMs(runStart), null);
-            stream.done(new AssistantAnswerVO(turn.sessionId(), turn.requestId(), filtered.text(),
-                    filtered.cited().stream().map(AssistantCitationVO::from).toList(), actions));
+        } catch (Throwable exception) {
+            settleFailure(userId, turn, gathered.mode(), gathered, runId, runStart, exception);
+            stream.fail(exception);
+            return;
+        }
+        finishTrace(runId, userId, gathered, "COMPLETED", elapsedMs(runStart), null);
+        stream.done(new AssistantAnswerVO(turn.sessionId(), turn.requestId(), filtered.text(),
+                filtered.cited().stream().map(AssistantCitationVO::from).toList(), actions));
+        try {
             titleService.ifPresent(service -> service.scheduleAutoTitle(
                     userId, turn.sessionId(), question, filtered.text()));
             memoryService.ifPresent(service -> {
@@ -290,10 +304,8 @@ public class AssistantStreamService {
                 service.scheduleConsolidation(userId, turn.sessionId(), HISTORY_MESSAGES,
                         question, filtered.text(), bookIds, bookTitles);
             });
-        } catch (Throwable exception) {
-            store.fail(userId, turn, exception.getClass().getSimpleName());
-            finishTrace(runId, userId, gathered, "FAILED", elapsedMs(runStart), exception.getClass().getSimpleName());
-            stream.fail(exception);
+        } catch (RuntimeException exception) {
+            log.warn("Post-answer work skipped for assistant run {}: {}", runId, exception.getClass().getSimpleName());
         }
     }
 
@@ -329,102 +341,5 @@ public class AssistantStreamService {
 
     private static long elapsedMs(long startNanos) {
         return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
-    }
-
-    private static void asUser(long userId, Runnable action) {
-        UserContext.setUserId(userId);
-        try {
-            action.run();
-        } finally {
-            UserContext.clear();
-        }
-    }
-
-    private static final class Stream {
-        private final SseEmitter emitter;
-        private final AtomicBoolean terminal = new AtomicBoolean();
-        private final AtomicReference<Disposable> subscription = new AtomicReference<>();
-
-        Stream(SseEmitter emitter) {
-            this.emitter = emitter;
-        }
-
-        void send(String name, Object data) {
-            if (!terminal.get()) {
-                sendRaw(name, data);
-            }
-        }
-
-        void done(AssistantAnswerVO answer) {
-            if (terminal.compareAndSet(false, true)) {
-                sendRaw("done", answer);
-                dispose();
-                emitter.complete();
-            }
-        }
-
-        void fail(Throwable exception) {
-            if (!terminal.compareAndSet(false, true)) {
-                return;
-            }
-            dispose();
-            BusinessException business = map(exception);
-            try {
-                emitter.send(SseEmitter.event().name("error")
-                        .data(Map.of("code", business.getCode(), "message", business.getMessage()),
-                                MediaType.APPLICATION_JSON));
-                emitter.complete();
-            } catch (IOException | IllegalStateException sendFailure) {
-                emitter.completeWithError(sendFailure);
-            }
-        }
-
-        void cancel() {
-            if (terminal.compareAndSet(false, true)) {
-                dispose();
-            }
-        }
-
-        void timeout() {
-            cancel();
-            emitter.completeWithError(new TimeoutException("Assistant stream timed out"));
-        }
-
-        boolean cancelled() {
-            return terminal.get();
-        }
-
-        void subscription(Disposable disposable) {
-            subscription.set(disposable);
-            if (terminal.get()) {
-                disposable.dispose();
-            }
-        }
-
-        private void sendRaw(String name, Object data) {
-            try {
-                emitter.send(SseEmitter.event().name(name).data(data, MediaType.APPLICATION_JSON));
-            } catch (IOException | IllegalStateException exception) {
-                cancel();
-            }
-        }
-
-        private void dispose() {
-            Disposable disposable = subscription.getAndSet(null);
-            if (disposable != null && !disposable.isDisposed()) {
-                disposable.dispose();
-            }
-        }
-
-        private static BusinessException map(Throwable exception) {
-            if (exception instanceof BusinessException business) {
-                return business;
-            }
-            if (exception instanceof TimeoutException) {
-                return new BusinessException(504, "Language model request timed out");
-            }
-            log.error("Assistant stream failed: {}", exception.getClass().getSimpleName());
-            return new BusinessException(500, "Assistant stream failed");
-        }
     }
 }
