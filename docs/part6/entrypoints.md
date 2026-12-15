@@ -15,7 +15,7 @@
 | 未见当前页面直接调用 → BookChatController.ask | POST /api/books/{bookId}/chat；同步问答 | 同一 ChatQuestionRequest 和占用规则；Result 包裹 GroundedAnswerVO 或异常，非 SSE | C，BOOK；与流入口共享会话和已提交答案 | GroundedChatControllerIntegrationTest、ChatSessionPersistenceIntegrationTest |
 | 未见当前页面直接调用 → AssistantController.stream | POST /api/assistant/stream，可带 tz、mode；旧书架助手 | UUID；meta → step* → context → token* → done 或 error；已完成可重放，非可执行轮次 409，无 Agent 指纹和 410 保证 | C + T (ASSISTANT)，LIBRARY；AssistantConversationStore.history 取此前完成消息；可产生计划建议 | AssistantIntegrationTest、AssistantAgentTest |
 
-基线风险：旧助手对已存在 PENDING 仍返回 questionId，服务据此继续生成；订阅取消也可能没有终态回调。不能把主链已有的去重和重启回收保证推断到旧链。书聊面板断流重试复用原号，410 后需读者点击“重新生成”；联想提示返回本书，不自动重发。
+基线风险：旧助手对已存在 PENDING 仍返回 questionId，服务据此继续生成；订阅取消也可能没有终态回调。Part 6 用短事务认领和独立收尾修正，见 LegacyStreamContractIntegrationTest。不能把主链已有的去重和重启回收保证推断到旧链。书聊面板断流重试复用原号，410 后需读者点击“重新生成”；联想提示返回本书，不自动重发。
 
 ## 会话和辅助入口
 
@@ -25,14 +25,14 @@
 |---|---|---|
 | GET B/sessions | BookChatPanel → chatSessionsQuery，摘要列表 | 读 C；ChatSessionPersistenceIntegrationTest |
 | GET B/sessions/{sessionId} | BookChatPanel → getChatConversation，消息、引用及可用轨迹 | 读 C、T；ChatSessionPersistenceIntegrationTest、chatApi.spec |
-| DELETE B/sessions/{sessionId} | BookChatPanel → deleteChatSession，成功 data 为 null | 删除所属会话，级联消息和引用；ChatSessionPersistenceIntegrationTest |
+| DELETE B/sessions/{sessionId} | BookChatPanel → deleteChatSession，成功 data 为 null | 删除所属会话，级联消息和引用；GroundedChatControllerIntegrationTest |
 | GET A/sessions | AssistantPage → listAssistantSessions，标题与摘要 | 读 C；AssistantIntegrationTest |
 | GET A/sessions/{sessionId} | AssistantPage → getAssistantConversation，消息、引用、动作及可用轨迹 | 读 C、T；AssistantIntegrationTest |
 | PATCH A/sessions/{sessionId} | AssistantPage → renameAssistantSession，返回更新摘要 | 更新 chat_sessions；AssistantIntegrationTest |
 | DELETE A/sessions/{sessionId} | AssistantPage → deleteAssistantSession，成功 data 为 null | 删除所属会话及关联消息、引用；AssistantIntegrationTest |
-| GET A/runs?limit=、GET A/runs/{runId}、GET A/metrics?days= | 未见页面直接调用，分别为执行列表、详情和统计，不只服务旧生成器 | AgentTraceQueryService 读 T；AssistantIntegrationTest |
+| GET A/runs?limit=、GET A/runs/{runId}、GET A/metrics?days= | 未见页面直接调用，分别为执行列表、详情和统计，不只服务旧生成器 | AgentTraceQueryService 读 T；AgentTraceApiIntegrationTest |
 | GET /api/ai/usage/runs/{runId} | TurnUsageMeta → getRunCosts，前后台调用和费用 | 校验 agent_runs 归属，读 ai_usage_events；AiGatewayIntegrationTest |
-| GET /api/agent/mcp/status | 书聊、助手查工具状态 | 读运行时连接状态，不写会话；agentApi.test |
+| GET /api/agent/mcp/status | 书聊、助手查工具状态 | 读运行时连接状态，不写会话；chapter-review.spec 模拟该响应，不验证真实 MCP |
 | POST /api/agent/links/{sessionId}/close | LinkedReadingPanel 关闭联想，返回布尔值 | 据 chat_messages 更新 chat_sessions；ReadingAgentStreamIntegrationTest |
 | POST /api/agent/proposals/confirm | 书聊、助手、联想显式确认，沿用原 requestId + actionIndex；旧请求可缺省，不承诺同等去重 | 读已提交回答，写确认回执及对应业务资源；AgentActionProposalIntegrationTest。计划审批仍走计划模块 |
 
