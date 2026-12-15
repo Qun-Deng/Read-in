@@ -116,6 +116,7 @@ class MemoryBriefAndMem0IntegrationTest {
     @Autowired MemoryService memoryService;
     @Autowired ReaderMemoryRepository memoryRepository;
     @MockitoBean MemoryConsolidator consolidator;
+    @MockitoBean com.readingagent.modules.pipeline.embedding.EmbeddingClient embeddings;
 
     @Test
     void memoryBriefApiPreservesUserEditedExplicitPreferencesAcrossRefresh() throws Exception {
