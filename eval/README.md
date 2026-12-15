@@ -1,4 +1,15 @@
-# Retrieval evaluation
+# Read-in 评测
+
+当前入口：[Part 7 离线语料、账号和快照](part7/README.md)。只准备数据时不要运行下面的检索实验或旧 live 命令，它们可能请求模型。
+
+| 资产 | 运行边界 |
+|---|---|
+| [八本书的版本清单](part7/manifest.json) | 新评测，开发和留出分开；目前不发布回答质量分 |
+| [111 道检索题](retrieval/questions.jsonl) | 四本旧版书的历史检索回归，不能直接迁移答案或与八本书合计 |
+| [30 道 Agent 题](agent/README.md) | 两本合成书的契约回归；保留脚本、人工复核和真实调用报告，区分模型与回放 |
+| [历史结果索引](results/README.md) | 同一回放仅保留最后版本为入口，旧版已固定到 Git 历史 |
+
+## Retrieval evaluation (historical corpus)
 
 A fixed question set over four Chinese books, run against the real EPUB parser, index writer and
 retrieval services, so every retrieval change can be measured before and after.

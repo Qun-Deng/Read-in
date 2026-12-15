@@ -29,7 +29,7 @@ Linux/macOS 在 `backend` 下运行 `./mvnw '-Dtest=ReadingAgentStreamIntegratio
 - `identity` 只用于脚本模型选择实际查到的原句，`entityOutcome` 区分已核验身份、相似候选和证据不足。没有证据时不编造候选。人物专用路径最多两次检索、两次 ASSESS，最终回答直接展示核验引文，不再发起流式生成。真实模型不会收到期望姓名、身份或结果字段。
 - `comparison.quotes` 指定脚本评估器应在相应书和材料类型中寻找的原句。只有真实检索返回该句，脚本才会返回候选编号。`comparison.outcome` 校验服务端的覆盖判断，`comparison.answer` 可调整不同检索顺序下的引用编号。见[跨书对比报告](../results/agent-replay-v3.md)。
 - `sources` 是必须在最终引用摘要中出现的短句；`missingBook` 不得被引用；`forbidden` 不得出现在模型输入和 SSE；`reject` 仅针对脚本固定工具顺序下的无效编号。真实 Chat 按本轮最终引用核验标签，不以脚本序号判错。`action` 是唯一允许产生的提案类型，缺省不允许提案。
-- [v1 基线](../results/agent-replay-v1.md) 中的三个已知例外已经改为硬断言。模型输入越界、返回未装配的引用、缺失来源、未授权动作均会使测试失败。
+- [归档的 v1 基线](../results/README.md) 中的三个已知例外已经改为硬断言。模型输入越界、返回未装配的引用、缺失来源、未授权动作均会使测试失败。
 
 ## 指标边界
 

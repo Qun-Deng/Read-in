@@ -15,7 +15,7 @@ SSE `context.task=CROSS_BOOK_COMPARE`。下列 `comparisonOutcome` 描述的是�
 
 ## 回放结果
 
-按[运行说明](../agent/README.md)使用同一套 30 题和固定测试向量。两书题的比较数据如下；其余 22 题沿用 [v2](agent-replay-v2.md) 的路径。
+按[运行说明](../agent/README.md)使用同一套 30 题和固定测试向量。两书题的比较数据如下；其余 22 题沿用 [归档的 v2](README.md) 的路径。
 
 | 8 道两书题 | 同步 Chat | 流式 Chat | 工具计数 | 登记材料 | 最终装配 |
 |---|---:|---:|---:|---:|---:|
