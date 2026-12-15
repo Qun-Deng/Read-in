@@ -143,6 +143,41 @@ class ReflectionIntegrationTest {
                 .isEqualTo("我的札记");
     }
 
+    @Test
+    void searchesAllMaterialsBeforePagingEvenWithoutAnIndex() throws Exception {
+        var owner = registerAndLogin("mat_" + shortId());
+        var other = registerAndLogin("other_" + shortId());
+        long book = seedBook(owner.id(), "Materials");
+        long second = seedBook(owner.id(), "Other");
+        String path = "/api/books/" + book + "/materials";
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(jsonPath("$.data.emptyBook").value(true));
+        jdbc.update("""
+                INSERT INTO reading_notes(user_id,book_id,quote,content,chapter_title)
+                SELECT ?, ?, '摘录' || i, CASE WHEN i=1 THEN '100%读过' END, '第一章' FROM generate_series(1,101) i
+                """, owner.id(), book);
+        create(owner.token(), second, null, null, "100%读过");
+        long id = idOf(create(owner.token(), book, 2, "第二章", "100%读过"));
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)).param("page", "6"))
+                .andExpect(jsonPath("$.data.results.total").value(102))
+                .andExpect(jsonPath("$.data.results.records[1].note.quoteText").value("摘录1"));
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)).param("q", "%"))
+                .andExpect(jsonPath("$.data.results.total").value(2));
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)).param("kind", "ANNOTATION")
+                        .param("chapter", "第一章"))
+                .andExpect(jsonPath("$.data.results.total").value(1));
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)).param("color", "BLUE"))
+                .andExpect(jsonPath("$.data.results.total").value(1));
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(other))).andExpect(status().isNotFound());
+        String star = path + "/REFLECTION/" + id + "/favorite?value=true";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(star)
+                .header(HttpHeaders.AUTHORIZATION, bearer(other))).andExpect(status().isNotFound());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(star)
+                .header(HttpHeaders.AUTHORIZATION, bearer(owner))).andExpect(status().isOk());
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)).param("favorites", "true"))
+                .andExpect(jsonPath("$.data.results.records[0].reflection.id").value(id));
+    }
+
     private ResultActions create(String token, Long bookId, Integer spineIndex, String chapterTitle, String content)
             throws Exception {
         var body = new LinkedHashMap<String, Object>();
