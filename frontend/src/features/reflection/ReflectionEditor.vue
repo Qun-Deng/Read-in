@@ -50,6 +50,7 @@ function discard() {
 const saving = ref(false)
 const errorMessage = ref('')
 const textarea = ref<HTMLTextAreaElement | null>(null)
+const dialog = ref<HTMLDialogElement>()
 
 const scope = computed(() => reflectionScope(props.reflection ?? {
   spineIndex: props.spineIndex ?? null,
@@ -86,25 +87,33 @@ async function save(): Promise<void> {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && !discardOpen.value) requestClose()
+  if (event.key === 'Escape' && !discardOpen.value) {
+    event.preventDefault()
+    requestClose()
+  }
   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void save()
 }
 
 onMounted(() => {
+  // The reading companion itself is a modal dialog. A body overlay would be inert below it.
+  dialog.value?.showModal?.()
   document.addEventListener('keydown', onKeydown)
   void nextTick(() => textarea.value?.focus())
 })
-onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  dialog.value?.close?.()
+  document.removeEventListener('keydown', onKeydown)
+})
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-[#1A1918]/25 px-4" @mousedown.self="requestClose">
-      <section
-        role="dialog"
+      <dialog
+        ref="dialog"
+        @cancel.prevent="requestClose"
         aria-modal="true"
         aria-labelledby="reflection-editor-title"
-        class="flex max-h-[90dvh] w-full max-w-[560px] flex-col rounded border border-[#D8D4CC] bg-[#FCFBF9] p-7 text-[#1A1918]"
+        class="fixed inset-0 m-auto max-h-[90dvh] w-full max-w-[560px] flex-col rounded border border-[#D8D4CC] bg-[#FCFBF9] p-7 text-[#1A1918] open:flex backdrop:bg-[#1A1918]/25"
       >
         <div class="flex items-start justify-between gap-6">
           <div class="min-w-0">
@@ -144,10 +153,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
             保存
           </button>
         </div>
-      </section>
-    </div>
+        <ConfirmModal contained :open="discardOpen" title="放弃未保存的札记？" confirm-label="放弃修改"
+          :description="retained ? '取消后可继续编辑，或保留草稿到本标签页关闭。' : '关闭后本次修改将丢失。'"
+          @cancel="discardOpen = false" @confirm="discard" />
+      </dialog>
   </Teleport>
-  <ConfirmModal :open="discardOpen" title="放弃未保存的札记？" confirm-label="放弃修改"
-    :description="retained ? '取消后可继续编辑，或保留草稿到本标签页关闭。' : '关闭后本次修改将丢失。'"
-    @cancel="discardOpen = false" @confirm="discard" />
 </template>

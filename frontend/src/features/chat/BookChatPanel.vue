@@ -44,6 +44,8 @@ import type { SelectionAskRequest } from '@/features/reader/components/Highlight
 import QuickReadingAnswer from '@/features/reader/components/QuickReadingAnswer.vue'
 import LinkedReadingPanel, { type LinkOrigin } from './LinkedReadingPanel.vue'
 import AnswerDraft from '@/features/reflection/AnswerDraft.vue'
+import ReflectionEditor from '@/features/reflection/ReflectionEditor.vue'
+import { confirmEdited } from '@/features/reflection/reflectionApi'
 import { savedScope, type ReadingBrief, type ReadingSource } from '@/features/reader/readingBrief'
 import { ApiError } from '@/shared/api/api-error'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
@@ -707,6 +709,21 @@ function actionCardKey(requestId: string, action: AgentActionProposal, idx: numb
   return `${requestId}-${action.type}-${action.proposalId ?? idx}`
 }
 
+const editingCard = ref<string>()
+function draftFor(requestId: string, action: AgentActionProposal, index: number) {
+  return {
+    key: 'card.' + requestId + '.' + index,
+    initial: String(action.payload?.content ?? ''),
+    submit: async (content: string) => (await confirmEdited(requestId, index, action.payload!, content)).resourceId,
+  }
+}
+
+function cardSaved(key: string) {
+  editingCard.value = undefined
+  actionCardState.value[key] = { status: 'confirmed', message: '读后札记已保存' }
+  for (const name of ['reflections', 'materials', 'home']) void queryClient.invalidateQueries({ queryKey: [name] })
+}
+
 async function confirmActionCard(requestId: string, action: AgentActionProposal, index: number): Promise<void> {
   if (!action.payload) return
   const key = actionCardKey(requestId, action, index)
@@ -717,7 +734,7 @@ async function confirmActionCard(requestId: string, action: AgentActionProposal,
     if (action.type === 'SAVE_ANNOTATION') {
       await queryClient.invalidateQueries({ queryKey: ['book-notes', props.bookId] })
     } else if (action.type === 'DRAFT_REFLECTION') {
-      await queryClient.invalidateQueries({ queryKey: ['book-reflections', props.bookId] })
+      cardSaved(key)
     } else if (action.type === 'GRAPH_LINK') {
       await queryClient.invalidateQueries({ queryKey: ['knowledge-graph'] })
     }
@@ -965,6 +982,19 @@ onBeforeUnmount(() => active.value?.abort())
                   {{ actionCardState[actionCardKey(message.requestId, action, idx)]?.message ?? '保存失败，请稍后重试' }}
                 </p>
                 <div class="mt-2.5 flex items-center gap-2">
+                  <template v-if="action.type === 'DRAFT_REFLECTION' && action.payload">
+                    <button class="focus-ring text-xs underline" type="button"
+                      :disabled="actionCardState[actionCardKey(message.requestId, action, idx)]?.status === 'confirming'"
+                      @click="editingCard = actionCardKey(message.requestId, action, idx)">编辑草稿</button>
+                    <ReflectionEditor v-if="editingCard === actionCardKey(message.requestId, action, idx)"
+                      book-title="本书" :book-id="bookId" :draft="draftFor(message.requestId, action, idx)"
+                      :spine-index="typeof action.payload.spineIndex === 'number' ? action.payload.spineIndex : null"
+                      @close="editingCard = undefined" @confirmed="cardSaved(actionCardKey(message.requestId, action, idx))">
+                      <template #sources>
+                        <p v-for="s in citationsForMessage(message)" :key="s.label">[{{ s.label }}] {{ s.chapterTitle }} · {{ s.excerpt }}</p>
+                      </template>
+                    </ReflectionEditor>
+                  </template>
                   <button
                     type="button"
                     class="focus-ring h-7 rounded bg-[#1A1918] px-3 text-xs text-white disabled:opacity-60"
