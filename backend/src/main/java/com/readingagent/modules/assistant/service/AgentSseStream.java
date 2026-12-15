@@ -29,6 +29,7 @@ public final class AgentSseStream {
     private volatile Stage stage = Stage.ADMISSION;
     private final SseEmitter emitter;
     private final String label;
+    private final Runnable onFinished;
     private final AtomicBoolean terminal = new AtomicBoolean();
     private final AtomicBoolean turnClaimed = new AtomicBoolean();
     private final CompletableFuture<Throwable> aborted = new CompletableFuture<>();
@@ -39,13 +40,13 @@ public final class AgentSseStream {
         this.sessionId = sessionId;
         this.emitter = emitter;
         this.label = label;
-        var released = new AtomicBoolean();
-        Runnable release = () -> {
-            if (onFinished != null && released.compareAndSet(false, true)) onFinished.run();
-        };
-        emitter.onCompletion(() -> close(false, release));
-        emitter.onError(error -> close(false, release));
-        emitter.onTimeout(() -> close(true, release));
+        this.onFinished = onFinished;
+        emitter.onCompletion(this::disconnect);
+        emitter.onError(error -> disconnect());
+        emitter.onTimeout(() -> {
+            var error = new TimeoutException(label + " stream timed out");
+            if (abort(error)) emitter.completeWithError(error);
+        });
     }
 
     public void bind(Long sessionId, Long runId) {
@@ -63,16 +64,17 @@ public final class AgentSseStream {
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
     }
 
-    private void close(boolean timeout, Runnable release) {
+    private void disconnect() {
+        abort(new CancellationException("Client disconnected"));
+    }
+
+    // Only the terminal CAS winner calls finish. Fast responses can complete before
+    // MVC installs the servlet callbacks, so those callbacks cannot own the permit.
+    private void finish() {
         try {
-            if (timeout) {
-                var error = new TimeoutException(label + " stream timed out");
-                if (abort(error)) emitter.completeWithError(error);
-            } else {
-                abort(new CancellationException("Client disconnected"));
-            }
+            dispose();
         } finally {
-            release.run();
+            if (onFinished != null) onFinished.run();
         }
     }
 
@@ -93,15 +95,18 @@ public final class AgentSseStream {
         // Both paths read a committed answer. Even successful send() is not a client ACK.
         report(stage == Stage.REPLAY ? "REPLAYED" : "COMMITTED", 200);
         if (terminal.compareAndSet(false, true)) {
-            sendRaw("done", response);
-            dispose();
+            try {
+                sendRaw("done", response);
+            } finally {
+                finish();
+            }
             emitter.complete();
         }
     }
 
     public void fail(Throwable exception) {
         if (!terminal.compareAndSet(false, true)) return;
-        dispose();
+        finish();
         BusinessException business = map(exception);
         report(exception instanceof TimeoutException ? "MODEL_TIMEOUT"
                 : business.getCode() == 504 ? "DEADLINE" : "ERROR", business.getCode());
@@ -122,7 +127,7 @@ public final class AgentSseStream {
             else report("DISCONNECTED", 0);
             aborted.complete(error);
         } finally {
-            dispose();
+            finish();
         }
         return true;
     }

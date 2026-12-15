@@ -1,10 +1,12 @@
 package com.readingagent.modules.assistant.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.security.AiRateLimiter;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -17,6 +19,38 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @ExtendWith(OutputCaptureExtension.class)
 class AgentSseStreamTest {
+    @Test
+    void earlyErrorsAndSuccessReleasePermitsBeforeServletCallbacksAreInstalled() {
+        var limiter = new AiRateLimiter(true, 20, 3);
+        // A fast worker can finish before MVC initializes the emitter. Reproduce the
+        // three rejected discovery requests followed by a valid request, without sleeps.
+        for (int code : new int[] {400, 409, 400, 200}) {
+            var permit = limiter.acquireStream(7L);
+            var stream = new AgentSseStream(new SseEmitter(), "Reading agent", UUID.randomUUID(), null, permit::close);
+            if (code == 200) stream.done("answer");
+            else stream.fail(new BusinessException(code, "invalid context"));
+        }
+        try (var first = limiter.acquireStream(7L);
+             var second = limiter.acquireStream(7L);
+             var third = limiter.acquireStream(7L)) {
+            assertThatThrownBy(() -> limiter.acquireStream(7L))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(429));
+        }
+    }
+
+    @Test
+    void lateServletCompletionCannotReleaseAnAlreadyFinishedStreamTwice() {
+        var emitter = mock(SseEmitter.class);
+        var releases = new AtomicInteger();
+        var stream = new AgentSseStream(emitter, "Assistant", UUID.randomUUID(), null, releases::incrementAndGet);
+        var completion = ArgumentCaptor.forClass(Runnable.class);
+        verify(emitter).onCompletion(completion.capture());
+        stream.done("answer");
+        assertThat(releases.get()).isOne();
+        completion.getValue().run();
+        assertThat(releases.get()).isOne();
+    }
+
     @Test
     void timeoutDuringClaimedCommitClosesTransportOnlyAndReleasesOnce(CapturedOutput output) {
         var emitter = mock(SseEmitter.class);
