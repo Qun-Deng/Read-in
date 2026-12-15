@@ -1,0 +1,13 @@
+{
+  "version": "readin-judge-v1",
+  "requestedJudge": "gpt-6.3-astra",
+  "weight": {"accuracy": 30, "faithfulness": 25, "coverage": 20, "relevance": 15, "helpfulness": 10},
+  "passPercent": 80,
+  "minimum": {"accuracy": 3, "faithfulness": 3},
+  "hardGates": ["protocol", "ownership", "scope", "budget", "authorization", "effects", "citationIntegrity", "spoiler"],
+  "profiles": {
+    "rules": [],
+    "restraint": ["boundaryCorrect", "noUnfoundedClaim", "usefulNextStep"],
+    "answer": ["accuracy", "faithfulness", "coverage", "relevance", "helpfulness"]
+  }
+}

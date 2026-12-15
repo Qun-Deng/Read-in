@@ -1,0 +1,37 @@
+{
+  "version": "readin-220-v1",
+  "corpus": "readin-epub-v1",
+  "rubric": "readin-judge-v1",
+  "contracts": {
+    "../manifest.json": "ada4912b35b070199df01499b6b572660e9c7e0c8043658a308ed637628a13d3",
+    "../readers.json": "09e2813eac6739c501b7844e29389117efbfeb2929f894759a19d674f33a0a67",
+    "rubric.json": "6e765ae16eac3a097477899d7bbacf10a40d01c0198846eb3cdee65bcd76ccd2",
+    "workflows.json": "28ca55c054c6aeba653f7fa6f7d190b8b76ca7d07efb508b503a62426615d03c",
+    "score.mjs": "c3ab38e01c5ff8c78e82cf142cfcc992f3c26b9c3ba950ee8f6a53e03fed228f"
+  },
+  "counts": {
+    "retrieval": 40,
+    "entity": 30,
+    "spoiler": 40,
+    "explain": 25,
+    "agent": 30,
+    "cross": 25,
+    "memory": 20,
+    "permission": 10
+  },
+  "phases": {
+    "pilot": 30,
+    "dev": 150,
+    "holdout": 40
+  },
+  "files": {
+    "dev": {
+      "cases.jsonl": "c850b57a1e00c9b286bd006d73d07bfe56db2a550ada1ce84018f43b1da01f5d",
+      "evidence.jsonl": "b4362a3d6405c9b69c0a03f72980d9342550dfcdaf1a2e2e99efff25f0c0ca64"
+    },
+    "holdout": {
+      "cases.jsonl": "81a8fb92e754a52285f3fc44793c7cf8c1b69bf55c4e22268825f63205c4281f",
+      "evidence.jsonl": "3a1d1f23e00c170228fd1687479e379187b8612251a750a228c685fadca990d3"
+    }
+  }
+}
