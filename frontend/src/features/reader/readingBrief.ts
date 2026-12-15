@@ -1,6 +1,9 @@
 import { BOOK_SCOPE_OPTIONS, type BookDrawerScopeLevel } from '@/features/agent/agentApi'
 import type { RelocateEvent, SelectionEvent } from './engine/EpubEngine'
 import type { ReadingProgress } from './readerApi'
+import type { AssistantCitation } from '@/features/assistant/assistantApi'
+
+export type ReadingSource = Pick<AssistantCitation, 'label' | 'bookId' | 'chapterTitle' | 'spineIndex' | 'cfi' | 'excerpt'>
 
 export type ReadingBrief =
   | { kind: 'person' | 'explain'; selection: SelectionEvent }

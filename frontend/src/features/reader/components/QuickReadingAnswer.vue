@@ -44,7 +44,7 @@ function previewLabel(label: string) {
       <button class="focus-ring -mr-2 grid size-8 place-items-center rounded hover:bg-black/5" type="button"
         aria-label="关闭短答" @click="emit('close')"><X :size="17" /></button>
     </header>
-    <div class="min-h-0 overflow-y-auto px-5 pb-4">
+    <div data-chat-scroll class="min-h-0 overflow-y-auto px-5 pb-4">
       <h2 id="companion-heading" class="mb-2 line-clamp-2 break-words font-serif text-lg leading-7">{{ title }}</h2>
       <div v-if="error" role="alert" class="text-sm leading-6">
         {{ error }}

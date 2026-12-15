@@ -42,7 +42,7 @@ import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi
 import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
 import QuickReadingAnswer from '@/features/reader/components/QuickReadingAnswer.vue'
 import LinkedReadingPanel, { type LinkOrigin } from './LinkedReadingPanel.vue'
-import { savedScope, type ReadingBrief } from '@/features/reader/readingBrief'
+import { savedScope, type ReadingBrief, type ReadingSource } from '@/features/reader/readingBrief'
 import { ApiError } from '@/shared/api/api-error'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
@@ -70,22 +70,10 @@ const emit = defineEmits<{
   linkMode: [enabled: boolean]
   close: []
   expand: []
-  preview: [source: AssistantCitation]
-  jump: [spineIndex: number]
-  jumpCfi: [cfi: string]
+  preview: [source: ReadingSource]
   consumeSelectionAsk: []
   retryParse: []
 }>()
-
-interface CitationDisplay {
-  label: string
-  chapterTitle: string
-  spineIndex: number | null
-  cfi?: string | null
-  bookId?: number | null
-  bookTitle?: string | null
-  excerpt: string
-}
 
 const queryClient = useQueryClient()
 const briefAnswer = shallowRef<ReadingAgentDone | null>(null)
@@ -112,7 +100,7 @@ const attemptEnded = ref(false)
 const active = shallowRef<AbortController>()
 const scrollArea = ref<HTMLElement | null>(null)
 const messageActions = ref<Record<string, AgentActionProposal[]>>({})
-const messageCitationsMeta = ref<Record<string, CitationDisplay[]>>({})
+const messageCitationsMeta = ref<Record<string, ReadingSource[]>>({})
 const messageTraces = ref<Record<string, { steps: AssistantStep[]; evidenceCount: number }>>({})
 const deletingSession = ref(false)
 const deleteBusy = ref(false)
@@ -398,6 +386,7 @@ function toChatCitations(citations: AssistantCitation[]): ChatCitation[] {
   return citations.map((item) => ({
     label: item.label,
     chunkId: item.refId,
+    bookId: item.bookId,
     chapterTitle: item.chapterTitle ?? item.bookTitle ?? '',
     spineIndex: item.spineIndex ?? 1,
     chunkIndex: 0,
@@ -405,7 +394,7 @@ function toChatCitations(citations: AssistantCitation[]): ChatCitation[] {
   }))
 }
 
-function toDisplayCitations(citations: AssistantCitation[]): CitationDisplay[] {
+function toDisplayCitations(citations: AssistantCitation[]): ReadingSource[] {
   return citations.map((item) => ({
     label: item.label,
     chapterTitle: item.chapterTitle
@@ -419,26 +408,33 @@ function toDisplayCitations(citations: AssistantCitation[]): CitationDisplay[] {
   }))
 }
 
-function citationsForMessage(message: ChatMessageDetail): CitationDisplay[] {
+function citationsForMessage(message: ChatMessageDetail): ReadingSource[] {
   if (message.role !== 'ASSISTANT') return []
   const enriched = messageCitationsMeta.value[message.requestId]
   if (enriched) return enriched
   return message.citations.map((item) => ({
     label: item.label,
+    bookId: item.bookId ?? props.bookId,
+    cfi: null,
     chapterTitle: item.chapterTitle,
     spineIndex: item.spineIndex,
     excerpt: item.excerpt,
   }))
 }
 
-function jumpToCitation(citation: CitationDisplay): void {
-  if (citation.cfi && (citation.bookId == null || citation.bookId === props.bookId)) {
-    emit('jumpCfi', citation.cfi)
-    return
-  }
-  if (citation.spineIndex != null) {
-    emit('jump', citation.spineIndex)
-  }
+function canPreview(source: ReadingSource): boolean {
+  if (source.bookId !== props.bookId || streaming.value) return false
+  if (source.spineIndex && props.spineIndex && source.spineIndex > props.spineIndex && effectiveSpoilerGuard.value) return false
+  return !!(source.cfi || source.spineIndex)
+}
+
+function sourceByLabel(message: ChatMessageDetail, label: string) {
+  return citationsForMessage(message).find(source => source.label === label && canPreview(source))
+}
+
+function previewLabel(message: ChatMessageDetail, label: string) {
+  const source = sourceByLabel(message, label)
+  if (source) emit('preview', source)
 }
 
 function userMessage(request: ReadingAgentRequest): ChatMessageDetail {
@@ -739,7 +735,7 @@ onBeforeUnmount(() => active.value?.abort())
       </button>
     </div>
 
-    <div ref="scrollArea" class="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+    <div ref="scrollArea" data-chat-scroll class="min-h-0 flex-1 overflow-y-auto px-5 py-5">
       <div v-if="sessions.isPending.value || (selectedSessionId !== null && conversation.isPending.value)" class="grid min-h-48 place-items-center" role="status">
         <LoaderCircle class="animate-spin text-[#7A7770]" :size="20" aria-hidden="true" />
       </div>
@@ -810,6 +806,8 @@ onBeforeUnmount(() => active.value?.abort())
           <MarkdownContent
             v-if="message.role === 'ASSISTANT' && message.content"
             :content="message.content"
+            :resolve-citation="label => sourceByLabel(message, label) ? { ariaLabel: '查看依据 ' + label } : undefined"
+            @citation-click="previewLabel(message, $event)"
             size="compact"
             class="mt-2"
           />
@@ -831,11 +829,14 @@ onBeforeUnmount(() => active.value?.abort())
               :key="citation.label"
               type="button"
               class="focus-ring block w-full border-l-2 border-[#C9C3B9] pl-3 text-left hover:border-[#777168]"
-              @click="jumpToCitation(citation)"
+              :disabled="!canPreview(citation)"
+              @click="emit('preview', citation)"
             >
-              <span class="flex items-center gap-1 text-[10px] text-[#7A7770]">
+              <span class="flex items-center gap-1 text-xs text-[#625F58]">
                 [{{ citation.label }}] {{ citation.chapterTitle }}
-                <ArrowUpRight :size="10" aria-hidden="true" />
+                <ArrowUpRight v-if="canPreview(citation)" :size="12" aria-hidden="true" />
+                <span v-else-if="citation.bookId !== bookId">其他书籍</span>
+                <span v-else-if="!streaming">当前范围无法定位</span>
               </span>
               <span class="mt-1 block line-clamp-3 text-xs leading-5 text-[#6F6A62]">{{ citation.excerpt }}</span>
             </button>

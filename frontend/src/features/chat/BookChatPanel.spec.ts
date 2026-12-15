@@ -94,6 +94,8 @@ describe('BookChatPanel', () => {
               spineIndex: 2,
               chunkIndex: 4,
               excerpt: '时间并不是刻度。',
+            }, {
+              label: 'C2', chunkId: 4, bookId: 8, chapterTitle: '另一章', spineIndex: 1, chunkIndex: 0, excerpt: '其他书的内容',
             }],
             steps: [{
               stepIndex: 1,
@@ -112,7 +114,8 @@ describe('BookChatPanel', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('作者如何看待时间？')
-    expect(wrapper.text()).toContain('时间来自记忆。[C1]')
+    expect(wrapper.text()).toContain('时间来自记忆。')
+    expect(wrapper.get('[aria-label="查看依据 C1"]').text()).toBe('C1')
     expect(wrapper.text()).toContain('时间并不是刻度。')
     const usage = wrapper.get('[data-testid="turn-usage-meta"]')
     expect(usage.text()).toContain('reader · 400 tok')
@@ -124,7 +127,8 @@ describe('BookChatPanel', () => {
     expect(usage.text()).toContain('后台 1 次 · 费用未知')
     expect(wrapper.get('[data-testid="answer-basis-cited"]').text()).toContain('书内原文 + 联网资料')
     await wrapper.findAll('button').find(button => button.text().includes('时间并不是刻度'))!.trigger('click')
-    expect(wrapper.emitted('jump')).toEqual([[2]])
+    expect(wrapper.emitted('preview')).toEqual([[expect.objectContaining({ bookId: 7, spineIndex: 2, excerpt: '时间并不是刻度。' })]])
+    expect(wrapper.findAll('button').find(button => button.text().includes('其他书的内容'))!.attributes('disabled')).toBeDefined()
   })
 
   it('deletes the selected book conversation after confirmation', async () => {
@@ -219,7 +223,8 @@ describe('BookChatPanel', () => {
     }))
     expect(request[1]).not.toHaveProperty('userId')
     await vi.waitFor(() => {
-      expect(wrapper.text()).toContain('回答 [C1]')
+      expect(wrapper.text()).toContain('回答 C1')
+      expect(wrapper.get('[aria-label="查看依据 C1"]').text()).toBe('C1')
       expect(wrapper.text()).toContain('原文')
     })
   })

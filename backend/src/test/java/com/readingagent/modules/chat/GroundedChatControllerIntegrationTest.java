@@ -90,6 +90,7 @@ class GroundedChatControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.answer").value("Answer [C1] forged"))
                 .andExpect(jsonPath("$.data.citations[0].label").value("C1"))
                 .andExpect(jsonPath("$.data.citations[0].chunkId").value(chunkId))
+                .andExpect(jsonPath("$.data.citations[0].bookId").value(bookId))
                 .andReturn();
         long sessionId = json.readTree(first.getResponse().getContentAsByteArray())
                 .path("data").path("sessionId").asLong();

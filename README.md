@@ -17,6 +17,11 @@ Planning (中文): [改进路线与验收标准](docs/improvement-roadmap.md) ·
   first chapter, then select 林舟 in the second chapter to check the earlier introduction.
   The reader rechecks the 48-hour recap rule against the restored page before starting a requested recap.
 - **EPUB reader**: paginated layout, virtual page numbers, progress restoration and chapter navigation.
+- **Desktop reader tools**: search within the current reading boundary or explicitly search the full
+  EPUB, preview hits, navigate jump history, filter highlights, save browser-local bookmarks and
+  customize line spacing, text width and focus mode.
+- **Citation previews**: both the inline answer and the full conversation keep the reading position
+  and the conversation open while checking a source. A chapter-only match is labelled as such.
 - **Inline companion**: in read-so-far mode the selection shortcuts open a short answer beside the text.
   Inspect a source, return to the original page or continue in the same conversation.
 - **Resume recap**: after at least 48 hours away, a restored in-progress book offers a skippable recap.

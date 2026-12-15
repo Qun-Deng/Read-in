@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ChevronLeft, ChevronRight, Feather, History, LoaderCircle, X } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Feather, History, LoaderCircle, Minimize, X } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/shared/api/api-error'
 import { useSessionStore } from '@/features/auth/session-store'
 import { useParsePolling } from '@/features/book/useParsePolling'
 import AiCompanionDrawer from '@/features/chat/AiCompanionDrawer.vue'
-import type { AssistantCitation } from '@/features/assistant/assistantApi'
+import type { ReadingSource } from './readingBrief'
 import { resumeGap, savedScope, type ReadingBrief, type SourcePreview } from './readingBrief'
 
 import { EpubEngine, type ReaderTheme, type RelocateEvent, type SelectionEvent, type TocItem } from './engine/EpubEngine'
@@ -16,8 +16,10 @@ import { listNotes, type BookNote } from '@/features/note/noteApi'
 import HighlightPopover, { type SelectionAskRequest } from './components/HighlightPopover.vue'
 import HighlightEditor from './components/HighlightEditor.vue'
 import ReaderTopBar from './components/ReaderTopBar.vue'
+import BookSearch from './components/BookSearch.vue'
 import TocDrawer from './components/TocDrawer.vue'
 import { useProgressSync } from './hooks/useProgressSync'
+import { useBookmarks } from './hooks/useBookmarks'
 import { useReadingTimer } from './hooks/useReadingTimer'
 import { useReaderPreferences } from './useReaderPreferences'
 import ReflectionEditor from '@/features/reflection/ReflectionEditor.vue'
@@ -56,6 +58,11 @@ let origin: RelocateEvent | null = null
 let restoredCfi: string | null = null
 const pendingSelectionAsk = ref<SelectionAskRequest | null>(null)
 const location = ref<RelocateEvent | null>(null)
+const searchOrigin = ref<RelocateEvent | null>(null)
+const backward = ref<string[]>([])
+const forward = ref<string[]>([])
+const navigating = ref(false)
+const jumpError = ref('')
 const readingActive = ref(false)
 const selectionEvent = ref<SelectionEvent | null>(null)
 const bookNotes = ref<BookNote[]>([])
@@ -68,12 +75,14 @@ let unsubscribeContentPointer: (() => void) | null = null
 let loadAbortController: AbortController | null = null
 let unmounted = false
 
-const { theme, fontPx, setTheme, setFontPx } = useReaderPreferences()
+const { theme, fontPx, lineHeight, pageWidth, setTheme, setFontPx } = useReaderPreferences()
+const focused = ref(false)
 const parsePolling = useParsePolling(bookId)
 const reflectionPrompts = useReflectionPrompts(bookId)
 const writingReflection = ref<ReflectionPrompt | null>(null)
 const reflectionSaved = ref(false)
 const session = useSessionStore()
+const { bookmarks, toggle, remove, storageError } = useBookmarks(session.user!.userId, bookId)
 const progressSync = useProgressSync(bookId, () => session.user?.userId)
 const progressFailed = ref(false)
 const notesFailed = ref(false)
@@ -98,6 +107,8 @@ const backgroundColor = computed(() => ({
 }[theme.value]))
 
 watch(theme, value => engine?.setTheme(value))
+watch(lineHeight, value => engine?.setLineHeight(value))
+watch([pageWidth, focused], () => engine?.resizePage(), { flush: 'post' })
 watch(fontPx, value => {
   if (!engine) return
   engine.setFontSize(value)
@@ -147,19 +158,27 @@ async function openReader(fromStart = false) {
     const epubBuffer = fileResult.value
     const nextEngine = new EpubEngine()
     engine = nextEngine
+    nextEngine.onFind = openSearch
+    nextEngine.onEscape = () => {
+      if (tocOpen.value) tocOpen.value = false
+      else if (!selectionEvent.value) focused.value = false
+    }
+    nextEngine.setLineHeight(lineHeight.value)
     nextEngine.setTheme(theme.value)
     nextEngine.setFontSize(fontPx.value)
     unsubscribeLocationsReady = nextEngine.onLocationsReady(() => {
       tocPageMap.value = nextEngine.getTocPageMap()
     })
     unsubscribeRelocate = nextEngine.onRelocate((current) => {
+      // Keep the conversation bound to the page that was being read, not the temporary citation.
+      if (sourcePreview.value) return
       const previous = location.value
       location.value = current
       if (!previous && !requestedCfi && !requestedSpine) {
         resumeDays.value = resumeGap(progress, current)
       }
       tocPageMap.value = nextEngine.getTocPageMap()
-      if (current.layoutOnly || sourcePreview.value) return
+      if (current.layoutOnly || searchOrigin.value) return
       if (current.cfi === restoredCfi) return
       restoredCfi = null
       if (current.page != null || current.percentage > 0) percentage.value = current.percentage
@@ -277,6 +296,7 @@ function handleAskSelection(request: SelectionAskRequest): void {
 }
 
 function closeCompanion(): void {
+  if (sourcePreview.value) engine?.clearSearchMark()
   sourcePreview.value = null
   origin = null
   companionOpen.value = false
@@ -291,17 +311,22 @@ function openRecap(): void {
   openCompanion()
 }
 
-async function previewSource(source: AssistantCitation): Promise<void> {
+async function previewSource(source: ReadingSource): Promise<void> {
   if (!engine || !location.value || sourcePreview.value || source.bookId !== bookId) return
   const spine = source.spineIndex
-  if (!source.cfi && (!spine || spine > location.value.spineIndex)) return
+  if (!source.cfi && !spine) return
+  if (brief.value && spine && spine > location.value.spineIndex) return
   origin = location.value
   sourcePreview.value = { busy: true, label: '正在定位…' }
   try {
     const cfi = source.cfi || (spine && await engine.locateExcerpt(spine, source.excerpt))
-    if (cfi) await engine?.goTo(cfi)
-    else if (spine) await engine?.goToSpine(spine)
-    sourcePreview.value = { busy: false, label: cfi ? source.chapterTitle || '原文' : '已定位至章节开头' }
+    if (cfi && cfi.startsWith('epubcfi(')) {
+      await engine.previewAt(cfi, !source.cfi, spine)
+      sourcePreview.value = { busy: false, label: source.chapterTitle || '原文' }
+    } else if (spine) {
+      await engine.previewChapter(spine)
+      sourcePreview.value = { busy: false, label: '已定位至章节开头' }
+    } else sourcePreview.value = { busy: false, label: '原文定位失败' }
   } catch {
     sourcePreview.value = { busy: false, label: '原文定位失败' }
   }
@@ -311,7 +336,7 @@ async function returnFromSource(): Promise<void> {
   if (!engine || !origin || sourcePreview.value?.busy) return
   sourcePreview.value = { busy: true, label: '正在返回…' }
   try {
-    await engine.goTo(origin.cfi)
+    await engine.previewAt(origin.cfi, false, origin.spineIndex)
     restoredCfi = origin.cfi
     location.value = origin
     origin = null
@@ -323,12 +348,60 @@ async function returnFromSource(): Promise<void> {
 
 async function jumpToSpine(spineIndex: number) {
   closeCompanion()
-  await engine?.goToSpine(spineIndex)
+  await visit(() => engine?.goToSpine(spineIndex))
 }
 
-async function jumpToCfiFromCompanion(cfi: string) {
-  closeCompanion()
-  await engine?.goTo(cfi)
+function remember(cfi: string) {
+  backward.value = [...backward.value.slice(-49), cfi]
+  forward.value = []
+}
+
+async function visit(move: () => Promise<void> | undefined, direction?: -1 | 1) {
+  const start = location.value?.cfi
+  if (!start || navigating.value || !engine) return
+  navigating.value = true
+  jumpError.value = ''
+  try {
+    await move()
+    if (direction) {
+      const [from, to] = direction < 0 ? [backward, forward] : [forward, backward]
+      from.value.pop()
+      to.value.push(start)
+    } else remember(start)
+  } catch {
+    jumpError.value = '暂时无法定位，请重试'
+  } finally {
+    navigating.value = false
+  }
+}
+
+function navigateHistory(direction: -1 | 1) {
+  const target = (direction < 0 ? backward : forward).value.at(-1)
+  if (target) void visit(() => engine?.goTo(target), direction)
+}
+
+function openSearch() {
+  if (!engine || !location.value || loading.value || searchOrigin.value || companionOpen.value
+      || editingNote.value || writingReflection.value || tocOpen.value || navigating.value) return
+  closeHighlightPopover()
+  resumeDays.value = null
+  searchOrigin.value = location.value
+}
+
+function finishSearch(commit: boolean) {
+  const start = searchOrigin.value
+  const found = location.value
+  if (!start || !found) return
+  if (commit && found.cfi !== start.cfi) {
+    remember(start.cfi)
+    percentage.value = found.percentage
+    progressSync.schedule(found.cfi, found.percentage, found.spineIndex)
+    readingTimer.markActivity()
+  } else {
+    location.value = start
+    restoredCfi = start.cfi
+  }
+  searchOrigin.value = null
 }
 
 async function nextPage(): Promise<void> {
@@ -341,7 +414,7 @@ async function previousPage(): Promise<void> {
 
 async function goTo(item: TocItem): Promise<void> {
   tocOpen.value = false
-  await engine?.goTo(item.href)
+  await visit(() => engine?.goTo(item.href))
 }
 
 function handleHighlightCreated(note: BookNote): void {
@@ -384,12 +457,12 @@ function handleNoteDeleted(noteId: number): void {
 }
 
 async function jumpTo(cfi: string): Promise<void> {
-  await engine?.goTo(cfi)
+  await visit(() => engine?.goTo(cfi))
 }
 
 async function goToNote(note: BookNote): Promise<void> {
   tocOpen.value = false
-  await engine?.goTo(note.cfiRange)
+  await jumpTo(note.cfiRange)
 }
 
 async function exitReader(): Promise<void> {
@@ -430,6 +503,16 @@ function retry(): void {
       </defs>
     </svg>
     <ReaderTopBar
+      v-if="!focused"
+      v-model:line-height="lineHeight"
+      v-model:page-width="pageWidth"
+      :bookmarked="bookmarks.some(item => item.cfi === location?.cfi)"
+      @bookmark="location && toggle(location)"
+      @focus="focused = true"
+      :can-go-back="!!backward.length && !navigating"
+      :can-go-forward="!!forward.length && !navigating"
+      @history="navigateHistory"
+      @search="openSearch"
       :back-label="backLabel"
       :book-title="bookTitle"
       :percentage="percentage"
@@ -443,12 +526,19 @@ function retry(): void {
       @font-size-change="setFontPx"
       @theme-change="changeTheme"
     />
+    <button v-else type="button" title="退出专注阅读 (Esc)" aria-label="退出专注阅读" @click="focused = false"
+      class="focus-ring absolute top-4 right-5 z-30 grid size-9 place-items-center rounded opacity-50 hover:opacity-100">
+      <Minimize :size="17" />
+    </button>
 
-    <div v-if="progressSync.unsynced.value || notesFailed" role="status" class="flex justify-center gap-6 border-b py-2 text-sm">
+    <BookSearch v-if="searchOrigin && engine" :engine="engine" :origin="searchOrigin" :night="theme === 'night'" @finish="finishSearch" />
+    <div v-if="progressSync.unsynced.value || notesFailed || jumpError || storageError" role="status" class="flex justify-center gap-6 border-b py-2 text-sm">
+      <span v-if="storageError">本地书签暂时无法保存</span>
+      <span v-if="jumpError">{{ jumpError }}</span>
       <span v-if="progressSync.unsynced.value">进度未同步 <button type="button" class="underline" @click="progressSync.retry">重试同步</button></span>
       <span v-if="notesFailed">划线加载失败 <button type="button" class="underline" @click="loadHighlights">重新加载划线</button></span>
     </div>
-    <section class="reader-stage relative min-h-0 flex-1">
+    <section class="reader-stage relative min-h-0 flex-1" :style="{ '--preferred-width': pageWidth + 'px' }">
       <div ref="viewer" class="absolute inset-y-0 left-1/2 w-(--page-width) -translate-x-1/2" aria-label="EPUB 阅读区域" />
 
       <div v-if="loading" class="absolute inset-0 z-20 grid place-items-center" :style="{ backgroundColor }" role="status">
@@ -566,9 +656,11 @@ function retry(): void {
       @consume-selection-ask="pendingSelectionAsk = null"
       @retry-parse="parsePolling.retry()"
       @jump="jumpToSpine"
-      @jump-cfi="jumpToCfiFromCompanion"
     />
     <TocDrawer
+      :bookmarks="bookmarks"
+      @bookmark="tocOpen = false; jumpTo($event)"
+      @remove-bookmark="remove"
       :open="tocOpen"
       :items="tocItems"
       :toc-page-map="tocPageMap"
@@ -602,7 +694,7 @@ function retry(): void {
 
 <style scoped>
 .reader-stage {
-  --page-width: min(70%, 860px);
+  --page-width: min(84%, var(--preferred-width));
   /* Include the side gutter and the outer 3% padding of the EPUB page. */
   --turn-width: calc((100% - var(--page-width)) / 2 + var(--page-width) * 0.03);
 }

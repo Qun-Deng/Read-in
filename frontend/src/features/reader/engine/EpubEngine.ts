@@ -2,6 +2,7 @@ import ePub, { type Book, type Contents, type Location, type NavItem, type Rendi
 
 import { loadCachedLocations, saveCachedLocations } from './locationsCache'
 import { indexToc, locationIndex } from './tocLocations'
+import { searchBook } from './bookSearch'
 
 export type ReaderTheme = 'paper' | 'antique' | 'night'
 export type HighlightColor = 'YELLOW' | 'BLUE' | 'GREEN' | 'RED'
@@ -41,6 +42,7 @@ export const HIGHLIGHT_COLORS: Record<HighlightColor, string> = {
 
 export interface RelocateEvent {
   cfi: string
+  visibleEnd?: string
   percentage: number
   page?: number
   totalPages?: number
@@ -97,6 +99,10 @@ export class EpubEngine {
   private renderingFirstPage: Book | null = null
   private theme: ReaderTheme = 'paper'
   private fontPx = 18
+  private lineHeight = 1.9
+  onEscape?: () => void
+  private searchMark?: string
+  onFind?: () => void
 
   async open(
     source: string | ArrayBuffer,
@@ -198,6 +204,45 @@ export class EpubEngine {
     }
   }
 
+  search(query: string, limit: RelocateEvent | null, signal: AbortSignal) {
+    if (!this.book) throw new Error('书籍尚未打开')
+    const toc = this.getToc()
+    return searchBook(this.book, query, limit, signal, href => findTocByHref(toc, href)?.label ?? '')
+  }
+
+  clearSearchMark() {
+    if (this.searchMark) this.rendition?.annotations.remove(this.searchMark, 'underline')
+    this.searchMark = undefined
+  }
+
+  async previewChapter(spine: number) {
+    const href = this.book?.spine.get(spine - 1)?.href
+    if (!href || spine < 1) throw new Error('章节无法定位')
+    return this.previewAt(href, false, spine)
+  }
+
+  async previewAt(cfi: string, mark: boolean, expectedSpine?: number | null) {
+    const rendition = this.rendition
+    if (!rendition) throw new Error('书籍尚未打开')
+    this.cancelReflow()
+    this.progressSuppressed = false
+    this.clearSearchMark()
+    await displayWithGuard(rendition, cfi, DEFAULT_OPEN_TIMEOUT_MS)
+    // epub.js schedules its relocated event one animation frame after display().
+    await rendition.reportLocation()
+    await new Promise(requestAnimationFrame)
+    if (this.rendition !== rendition || !this.lastLocation) throw new Error('定位失败')
+    if (expectedSpine && this.lastLocation.spineIndex !== expectedSpine) throw new Error('章节不匹配')
+    if (cfi.startsWith('epubcfi(') && !rendition.getRange(cfi)) throw new Error('原文位置已失效')
+    if (mark) {
+      rendition.annotations.underline(cfi, {}, undefined, 'readin-search-hit', {
+        stroke: '#c97a16', 'stroke-width': '3', 'stroke-opacity': '1',
+      })
+      this.searchMark = cfi
+    }
+    return this.lastLocation
+  }
+
   async locateExcerpt(spineIndex: number, excerpt: string): Promise<string | null> {
     const book = this.book
     const section = book?.spine.get(spineIndex - 1)
@@ -256,6 +301,25 @@ export class EpubEngine {
     if (this.fontPx === next) return
     this.fontPx = next
     this.rendition?.themes.fontSize(`${next}px`)
+    this.reflow()
+  }
+
+  setLineHeight(value: number) {
+    this.lineHeight = value
+    this.rendition?.themes.override('line-height', String(value), true)
+    this.reflow()
+  }
+
+  resizePage() {
+    if (!this.rendition || !this.lastLocation) return
+    this.progressSuppressed = true
+    this.layoutCharsPerPage = undefined
+    // epub.js accepts percentage sizes and a CFI at runtime; keep the stage fluid.
+    const rendition = this.rendition as Rendition & { resize(w: string, h: string, cfi: string): void }
+    rendition.resize('100%', '100%', this.lastLocation.cfi)
+  }
+
+  private reflow() {
     // epub.js emits relocated more than once while a font reflow settles. Keep
     // marking those events as layout-only until the reader navigates again.
     this.progressSuppressed = Boolean(this.rendition && this.lastLocation)
@@ -362,6 +426,7 @@ export class EpubEngine {
     this.selectCallbacks.clear()
     this.contentPointerCallbacks.clear()
     this.highlightedRanges.clear()
+    this.searchMark = undefined
     for (const document of this.contentDocuments) {
       document.removeEventListener('keydown', this.handleContentKeydown, true)
       document.removeEventListener('pointerdown', this.handleContentPointerDown, true)
@@ -545,6 +610,7 @@ export class EpubEngine {
     const pageAnchorExcerpt = this.extractPageAnchorExcerpt(end || cfi, location.start.index)
     this.publishLocation({
       cfi,
+      visibleEnd: end,
       spineIndex: location.start.index + 1,
       chapterTitle: findTocByHref(this.getToc(), location.start.href)?.label ?? '',
       percentage: Math.min(100, Math.max(0, Math.round(percentage * 100) / 100)),
@@ -609,6 +675,8 @@ export class EpubEngine {
   }
 
   private readonly handleContentKeydown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') this.onEscape?.()
+    if (this.handleFind(event)) return
     const target = event.target as HTMLElement | null
     if (target?.matches('input, textarea, select, button, a')) return
     if (event.key === 'ArrowLeft') {
@@ -627,7 +695,10 @@ export class EpubEngine {
   }
 
   private readonly handleWindowKeydown = (event: KeyboardEvent): void => {
-    if (document.querySelector('dialog[open]')) return
+    if (document.querySelector('dialog[open], [role="dialog"]')) return
+    if (event.key === 'Escape') this.onEscape?.()
+    if (document.querySelector('#reader-toc-tab')) return
+    if (this.handleFind(event)) return
     const target = event.target as HTMLElement | null
     if (target?.matches('input, textarea, select')) return
     if (event.key === 'ArrowLeft') {
@@ -637,6 +708,14 @@ export class EpubEngine {
       event.preventDefault()
       void this.next()
     }
+  }
+
+  private handleFind(event: KeyboardEvent) {
+    if (!this.onFind || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f'
+        || (event.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')) return false
+    event.preventDefault()
+    this.onFind()
+    return true
   }
 
   private registerContentDocument(document: Document): void {
@@ -653,6 +732,7 @@ export class EpubEngine {
   }
 
   private registerThemes(rendition: Rendition): void {
+    if (this.lineHeight !== 1.9) rendition.themes.override('line-height', String(this.lineHeight), true)
     rendition.themes.register('paper', themeStyles('#FCFBF9', '#2C2A28', '#1A1918', 'rgba(232, 190, 74, 0.34)', 'inherit'))
     rendition.themes.register('antique', themeStyles('#F3F1EC', '#2C2A28', '#1A1918', 'rgba(218, 174, 62, 0.36)', 'inherit'))
     rendition.themes.register('night', themeStyles('#18181B', '#E8E4DB', '#F3F1EC', 'rgba(184, 137, 74, 0.42)', '#FCFBF9'))

@@ -5,7 +5,7 @@ import { ArrowLeft, BookOpen, MessageSquareText, X } from 'lucide-vue-next'
 import type { ParseJobStatus } from '@/features/book/types'
 import ChapterReviewPanel from '@/features/reader/components/ChapterReviewPanel.vue'
 import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
-import type { AssistantCitation } from '@/features/assistant/assistantApi'
+import type { ReadingSource } from '@/features/reader/readingBrief'
 import { briefPosition, type ReadingBrief, type SourcePreview } from '@/features/reader/readingBrief'
 
 import BookChatPanel from './BookChatPanel.vue'
@@ -25,16 +25,29 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   expand: []
-  preview: [source: AssistantCitation]
+  preview: [source: ReadingSource]
   return: []
   close: []
   jump: [spineIndex: number]
-  jumpCfi: [cfi: string]
   consumeSelectionAsk: []
   retryParse: []
 }>()
 
 const dialog = ref<HTMLDialogElement>()
+let originControl: HTMLElement | null = null
+let scrollTop = 0
+watch(() => !!props.preview, async inspecting => {
+  const pane = dialog.value?.querySelector<HTMLElement>('[data-chat-scroll]')
+  if (inspecting) {
+    originControl = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    scrollTop = pane?.scrollTop ?? 0
+  } else {
+    await nextTick()
+    if (pane) pane.scrollTop = scrollTop
+    originControl?.focus({ preventScroll: true })
+    originControl = null
+  }
+})
 const activeTab = ref<'chat' | 'review'>('chat')
 const linking = ref(false)
 const viewport = ref({ width: window.innerWidth, height: window.innerHeight })
@@ -78,7 +91,7 @@ onBeforeUnmount(() => {
     ref="dialog"
     :aria-labelledby="preview ? undefined : 'companion-heading'"
     :aria-label="preview ? '原文位置' : undefined"
-    :class="brief ? ['reader-brief', { night, inspecting: preview }] : 'fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-dvh w-full max-w-[520px] border-l border-[#E5E2DC] bg-[#FCFBF9] text-[#1A1918] backdrop:bg-[#1A1918]/20'"
+    :class="brief || preview ? ['reader-brief', { night, inspecting: preview }] : 'fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-dvh w-full max-w-[520px] border-l border-[#E5E2DC] bg-[#FCFBF9] text-[#1A1918] backdrop:bg-[#1A1918]/20'"
     :style="position"
     @cancel.prevent="dismiss"
     @click.self="dismiss"
@@ -141,8 +154,6 @@ onBeforeUnmount(() => {
           :selection-ask="selectionAsk"
           :parse-status="parseStatus"
           :parse-retrying="parseRetrying"
-          @jump="emit('jump', $event)"
-          @jump-cfi="emit('jumpCfi', $event)"
           @consume-selection-ask="emit('consumeSelectionAsk')"
           @retry-parse="emit('retryParse')"
         />
