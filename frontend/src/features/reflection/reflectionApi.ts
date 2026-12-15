@@ -21,6 +21,33 @@ export interface CreateReflectionPayload {
 
 export const REFLECTION_MAX_LENGTH = 10_000
 
+export interface ReflectionSource {
+  label: string
+  type: 'PASSAGE' | 'NOTE' | 'REFLECTION'
+  refId: number
+  bookId: number
+  bookTitle: string
+  cfi?: string | null
+  spineIndex?: number | null
+  chapterTitle?: string | null
+  excerpt?: string | null
+}
+
+export function getSources(id: number): Promise<Partial<ReflectionSource>[]> {
+  return apiRequest({ method: 'GET', url: '/reflections/' + id + '/sources' })
+}
+
+export function fromAnswer(bookId: number, requestId: string, saveId: string, content: string): Promise<Reflection> {
+  return apiRequest({ method: 'POST', url: '/books/' + bookId + '/reflections/from-answer', data: { requestId, saveId, content } })
+}
+
+export function confirmEdited(requestId: string, actionIndex: number, payload: Record<string, unknown>, editedContent: string) {
+  return apiRequest<{ resourceId: number; message: string }>({
+    method: 'POST', url: '/agent/proposals/confirm',
+    data: { type: 'DRAFT_REFLECTION', requestId, actionIndex, payload, editedContent },
+  })
+}
+
 export function createReflection(bookId: number, payload: CreateReflectionPayload): Promise<Reflection> {
   return apiRequest({ method: 'POST', url: `/books/${bookId}/reflections`, data: payload })
 }

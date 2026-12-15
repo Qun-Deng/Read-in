@@ -23,18 +23,20 @@ const props = defineProps<{
   spineIndex?: number | null
   chapterTitle?: string | null
   reflection?: Reflection
+  draft?: { key: string; initial: string; submit: (content: string) => Promise<number> }
 }>()
 
 const emit = defineEmits<{
   close: []
   saved: [reflection: Reflection]
+  confirmed: [id: number]
 }>()
 
 const { text: content, retained, clear } = useDraft(
-  () => 'reflection.' + (props.reflection ? 'edit.' + props.reflection.id : props.bookId + '.' + (props.spineIndex ?? 'book')),
-  () => props.reflection?.content ?? '',
+  () => 'reflection.' + (props.draft?.key ?? (props.reflection ? 'edit.' + props.reflection.id : props.bookId + '.' + (props.spineIndex ?? 'book'))),
+  () => props.draft?.initial ?? props.reflection?.content ?? '',
 )
-const dirty = computed(() => content.value !== (props.reflection?.content ?? ''))
+const dirty = computed(() => content.value !== (props.draft?.initial ?? props.reflection?.content ?? ''))
 const discardOpen = ref(false)
 function requestClose() {
   if (saving.value) return
@@ -61,6 +63,12 @@ async function save(): Promise<void> {
   saving.value = true
   errorMessage.value = ''
   try {
+    if (props.draft) {
+      const id = await props.draft.submit(content.value)
+      clear()
+      emit('confirmed', id)
+      return
+    }
     const saved = props.reflection
       ? await updateReflection(props.reflection.id, content.value)
       : await createReflection(props.bookId!, {
@@ -91,7 +99,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
 <template>
   <Teleport to="body">
-    <div class="fixed inset-0 z-50 grid place-items-center bg-[#1A1918]/25 px-4" @mousedown.self="requestClose">
+    <div class="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-[#1A1918]/25 px-4" @mousedown.self="requestClose">
       <section
         role="dialog"
         aria-modal="true"
@@ -107,7 +115,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
             <X :size="17" aria-hidden="true" />
           </button>
         </div>
+        <details v-if="draft" class="mt-4 max-h-36 shrink-0 overflow-auto text-xs leading-5">
+          <summary class="cursor-pointer text-[#365f50]">模型归纳与依据</summary>
+          <p class="my-2 whitespace-pre-wrap break-words">{{ draft.initial }}</p>
+          <slot name="sources" />
+        </details>
         <label class="mt-5 block min-h-0 flex-1">
+          <span v-if="draft" class="mb-2 block text-sm">我的正文</span>
           <span class="sr-only">札记内容</span>
           <textarea
             ref="textarea"

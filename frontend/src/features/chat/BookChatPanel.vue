@@ -43,6 +43,7 @@ import { confirmPlanProposal, rejectPlanProposal } from '@/features/plan/planApi
 import type { SelectionAskRequest } from '@/features/reader/components/HighlightPopover.vue'
 import QuickReadingAnswer from '@/features/reader/components/QuickReadingAnswer.vue'
 import LinkedReadingPanel, { type LinkOrigin } from './LinkedReadingPanel.vue'
+import AnswerDraft from '@/features/reflection/AnswerDraft.vue'
 import { savedScope, type ReadingBrief, type ReadingSource } from '@/features/reader/readingBrief'
 import { ApiError } from '@/shared/api/api-error'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
@@ -895,6 +896,10 @@ onBeforeUnmount(() => active.value?.abort())
             </button>
           </div>
 
+          <AnswerDraft v-if="message.role === 'ASSISTANT' && message.status === 'COMPLETED' && message.content
+            && !messageActions[message.requestId]?.some(a => a.type === 'DRAFT_REFLECTION')"
+            :key="message.requestId" :request-id="message.requestId" :book-id="bookId"
+            :content="message.content" :sources="citationsForMessage(message)" />
           <button v-if="message.role === 'ASSISTANT' && message.requestId === linkable?.requestId && !streaming && !hasUnresolvedRequest"
             class="focus-ring mt-3 inline-flex items-center gap-1.5 text-xs text-[#365f50] hover:underline" type="button"
             @click="beginLink()">

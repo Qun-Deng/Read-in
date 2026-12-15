@@ -39,7 +39,7 @@ const activeTab = computed<DetailTab>(() => (
 const writingReflection = ref(false)
 
 function selectTab(tab: DetailTab): void {
-  void router.replace({ query: { ...route.query, tab: tab === 'notes' ? undefined : tab } })
+  void router.replace({ query: { ...route.query, reflection: undefined, tab: tab === 'notes' ? undefined : tab } })
 }
 
 async function onReflectionSaved(): Promise<void> {
@@ -201,7 +201,8 @@ async function confirmDelete(): Promise<void> {
             写全书札记
           </button>
         </div>
-        <ReflectionList :book-id="book.id">
+        <button v-if="route.query.reflection" class="focus-ring mb-4 text-sm underline" @click="selectTab('reflections')">查看全部札记</button>
+        <ReflectionList :book-id="book.id" :target="Number(route.query.reflection) || undefined" @deleted="selectTab('reflections')">
           <template #empty>
             <div>
               <p class="font-serif text-xl">还没有为这本书写札记</p>

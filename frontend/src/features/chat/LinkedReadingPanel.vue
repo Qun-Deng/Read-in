@@ -9,6 +9,8 @@ import {
 import TurnUsageMeta from '@/features/agent/TurnUsageMeta.vue'
 import { ApiError } from '@/shared/api/api-error'
 import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
+import ReflectionEditor from '@/features/reflection/ReflectionEditor.vue'
+import { confirmEdited } from '@/features/reflection/reflectionApi'
 
 export interface LinkOrigin {
   bookId: number
@@ -33,6 +35,7 @@ const progress = ref('')
 const error = ref('')
 const saving = ref(false)
 const saved = ref(false)
+const editing = ref(false)
 const scroller = ref<HTMLElement>()
 const candidates = computed(() => turns.value[0]?.answer.citations.filter(c =>
   c.bookId !== props.origin.bookId && c.type === 'PASSAGE') ?? [])
@@ -121,6 +124,21 @@ function submit(draft = false) {
   })
 }
 
+function confirmed() {
+  editing.value = false
+  saved.value = true
+  for (const key of ['reflections', 'materials', 'home']) void cache.invalidateQueries({ queryKey: [key] })
+}
+
+function actionIndex() {
+  return last.value!.answer.actions!.findIndex(a => a.type === 'DRAFT_REFLECTION')
+}
+
+async function saveEdited(content: string) {
+  const result = await confirmEdited(last.value!.answer.requestId, actionIndex(), proposal.value!.payload!, content)
+  return result.resourceId
+}
+
 async function save() {
   const action = proposal.value
   const answer = last.value?.answer
@@ -128,10 +146,8 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
-    await confirmAgentProposal(action.type, action.payload, answer.requestId, 0)
-    saved.value = true
-    void cache.invalidateQueries({ queryKey: ['book-reflections', props.origin.bookId] })
-    void cache.invalidateQueries({ queryKey: ['home'] })
+    await confirmAgentProposal(action.type, action.payload, answer.requestId, actionIndex())
+    confirmed()
   } catch (e) {
     error.value = e instanceof ApiError && e.code === 409
       ? '草稿已失效，请返回本书重新联想。' : '暂时未能确认保存，请重试。'
@@ -177,6 +193,10 @@ async function save() {
             class="mt-2 border-l-2 border-[#b7c8bc] pl-3">
             <span class="block text-[#365f50]">[{{ ref.label }}] {{ ref.type === 'NOTE' ? '我的划线' : '原文' }} · {{ ref.bookTitle }} {{ ref.chapterTitle }}</span>
             {{ ref.excerpt }}
+            <a v-if="ref.bookId && (ref.cfi || ref.spineIndex)" class="block underline" target="_blank" rel="noopener"
+              :href="'/read/' + ref.bookId + (ref.cfi ? '?cfi=' + encodeURIComponent(ref.cfi) : '?spine=' + ref.spineIndex)">
+              {{ ref.cfi ? '回看原文' : '回看原文（章级定位）' }}
+            </a>
           </blockquote>
         </details>
         <TurnUsageMeta v-if="turn.answer.usage" :usage="turn.answer.usage" />
@@ -204,6 +224,15 @@ async function save() {
         <p v-if="saved" role="status" class="inline-flex items-center gap-2 text-sm text-[#365f50]"><Check :size="16" />札记已保存到本书</p>
         <div v-else class="flex flex-wrap items-center gap-3">
           <p class="w-full text-xs text-[#777168]">{{ proposal.summary }}</p>
+          <button type="button" class="focus-ring py-2 text-sm underline" :disabled="saving" @click="editing = true">编辑草稿</button>
+          <ReflectionEditor v-if="editing && last" :book-id="origin.bookId"
+            :book-title="last.answer.citations.find(c => c.bookId === origin.bookId)?.bookTitle || '本书'"
+            :draft="{ key: 'linked.' + last.answer.requestId, initial: String(proposal.payload?.content ?? ''), submit: saveEdited }"
+            @confirmed="confirmed" @close="editing = false">
+            <template #sources>
+              <p v-for="item in last.answer.citations" :key="item.label">[{{ item.label }}] {{ item.type === 'NOTE' ? '划线' : '原文' }} · {{ item.bookTitle }}：{{ item.excerpt }}</p>
+            </template>
+          </ReflectionEditor>
           <button type="button" class="focus-ring rounded bg-[#365f50] px-4 py-2 text-sm text-white" :disabled="saving" @click="save">{{ saving ? '保存中…' : '确认保存札记' }}</button>
           <button type="button" class="focus-ring py-2 text-sm" :disabled="saving" @click="back">放弃草稿</button>
         </div>

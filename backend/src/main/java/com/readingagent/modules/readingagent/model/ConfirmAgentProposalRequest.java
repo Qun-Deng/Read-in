@@ -12,5 +12,9 @@ public record ConfirmAgentProposalRequest(
         @NotBlank(message = "type is required") String type,
         @NotNull(message = "payload is required") Map<String, Object> payload,
         UUID requestId,
-        Integer actionIndex) {
+        Integer actionIndex,
+        @jakarta.validation.constraints.Size(max = 10000) String editedContent) {
+    public ConfirmAgentProposalRequest(String type, Map<String, Object> payload, UUID requestId, Integer actionIndex) {
+        this(type, payload, requestId, actionIndex, null);
+    }
 }

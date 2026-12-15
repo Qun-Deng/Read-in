@@ -125,7 +125,7 @@ function edit(entry: Entry) {
       </div>
       <div class="grid grid-cols-2 items-start gap-4">
         <component v-for="item in data.results.records" :is="item.note ? NoteCard : ReflectionCard"
-          :key="item.note ? 'n' + item.note.id : 'r' + item.reflection?.id" v-bind="item.note ? { note: item.note } : { reflection: item.reflection }">
+          :key="item.note ? 'n' + item.note.id : 'r' + item.reflection?.id" v-bind="item.note ? { note: item.note } : { reflection: item.reflection! }">
           <template #actions>
             <button class="focus-ring p-1" title="编辑" aria-label="编辑" @click="edit(item)"><Pencil :size="14" /></button>
             <button class="focus-ring p-1" :disabled="busy" :aria-pressed="item.favorite" :title="item.favorite ? '取消收藏' : '收藏'" @click="change(item)">
