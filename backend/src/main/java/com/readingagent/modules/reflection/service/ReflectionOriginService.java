@@ -55,15 +55,21 @@ public class ReflectionOriginService {
                 LEFT JOIN book_chunks k ON k.id=c.chunk_id AND k.user_id=c.user_id
                 LEFT JOIN reading_notes n ON n.id=c.note_id AND n.user_id=c.user_id
                 LEFT JOIN reading_reflections r ON r.id=c.reflection_id AND r.user_id=c.user_id
+                LEFT JOIN book_chunks boundary ON boundary.user_id=q.user_id AND boundary.book_id=?
+                    AND boundary.chunk_index=q.max_chunk_index AND boundary.created_at<=q.created_at
                 WHERE a.id=? AND a.user_id=? AND a.request_id=? AND q.role='USER'
                   AND (coalesce(k.book_id,n.book_id,r.book_id)=?
                     OR (? AND coalesce(k.book_id,n.book_id)=(q.reading_link->>'targetBookId')::bigint))
-                  AND (q.spoiler_guard IS NOT TRUE OR (
-                    k.chunk_index <= q.max_chunk_index AND k.created_at <= q.created_at
-                    AND (k.chunk_index < q.max_chunk_index OR q.agent_visible_chars IS NULL
-                         OR q.agent_visible_chars > 0)) OR (n.id IS NOT NULL AND c.agent_excerpt IS NOT NULL))
+                  AND (q.spoiler_guard IS NOT TRUE OR (boundary.id IS NOT NULL AND (
+                    (k.section_role='BODY' AND k.chunk_index <= q.max_chunk_index AND k.created_at <= q.created_at
+                        AND (k.chunk_index < q.max_chunk_index OR q.agent_visible_chars IS NULL
+                             OR (q.agent_visible_chars > 0 AND char_length(c.agent_excerpt) <= q.agent_visible_chars)))
+                    OR r.spine_index < (boundary.anchor_json->>'spineIndex')::int
+                    OR (n.id IS NOT NULL AND c.agent_excerpt IS NOT NULL AND
+                        ceil(substring(lower(n.cfi) from '^epubcfi[(][[:space:]]*/6/([0-9]{1,9})')::numeric / 2)
+                            < (boundary.anchor_json->>'spineIndex')::int))))
                 FOR SHARE OF c
-                """, Long.class, answerId, owner, requestId, reflection.bookId(), linked);
+                """, Long.class, reflection.bookId(), answerId, owner, requestId, reflection.bookId(), linked);
         if (ids.isEmpty()) {
             if (saveId != null || linked) throw unavailable();
             return; // Historical cards without evidence remain valid hand-written drafts.

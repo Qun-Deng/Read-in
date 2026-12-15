@@ -1,6 +1,7 @@
 package com.readingagent.modules.reflection.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.common.exception.BusinessException;
 import com.readingagent.modules.reflection.model.vo.ReflectionVO;
 import com.readingagent.modules.reflection.service.ReflectionOriginService;
 import jakarta.validation.Valid;
@@ -33,7 +34,7 @@ public class ReflectionOriginController {
     @GetMapping("/api/books/{bookId}/reflections/{id}")
     public Result<ReflectionVO> find(@PathVariable long bookId, @PathVariable long id) {
         var result = origins.find(id);
-        if (result.bookId() != bookId) throw new com.readingagent.common.exception.BusinessException(404, "札记不存在");
+        if (result.bookId() != bookId) throw new BusinessException(404, "札记不存在");
         return Result.success(result);
     }
 

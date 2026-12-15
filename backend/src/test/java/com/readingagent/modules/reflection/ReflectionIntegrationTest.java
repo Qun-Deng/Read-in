@@ -201,6 +201,9 @@ class ReflectionIntegrationTest {
         UUID save = UUID.randomUUID();
         var body = new LinkedHashMap<String,Object>(Map.of("saveId", save, "requestId", origin, "content", "我的正文"));
         submit(other, path, body).andExpect(status().isConflict());
+        jdbc.update("UPDATE chat_messages SET agent_visible_chars=1 WHERE request_id=? AND role='USER'", origin);
+        submit(reader, path, body).andExpect(status().isConflict());
+        jdbc.update("UPDATE chat_messages SET agent_visible_chars=2 WHERE request_id=? AND role='USER'", origin);
         submit(reader, path.replace("/" + a + "/", "/" + b + "/"), body).andExpect(status().isConflict());
         long id = idOf(submit(reader, path, body).andExpect(status().isOk()));
         body.put("content", "不要覆盖");
