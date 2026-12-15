@@ -581,7 +581,7 @@ test('confirms deletion inside the companion without closing the drawer', async 
   expect(deletes).toBe(1)
 })
 
-test('continues a book conversation and jumps from a citation', async ({ page }, info) => {
+test('previews live and historical citations without losing the conversation, scroll or draft', async ({ page }, info) => {
   await openChapter(page, 'READY', false)
   const requestBodies: unknown[] = []
   await page.route('**/api/books/7/chat/sessions', route => route.fulfill({
@@ -618,7 +618,7 @@ test('continues a book conversation and jumps from a citation', async ({ page },
           id: 2,
           requestId: 'earlier',
           role: 'ASSISTANT',
-          content: '时间来自记忆与雨声。[C1]',
+          content: '时间来自记忆与雨声。'.repeat(48) + '[C1]',
           status: 'COMPLETED',
           reviewSpineIndex: null,
           maxChunkIndex: null,
@@ -626,10 +626,11 @@ test('continues a book conversation and jumps from a citation', async ({ page },
           citations: [{
             label: 'C1',
             chunkId: 93,
-            chapterTitle: '第二章 雨声',
-            spineIndex: 2,
+            bookId: 7,
+            chapterTitle: '序',
+            spineIndex: 1,
             chunkIndex: 4,
-            excerpt: '我把钟收进抽屉，改用窗外的雨声计时。',
+            excerpt: '清晨，车站的钟响了。',
           }],
         }],
       },
@@ -684,8 +685,32 @@ test('continues a book conversation and jumps from a citation', async ({ page },
   })])
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await page.screenshot({ path: info.outputPath('book-chat.png'), scale: 'css' })
-  await dialog.getByRole('button', { name: /雨声成了新的刻度/ }).click()
-  await expect(dialog).toHaveCount(0)
+  await dialog.getByPlaceholder('向这本书提问').fill('我还想问')
+  const live = dialog.getByRole('button', { name: /雨声成了新的刻度/ })
+  await live.scrollIntoViewIfNeeded()
+  const pane = dialog.locator('[data-chat-scroll]')
+  const before = await pane.evaluate(el => el.scrollTop)
+  expect(before).toBeGreaterThan(0)
+  await live.click()
+  await expect(dialog.getByRole('button', { name: /返回阅读位置/ })).toContainText('已定位至章节开头')
+  await page.keyboard.press('Escape')
+  await expect(live).toBeFocused()
+  await expect.poll(() => pane.evaluate(el => el.scrollTop)).toBe(before)
+  await expect(dialog.getByPlaceholder('向这本书提问')).toHaveValue('我还想问')
+  const previewWrites: number[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().endsWith('/progress')) previewWrites.push(req.postDataJSON().spineIndex)
+  })
+  await dialog.getByRole('button', { name: '查看依据 C1' }).first().click()
+  const back = dialog.getByRole('button', { name: /返回阅读位置/ })
+  await expect(back).toContainText('序')
+  await expect(page.frameLocator('iframe').first().locator('h1')).toHaveText('序')
+  await back.click()
+  await expect(page.frameLocator('iframe').first().locator('h1')).toHaveText('第二章 雨声')
+  expect(previewWrites).not.toContain(1)
+  expect(await page.evaluate(() => localStorage.getItem('readin.progress.7.7') ?? '')).not.toContain('"spineIndex":1')
+  await expect(dialog.getByPlaceholder('向这本书提问')).toHaveValue('我还想问')
+  expect(requestBodies).toHaveLength(1)
 })
 
 test('reviews the displayed chapter and links only verified excerpts', async ({ page }, info) => {

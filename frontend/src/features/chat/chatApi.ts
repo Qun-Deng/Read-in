@@ -6,6 +6,7 @@ import type { AgentTraceStep } from '@/features/assistant/assistantApi'
 import type { ReadingAgentTurnUsage } from '@/features/agent/agentApi'
 
 export interface ChatCitation {
+  bookId?: number
   label: string
   chunkId: number
   chapterTitle: string

@@ -5,6 +5,7 @@ import com.readingagent.modules.rag.context.ContextCitation;
 public record ChatCitationVO(
         String label,
         Long chunkId,
+        Long bookId,
         String chapterTitle,
         Integer spineIndex,
         Integer chunkIndex,
@@ -14,6 +15,7 @@ public record ChatCitationVO(
         return new ChatCitationVO(
                 citation.citationId(),
                 citation.chunkId(),
+                citation.bookId(),
                 citation.anchor().chapterTitle(),
                 citation.anchor().spineIndex(),
                 citation.anchor().chunkIndex(),

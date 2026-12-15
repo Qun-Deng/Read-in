@@ -215,7 +215,13 @@ export class EpubEngine {
     this.searchMark = undefined
   }
 
-  async previewAt(cfi: string, mark: boolean) {
+  async previewChapter(spine: number) {
+    const href = this.book?.spine.get(spine - 1)?.href
+    if (!href || spine < 1) throw new Error('章节无法定位')
+    return this.previewAt(href, false, spine)
+  }
+
+  async previewAt(cfi: string, mark: boolean, expectedSpine?: number | null) {
     const rendition = this.rendition
     if (!rendition) throw new Error('书籍尚未打开')
     this.cancelReflow()
@@ -226,6 +232,8 @@ export class EpubEngine {
     await rendition.reportLocation()
     await new Promise(requestAnimationFrame)
     if (this.rendition !== rendition || !this.lastLocation) throw new Error('定位失败')
+    if (expectedSpine && this.lastLocation.spineIndex !== expectedSpine) throw new Error('章节不匹配')
+    if (cfi.startsWith('epubcfi(') && !rendition.getRange(cfi)) throw new Error('原文位置已失效')
     if (mark) {
       rendition.annotations.underline(cfi, {}, undefined, 'readin-search-hit', {
         stroke: '#c97a16', 'stroke-width': '3', 'stroke-opacity': '1',
@@ -689,6 +697,7 @@ export class EpubEngine {
   private readonly handleWindowKeydown = (event: KeyboardEvent): void => {
     if (document.querySelector('dialog[open], [role="dialog"]')) return
     if (event.key === 'Escape') this.onEscape?.()
+    if (document.querySelector('#reader-toc-tab')) return
     if (this.handleFind(event)) return
     const target = event.target as HTMLElement | null
     if (target?.matches('input, textarea, select')) return

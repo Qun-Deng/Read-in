@@ -7,7 +7,7 @@ import { ApiError } from '@/shared/api/api-error'
 import { useSessionStore } from '@/features/auth/session-store'
 import { useParsePolling } from '@/features/book/useParsePolling'
 import AiCompanionDrawer from '@/features/chat/AiCompanionDrawer.vue'
-import type { AssistantCitation } from '@/features/assistant/assistantApi'
+import type { ReadingSource } from './readingBrief'
 import { resumeGap, savedScope, type ReadingBrief, type SourcePreview } from './readingBrief'
 
 import { EpubEngine, type ReaderTheme, type RelocateEvent, type SelectionEvent, type TocItem } from './engine/EpubEngine'
@@ -170,13 +170,15 @@ async function openReader(fromStart = false) {
       tocPageMap.value = nextEngine.getTocPageMap()
     })
     unsubscribeRelocate = nextEngine.onRelocate((current) => {
+      // Keep the conversation bound to the page that was being read, not the temporary citation.
+      if (sourcePreview.value) return
       const previous = location.value
       location.value = current
       if (!previous && !requestedCfi && !requestedSpine) {
         resumeDays.value = resumeGap(progress, current)
       }
       tocPageMap.value = nextEngine.getTocPageMap()
-      if (current.layoutOnly || sourcePreview.value || searchOrigin.value) return
+      if (current.layoutOnly || searchOrigin.value) return
       if (current.cfi === restoredCfi) return
       restoredCfi = null
       if (current.page != null || current.percentage > 0) percentage.value = current.percentage
@@ -294,6 +296,7 @@ function handleAskSelection(request: SelectionAskRequest): void {
 }
 
 function closeCompanion(): void {
+  if (sourcePreview.value) engine?.clearSearchMark()
   sourcePreview.value = null
   origin = null
   companionOpen.value = false
@@ -308,17 +311,22 @@ function openRecap(): void {
   openCompanion()
 }
 
-async function previewSource(source: AssistantCitation): Promise<void> {
+async function previewSource(source: ReadingSource): Promise<void> {
   if (!engine || !location.value || sourcePreview.value || source.bookId !== bookId) return
   const spine = source.spineIndex
-  if (!source.cfi && (!spine || spine > location.value.spineIndex)) return
+  if (!source.cfi && !spine) return
+  if (brief.value && spine && spine > location.value.spineIndex) return
   origin = location.value
   sourcePreview.value = { busy: true, label: '正在定位…' }
   try {
     const cfi = source.cfi || (spine && await engine.locateExcerpt(spine, source.excerpt))
-    if (cfi) await engine?.goTo(cfi)
-    else if (spine) await engine?.goToSpine(spine)
-    sourcePreview.value = { busy: false, label: cfi ? source.chapterTitle || '原文' : '已定位至章节开头' }
+    if (cfi && cfi.startsWith('epubcfi(')) {
+      await engine.previewAt(cfi, !source.cfi, spine)
+      sourcePreview.value = { busy: false, label: source.chapterTitle || '原文' }
+    } else if (spine) {
+      await engine.previewChapter(spine)
+      sourcePreview.value = { busy: false, label: '已定位至章节开头' }
+    } else sourcePreview.value = { busy: false, label: '原文定位失败' }
   } catch {
     sourcePreview.value = { busy: false, label: '原文定位失败' }
   }
@@ -328,7 +336,7 @@ async function returnFromSource(): Promise<void> {
   if (!engine || !origin || sourcePreview.value?.busy) return
   sourcePreview.value = { busy: true, label: '正在返回…' }
   try {
-    await engine.goTo(origin.cfi)
+    await engine.previewAt(origin.cfi, false, origin.spineIndex)
     restoredCfi = origin.cfi
     location.value = origin
     origin = null
@@ -341,11 +349,6 @@ async function returnFromSource(): Promise<void> {
 async function jumpToSpine(spineIndex: number) {
   closeCompanion()
   await visit(() => engine?.goToSpine(spineIndex))
-}
-
-async function jumpToCfiFromCompanion(cfi: string) {
-  closeCompanion()
-  await jumpTo(cfi)
 }
 
 function remember(cfi: string) {
@@ -653,7 +656,6 @@ function retry(): void {
       @consume-selection-ask="pendingSelectionAsk = null"
       @retry-parse="parsePolling.retry()"
       @jump="jumpToSpine"
-      @jump-cfi="jumpToCfiFromCompanion"
     />
     <TocDrawer
       :bookmarks="bookmarks"
