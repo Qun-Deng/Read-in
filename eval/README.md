@@ -1,6 +1,6 @@
 # Read-in 评测
 
-当前入口：[Part 7 离线语料、账号和快照](part7/README.md) · [7.4 正式题集与评分标准](part7/dataset/README.md)。只准备数据时不要运行下面的检索实验或旧 live 命令，它们可能请求模型。
+当前入口：[Part 7 离线语料、账号和快照](part7/README.md) · [7.4 正式题集与评分标准](part7/dataset/README.md) · [7.5 执行器与 A/B 报告](part7/runner/README.md)。只准备数据时不要运行下面的检索实验或旧 live 命令，它们可能请求模型。
 
 | 资产 | 运行边界 |
 |---|---|

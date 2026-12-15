@@ -1,6 +1,6 @@
 # Part 7.1–7.3：离线评测准备
 
-下一步：[Part 7.4 题集与判分规范](dataset/README.md)。题集校验和旧输出初筛均不运行新书问答。
+下一步：[Part 7.4 题集与判分规范](dataset/README.md) → [Part 7.5 自动执行、对照与报告](runner/README.md)。题集校验和旧输出初筛均不运行新书问答。
 
 这是语料与初始状态，不是回答质量评测。只运行本目录命令；不启动 Spring 应用、RabbitMQ、模型或正式 Compose。准备环境不需要 API Key。实际运行使用 JDK 21、Node 24、前端锁文件安装的依赖、已缓存的 Maven Wrapper 与 Maven 依赖、Docker Compose，以及本机已有的 `readin-postgres:pg17-pgroonga` 和 `chrislusf/seaweedfs:4.56` 镜像。Maven 使用离线模式，Compose 禁止拉取镜像。
 
