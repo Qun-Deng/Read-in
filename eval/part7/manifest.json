@@ -1,0 +1,118 @@
+{
+  "version": "readin-epub-v1",
+  "books": [
+    {
+      "id": "B01",
+      "title": "红楼梦",
+      "split": "dev",
+      "bytes": 3192219,
+      "sha256": "566ea82c481aaf8ae22fe46227cabb1ff5e5405c397fc7b98890c260803202cf",
+      "mapSha256": "61ada9b6bc7e24d16482ea652bfe2b165f6ebc07fca4cd9223510070b724a660",
+      "spines": 137,
+      "toc": 138,
+      "bodyRanges": [
+        [11, 135]
+      ]
+    },
+    {
+      "id": "B02",
+      "title": "福尔摩斯探案全集",
+      "split": "dev",
+      "bytes": 45341575,
+      "sha256": "0253b06e86e2d486d706f17d84168c4a53aa869a1352cbe26e081bd9123ff00a",
+      "mapSha256": "cfb27b777c9c2763a6ae54c6dc88fa8e3c054aa9c0d60bed4101efe67662b385",
+      "spines": 44,
+      "toc": 11,
+      "bodyRanges": [
+        [5, 5],
+        [8, 8],
+        [13, 13],
+        [16, 26],
+        [31, 31],
+        [34, 34],
+        [37, 37],
+        [40, 40],
+        [43, 43]
+      ]
+    },
+    {
+      "id": "B03",
+      "title": "史记",
+      "split": "dev",
+      "bytes": 5258247,
+      "sha256": "0c1825caa6d840a3bd856854d03962975280b53d3a7291134fa16ba32cfca284",
+      "mapSha256": "5171e837d0d442283bff129b28dd144c6cabcc80c12dfafa191ae17cc6c55643",
+      "spines": 294,
+      "toc": 157,
+      "bodyRanges": [
+        [7, 294]
+      ]
+    },
+    {
+      "id": "B04",
+      "title": "论语",
+      "split": "dev",
+      "bytes": 316803,
+      "sha256": "d23b4ff0f5944e510576b62e6a37e9c22e2b26a058dc6d7a8f0534a6680e6a67",
+      "mapSha256": "c098e842a4738b89a18e59c64601e1134821aee84783b47dd21fe89ea1373ae9",
+      "spines": 31,
+      "toc": 31,
+      "bodyRanges": [
+        [7, 26]
+      ]
+    },
+    {
+      "id": "B05",
+      "title": "乡土中国",
+      "split": "dev",
+      "bytes": 7287523,
+      "sha256": "8f78d15028f70032c710d4050198b40d124e1acaecbb1cbcb235ae5fa03f46ff",
+      "mapSha256": "c49fa2c1e67a3d974641e964356fdc40d3924fa1d8135d0614be08ac8597fcb5",
+      "spines": 22,
+      "toc": 20,
+      "bodyRanges": [
+        [7, 20]
+      ]
+    },
+    {
+      "id": "B06",
+      "firstBodyId": "nav_point_6",
+      "mapSha256": "3567e4595b9d98691c2fb9b8ae09f7752cd6c14746f9db37196729905ddd7393",
+      "title": "图解 HTTP",
+      "split": "dev",
+      "bytes": 8753291,
+      "sha256": "8542076bb7d422f62ba165fcfb8e0613d51cde8f1a51265a0fdc31d28908a261",
+      "spines": 2,
+      "toc": 75,
+      "bodyRanges": [
+        [2, 2]
+      ]
+    },
+    {
+      "id": "B07",
+      "title": "三国演义",
+      "split": "holdout",
+      "bytes": 2213762,
+      "sha256": "5ee0a294391756ee446f2157ca33642ecfe3a747baf72b85dfef09d6c1a85529",
+      "mapSha256": "466926c845bd749c17737b395cd3feb8c8f0bb77da8cb18bb4552bec22573340",
+      "spines": 138,
+      "toc": 139,
+      "bodyRanges": [
+        [11, 136]
+      ]
+    },
+    {
+      "id": "B08",
+      "title": "罗杰疑案",
+      "split": "holdout",
+      "bytes": 4514944,
+      "sha256": "42c4f05823ebe33463ed91e9616d2d6c8687ea07b92d98242019fb4aa43bc08a",
+      "mapSha256": "5201415d0c3557ea1c53ae67f3d7dd786bca762deb2c4c45904a04d6be126eb3",
+      "spines": 29,
+      "toc": 28,
+      "bodyRanges": [
+        [3, 29]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+services:
+  postgres:
+    image: readin-postgres:pg17-pgroonga
+    environment:
+      POSTGRES_USER: eval_owner
+      POSTGRES_PASSWORD: ${EVAL_DB_PASSWORD:?}
+      POSTGRES_DB: ${EVAL_DB:?}
+    ports:
+      - "127.0.0.1:${EVAL_DB_PORT:?}:5432"
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "eval_owner", "-d", "${EVAL_DB:?}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  objects:
+    image: chrislusf/seaweedfs:4.56
+    command: [server, -dir=/data, -s3, -s3.port=8333, -s3.config=/etc/eval.json]
+    ports:
+      - "127.0.0.1:${EVAL_S3_PORT:?}:8333"
+    volumes:
+      - objects:/data
+      - type: bind
+        source: ${EVAL_S3_FILE:?}
+        target: /etc/eval.json
+        read_only: true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  data:
+  objects:
