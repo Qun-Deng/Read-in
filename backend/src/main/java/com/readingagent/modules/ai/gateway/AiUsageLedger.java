@@ -168,6 +168,9 @@ public class AiUsageLedger {
                 ? null
                 : (int) Math.min(Integer.MAX_VALUE, Math.max(0L, event.firstTokenMs()));
 
+        log.debug("AI call requestId={} sessionId={} runId={} phase={} status={} usage={} cost={} elapsedMs={}",
+                event.requestId(), event.sessionId(), event.runId(), phase, event.status(), usage.source(),
+                event.costUsd() == null ? "UNKNOWN" : "PRICED", latencyMs);
         emitMetrics(taskKind, phase, event.callType(), provider, model, event.status(),
                 event.fallbackUsed(), usage, event.costUsd());
 
@@ -204,8 +207,9 @@ public class AiUsageLedger {
                     firstTokenMs,
                     truncate(event.errorCode(), 64, null));
         } catch (RuntimeException exception) {
-            log.warn("Unable to persist AI usage event (provider={}, model={}, phase={}): {}",
-                    provider, model, phase, exception.getMessage());
+            log.warn("AI usage not persisted requestId={} sessionId={} runId={} phase={} status={} cause={}",
+                    event.requestId(), event.sessionId(), event.runId(), phase, event.status(),
+                    exception.getClass().getSimpleName());
         }
     }
 
@@ -229,7 +233,7 @@ public class AiUsageLedger {
                     OffsetDateTime.ofInstant(sinceUtc, java.time.ZoneOffset.UTC),
                     excludeByok);
         } catch (RuntimeException exception) {
-            log.warn("Unable to query user AI spend for budget check: {}", exception.getMessage());
+            log.warn("AI budget unavailable scope=user fallback=zero cause={}", exception.getClass().getSimpleName());
             return SpendTotals.zero();
         }
     }
@@ -252,7 +256,7 @@ public class AiUsageLedger {
                     runId,
                     excludeByok);
         } catch (RuntimeException exception) {
-            log.warn("Unable to query run AI spend for run {}: {}", runId, exception.getMessage());
+            log.warn("AI budget unavailable scope=run runId={} fallback=zero cause={}", runId, exception.getClass().getSimpleName());
             return SpendTotals.zero();
         }
     }
@@ -450,7 +454,7 @@ public class AiUsageLedger {
                     completeCost ? scaleCost(cost) : null,
                     fallback));
         } catch (RuntimeException exception) {
-            log.debug("Unable to summarize quick usage for run {}: {}", runId, exception.getMessage());
+            log.debug("Unable to summarize quick usage for run {}: {}", runId, exception.getClass().getSimpleName());
             return Optional.empty();
         }
     }
