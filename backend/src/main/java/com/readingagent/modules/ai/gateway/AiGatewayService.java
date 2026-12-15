@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
@@ -147,10 +148,22 @@ public class AiGatewayService {
             AtomicReference<Long> firstTokenMs = new AtomicReference<>();
             AtomicReference<Usage> lastUsage = new AtomicReference<>();
             AtomicReference<String> actualModel = new AtomicReference<>(endpoint.model());
-            StringBuilder outputText = new StringBuilder();
+            StringBuffer outputText = new StringBuffer();
             AtomicBoolean emittedAnyToken = new AtomicBoolean(false);
             AtomicBoolean recorded = new AtomicBoolean(false);
 
+            // A provider can report usage before an error. Keep that evidence, or estimate
+            // only when some output was observed. Cancellation and completion may race.
+            BiConsumer<CallStatus, String> settle = (status, code) -> {
+                if (!recorded.compareAndSet(false, true)) return;
+                String model = actualModel.get();
+                TokenUsage usage = status != CallStatus.SUCCESS && outputText.isEmpty() && lastUsage.get() == null
+                        ? TokenUsage.unknown()
+                        : TokenUsageEstimator.resolveChat(lastUsage.get(), effective, outputText.toString());
+                BigDecimal cost = pricingCatalog.calculateCostUsd(model, usage);
+                recordEvent(userId, ctx, CallType.CHAT_STREAM, endpoint.provider(), model,
+                        endpoint.byok(), fallbackUsed, status, usage, cost, elapsedMs(startedAt), firstTokenMs.get(), code);
+            };
             Flux<ChatResponse> source;
             try {
                 source = resilienceGuard != null
@@ -158,7 +171,7 @@ public class AiGatewayService {
                                 endpoint.provider(), "chat.stream", () -> endpoint.chatModel().stream(effective))
                         : endpoint.chatModel().stream(effective);
             } catch (RuntimeException exception) {
-                recordStreamFailure(recorded, userId, ctx, endpoint, fallbackUsed, startedAt, exception);
+                settle.accept(classifyErrorStatus(exception), errorCode(exception));
                 if (!endpoint.byok() && index + 1 < attempts.size() && isFallbackEligible(exception)) {
                     log.warn("AI Gateway stream setup {}/{} failed ({}); falling back to {}/{}",
                             endpoint.provider(), endpoint.model(), errorCode(exception),
@@ -190,33 +203,10 @@ public class AiGatewayService {
                             outputText.append(text);
                         }
                     })
-                    .doOnComplete(() -> {
-                        if (recorded.compareAndSet(false, true)) {
-                            long latencyMs = elapsedMs(startedAt);
-                            String resolvedModel = actualModel.get();
-                            TokenUsage usage = TokenUsageEstimator.resolveChat(
-                                    lastUsage.get(), effective, outputText.toString());
-                            BigDecimal costUsd = pricingCatalog.calculateCostUsd(resolvedModel, usage);
-                            recordEvent(userId, ctx, CallType.CHAT_STREAM, endpoint.provider(), resolvedModel,
-                                    endpoint.byok(), fallbackUsed, CallStatus.SUCCESS, usage, costUsd,
-                                    latencyMs, firstTokenMs.get(), null);
-                        }
-                    })
-                    .doOnCancel(() -> {
-                        if (recorded.compareAndSet(false, true)) {
-                            long latencyMs = elapsedMs(startedAt);
-                            String resolvedModel = actualModel.get();
-                            TokenUsage usage = outputText.isEmpty() && lastUsage.get() == null
-                                    ? TokenUsage.unknown()
-                                    : TokenUsageEstimator.resolveChat(lastUsage.get(), effective, outputText.toString());
-                            BigDecimal costUsd = pricingCatalog.calculateCostUsd(resolvedModel, usage);
-                            recordEvent(userId, ctx, CallType.CHAT_STREAM, endpoint.provider(), resolvedModel,
-                                    endpoint.byok(), fallbackUsed, CallStatus.CANCELLED, usage, costUsd,
-                                    latencyMs, firstTokenMs.get(), "CANCELLED");
-                        }
-                    })
+                    .doOnComplete(() -> settle.accept(CallStatus.SUCCESS, null))
+                    .doOnCancel(() -> settle.accept(CallStatus.CANCELLED, "CANCELLED"))
                     .onErrorResume(error -> {
-                        recordStreamFailure(recorded, userId, ctx, endpoint, fallbackUsed, startedAt, error);
+                        settle.accept(classifyErrorStatus(error), errorCode(error));
                         // Only fall back if no tokens have been sent to the user yet.
                         if (!emittedAnyToken.get()
                                 && !endpoint.byok()
@@ -230,22 +220,6 @@ public class AiGatewayService {
                         return Flux.error(error);
                     });
         });
-    }
-
-    private void recordStreamFailure(
-            AtomicBoolean recorded,
-            Long userId,
-            AiCallContext.Snapshot ctx,
-            ModelEndpoint endpoint,
-            boolean fallbackUsed,
-            long startedAt,
-            Throwable error) {
-        if (recorded.compareAndSet(false, true)) {
-            long latencyMs = elapsedMs(startedAt);
-            recordEvent(userId, ctx, CallType.CHAT_STREAM, endpoint.provider(), endpoint.model(),
-                    endpoint.byok(), fallbackUsed, classifyErrorStatus(error), TokenUsage.unknown(),
-                    null, latencyMs, null, errorCode(error));
-        }
     }
 
     private AiRoutePlan resolvePlan(Long userId, AiCallContext.Snapshot ctx) {

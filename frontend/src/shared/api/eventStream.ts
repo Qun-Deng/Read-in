@@ -9,7 +9,13 @@ import { http } from './http'
 export async function postEventStream<T>(
   url: string,
   body: unknown,
-  options: { signal: AbortSignal; params?: Record<string, string>; interruptedMessage: string; timeout?: number },
+  options: {
+    signal: AbortSignal
+    params?: Record<string, string>
+    interruptedMessage: string
+    timeout?: number
+    events?: readonly string[]
+  },
   onEvent: (event: string, payload: any) => T | undefined,
 ): Promise<T> {
   const { data } = await http.post<ReadableStream<Uint8Array>>(url, body, {
@@ -22,16 +28,24 @@ export async function postEventStream<T>(
   })
   const reader = data.getReader()
   const decoder = new TextDecoder()
+  const events = options.events ?? ['meta', 'step', 'context', 'token', 'done']
+  const { signal } = options
+  // Wake a pending read even when the adapter has already returned the response.
+  const cancel = () => { void reader.cancel().catch(() => undefined) }
+  signal.addEventListener('abort', cancel, { once: true })
   let buffer = ''
   try {
+    signal.throwIfAborted()
     while (true) {
       const { value, done } = await reader.read()
+      signal.throwIfAborted()
       if (done) throw new ApiError(options.interruptedMessage)
       const frames = (buffer + decoder.decode(value, { stream: true })).split(/\r?\n\r?\n/)
       buffer = frames.pop()!
       for (const frame of frames) {
-        const event = frame.match(/^event: *(\w+)/m)?.[1]
-        if (!event) continue
+        signal.throwIfAborted()
+        const event = frame.match(/^event: *(.+)$/m)?.[1]
+        if (!event || (event !== 'error' && !events.includes(event))) continue
         const payload = JSON.parse(frame.match(/^data: *(.*)$/m)?.[1] ?? '')
         if (event === 'error') throw new ApiError(payload.message, payload.code)
         const result = onEvent(event, payload)
@@ -39,6 +53,9 @@ export async function postEventStream<T>(
       }
     }
   } finally {
-    await reader.cancel()
+    signal.removeEventListener('abort', cancel)
+    // A failed transport must not replace the original error or a received done.
+    cancel()
+    reader.releaseLock()
   }
 }
