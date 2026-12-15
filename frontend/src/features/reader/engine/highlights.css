@@ -6,10 +6,7 @@
  * ink accent band, keeping serif/CJK strokes legible while giving a tactile bookish mark.
  * Rect geometry is left untouched because epub.js hit-tests clicks against the rect bounds.
  */
-.readin-highlight-yellow,
-.readin-highlight-blue,
-.readin-highlight-green,
-.readin-highlight-red {
+g[class*='readin-highlight-'] {
   mix-blend-mode: multiply;
   cursor: pointer;
 }
@@ -18,21 +15,17 @@
 .readin-highlight-blue { fill: url(#readin-hl-blue); }
 .readin-highlight-green { fill: url(#readin-hl-green); }
 .readin-highlight-red { fill: url(#readin-hl-red); }
+.readin-highlight-purple { fill: url(#readin-hl-purple); }
+.readin-highlight-gray { fill: url(#readin-hl-gray); }
 
-.readin-highlight-yellow rect,
-.readin-highlight-blue rect,
-.readin-highlight-green rect,
-.readin-highlight-red rect {
+g[class*='readin-highlight-'] rect {
   rx: 3px;
   ry: 3px;
   cursor: pointer;
   transition: filter 160ms ease, opacity 160ms ease;
 }
 
-.readin-highlight-yellow:hover rect,
-.readin-highlight-blue:hover rect,
-.readin-highlight-green:hover rect,
-.readin-highlight-red:hover rect {
+g[class*='readin-highlight-']:hover rect {
   filter: saturate(1.18) brightness(0.95);
 }
 
@@ -40,25 +33,23 @@
 .readin-hl-gradients #readin-hl-blue { --readin-hl: rgb(94 146 198 / 0.46); }
 .readin-hl-gradients #readin-hl-green { --readin-hl: rgb(95 168 118 / 0.48); }
 .readin-hl-gradients #readin-hl-red { --readin-hl: rgb(212 106 98 / 0.44); }
+.readin-hl-gradients #readin-hl-purple { --readin-hl: rgb(161 128 207 / 0.48); }
+.readin-hl-gradients #readin-hl-gray { --readin-hl: rgb(150 155 161 / 0.48); }
 
 /* Antique paper is slightly warmer, so tune yellow/ink saturation subtly. */
 [data-reader-theme='antique'] .readin-hl-gradients #readin-hl-yellow { --readin-hl: rgb(224 180 56 / 0.58); }
 [data-reader-theme='antique'] .readin-hl-gradients #readin-hl-blue { --readin-hl: rgb(82 134 186 / 0.46); }
 [data-reader-theme='antique'] .readin-hl-gradients #readin-hl-green { --readin-hl: rgb(82 154 106 / 0.48); }
 [data-reader-theme='antique'] .readin-hl-gradients #readin-hl-red { --readin-hl: rgb(202 96 88 / 0.44); }
+[data-reader-theme='antique'] .readin-hl-gradients #readin-hl-purple { --readin-hl: rgb(148 116 196 / 0.48); }
+[data-reader-theme='antique'] .readin-hl-gradients #readin-hl-gray { --readin-hl: rgb(136 141 147 / 0.48); }
 
 /* On the dark theme multiply would vanish into the background; lighten with muted tones instead. */
-[data-reader-theme='night'] .readin-highlight-yellow,
-[data-reader-theme='night'] .readin-highlight-blue,
-[data-reader-theme='night'] .readin-highlight-green,
-[data-reader-theme='night'] .readin-highlight-red {
+[data-reader-theme='night'] g[class*='readin-highlight-'] {
   mix-blend-mode: screen;
 }
 
-[data-reader-theme='night'] .readin-highlight-yellow:hover rect,
-[data-reader-theme='night'] .readin-highlight-blue:hover rect,
-[data-reader-theme='night'] .readin-highlight-green:hover rect,
-[data-reader-theme='night'] .readin-highlight-red:hover rect {
+[data-reader-theme='night'] g[class*='readin-highlight-']:hover rect {
   filter: brightness(1.18);
 }
 
@@ -66,6 +57,8 @@
 [data-reader-theme='night'] .readin-hl-gradients #readin-hl-blue { --readin-hl: rgb(66 112 166 / 0.76); }
 [data-reader-theme='night'] .readin-hl-gradients #readin-hl-green { --readin-hl: rgb(62 128 84 / 0.76); }
 [data-reader-theme='night'] .readin-hl-gradients #readin-hl-red { --readin-hl: rgb(164 76 72 / 0.76); }
+[data-reader-theme='night'] .readin-hl-gradients #readin-hl-purple { --readin-hl: rgb(137 100 184 / 0.76); }
+[data-reader-theme='night'] .readin-hl-gradients #readin-hl-gray { --readin-hl: rgb(140 146 154 / 0.68); }
 
 .readin-hl-gradients stop {
   stop-color: var(--readin-hl);

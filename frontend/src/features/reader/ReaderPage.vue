@@ -13,6 +13,7 @@ import { resumeGap, savedScope, type ReadingBrief, type SourcePreview } from './
 import { EpubEngine, type ReaderTheme, type RelocateEvent, type SelectionEvent, type TocItem } from './engine/EpubEngine'
 import { getBookArrayBuffer, getBookInfo, getProgress } from './readerApi'
 import { listNotes, type BookNote } from '@/features/note/noteApi'
+import { HIGHLIGHT_OPTIONS } from '@/features/note/highlightOptions'
 import HighlightPopover, { type SelectionAskRequest } from './components/HighlightPopover.vue'
 import HighlightEditor from './components/HighlightEditor.vue'
 import ReaderTopBar from './components/ReaderTopBar.vue'
@@ -41,7 +42,7 @@ const requestedSpine = Number.isInteger(requestedSpineValue) && requestedSpineVa
   ? requestedSpineValue
   : null
 const viewer = ref<HTMLElement | null>(null)
-const highlightGradientIds = ['readin-hl-yellow', 'readin-hl-blue', 'readin-hl-green', 'readin-hl-red'] as const
+const highlightGradientIds = HIGHLIGHT_OPTIONS.map(({ value }) => `readin-hl-${value.toLowerCase()}`)
 const loading = ref(true)
 const loadingText = ref('正在加载电子书')
 const errorMessage = ref('')

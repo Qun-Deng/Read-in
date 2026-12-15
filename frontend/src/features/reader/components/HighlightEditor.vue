@@ -126,7 +126,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
             :style="{ backgroundColor: color.swatch }"
           />
         </button>
-        <span class="ml-auto text-[10px] text-[#8C8881]">{{ note.chapterTitle }}</span>
+        <span class="ml-auto min-w-0 truncate text-[10px] text-[#8C8881]" :title="note.chapterTitle ?? undefined">{{ note.chapterTitle }}</span>
       </div>
 
       <textarea
