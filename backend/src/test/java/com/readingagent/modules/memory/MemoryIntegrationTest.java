@@ -62,6 +62,7 @@ class MemoryIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired MemoryService memoryService;
     @MockitoBean MemoryConsolidator consolidator;
+    @MockitoBean com.readingagent.modules.pipeline.embedding.EmbeddingClient embeddings;
 
     @Test
     void consolidatesRollingSummaryAndEpisodicMemoryWithUserIsolationAndForget() throws Exception {

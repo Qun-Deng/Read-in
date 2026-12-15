@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class ReaderMemoryRepository {
@@ -34,6 +35,27 @@ public class ReaderMemoryRepository {
 
     public ReaderMemoryRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    // Serialize brief compilation, automatic inserts and reader decisions per reader, never model calls.
+    public void lock(long userId) {
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(-?::bigint)", Object.class, userId);
+    }
+
+    public List<ReaderMemoryVO> managed(long userId) {
+        return jdbc.query("""
+                SELECT id, memory_type, content, source_session_id, book_ids, salience, last_accessed_at, created_at, status
+                FROM reader_memories WHERE user_id=? AND valid_until IS NULL AND status IN ('ACTIVE','DISABLED')
+                ORDER BY updated_at DESC, id DESC
+                """, (rs, i) -> mapMemory(rs, "DISABLED".equals(rs.getString("status"))), userId);
+    }
+
+    public boolean setEnabled(long userId, long id, boolean enabled) {
+        lock(userId);
+        return jdbc.update("""
+                UPDATE reader_memories SET status=?, updated_at=now()
+                WHERE id=? AND user_id=? AND status IN ('ACTIVE','DISABLED') AND valid_until IS NULL
+                """, enabled ? "ACTIVE" : "DISABLED", id, userId) > 0;
     }
 
     public List<ReaderMemoryVO> listActive(long userId, int limit) {
@@ -145,6 +167,28 @@ public class ReaderMemoryRepository {
                 .toList();
     }
 
+    public boolean suppressed(long userId, String content) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT FROM reader_memories WHERE user_id=? AND status IN ('DISABLED','FORGOTTEN')
+                    AND lower(btrim(content))=lower(btrim(?)))
+                """, Boolean.class, userId, content));
+    }
+
+    @Transactional
+    public Long reconcile(long userId, MemoryType type, String original, String content, Long sessionId,
+                          List<Long> books, String vector, double salience, Long target) {
+        lock(userId);
+        if (suppressed(userId, original)) return null;
+        if (target != null && !Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT FROM reader_memories WHERE user_id=? AND id=? AND status='ACTIVE'
+                    AND valid_until IS NULL)
+                """, Boolean.class, userId, target))) return null;
+        Long id = insert(userId, type, content, sessionId, books, vector, salience);
+        if (id != null && target != null) supersede(userId, target, id);
+        return id;
+    }
+
+    @Transactional
     public Long insert(
             long userId,
             MemoryType type,
@@ -153,9 +197,10 @@ public class ReaderMemoryRepository {
             List<Long> bookIds,
             String embeddingLiteral,
             double salience) {
+        lock(userId);
         Long duplicate = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM reader_memories
-                WHERE user_id = ? AND status = 'ACTIVE' AND valid_until IS NULL
+                WHERE user_id = ? AND (status IN ('DISABLED','FORGOTTEN') OR valid_until IS NULL)
                   AND lower(btrim(content)) = lower(btrim(?))
                 """, Long.class, userId, content);
         if (duplicate != null && duplicate > 0) {
@@ -189,14 +234,20 @@ public class ReaderMemoryRepository {
         return updated > 0;
     }
 
+    @Transactional
     public boolean forget(long userId, long memoryId) {
+        lock(userId);
+        return markForgotten(userId, memoryId, false);
+    }
+
+    public boolean markForgotten(long userId, long memoryId, boolean includeDisabled) {
         int updated = jdbc.update("""
                 UPDATE reader_memories
                 SET status = 'FORGOTTEN',
                     valid_until = COALESCE(valid_until, CURRENT_TIMESTAMP),
                     updated_at = now()
-                WHERE id = ? AND user_id = ? AND status = 'ACTIVE' AND valid_until IS NULL
-                """, memoryId, userId);
+                WHERE id = ? AND user_id = ? AND (status='ACTIVE' OR (? AND status='DISABLED')) AND valid_until IS NULL
+                """, memoryId, userId, includeDisabled);
         return updated > 0;
     }
 
@@ -241,6 +292,10 @@ public class ReaderMemoryRepository {
     }
 
     private ReaderMemoryVO mapMemory(java.sql.ResultSet rs) throws SQLException {
+        return mapMemory(rs, false);
+    }
+
+    private ReaderMemoryVO mapMemory(java.sql.ResultSet rs, boolean disabled) throws SQLException {
         Array sqlArray = rs.getArray("book_ids");
         List<Long> bookIds = List.of();
         if (sqlArray != null) {
@@ -257,6 +312,6 @@ public class ReaderMemoryRepository {
                 bookIds,
                 rs.getBigDecimal("salience"),
                 rs.getObject("last_accessed_at", OffsetDateTime.class),
-                rs.getObject("created_at", OffsetDateTime.class));
+                rs.getObject("created_at", OffsetDateTime.class), disabled);
     }
 }

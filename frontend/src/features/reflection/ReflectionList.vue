@@ -4,6 +4,7 @@ import { LoaderCircle, Pencil, Trash2 } from 'lucide-vue-next'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
+import { apiRequest } from '@/shared/api/http'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 
 import ReflectionCard from './ReflectionCard.vue'
@@ -12,12 +13,17 @@ import { deleteReflection, listReflections, type Reflection } from './reflection
 
 const PAGE_SIZE = 20
 
-const props = defineProps<{ bookId: number }>()
+const props = defineProps<{ bookId: number; target?: number }>()
+const emit = defineEmits<{ deleted: [] }>()
 
 const queryClient = useQueryClient()
 const query = useInfiniteQuery({
-  queryKey: computed(() => ['reflections', props.bookId]),
-  queryFn: ({ pageParam }) => listReflections({ bookId: props.bookId, page: pageParam, size: PAGE_SIZE }),
+  queryKey: computed(() => ['reflections', props.bookId, props.target]),
+  queryFn: async ({ pageParam }) => {
+    if (!props.target) return listReflections({ bookId: props.bookId, page: pageParam, size: PAGE_SIZE })
+    const record = await apiRequest<Reflection>({ method: 'GET', url: '/books/' + props.bookId + '/reflections/' + props.target })
+    return { records: [record], total: 1, page: 1, pages: 1, size: 1 }
+  },
   initialPageParam: 1,
   getNextPageParam: (last) => (last.page < last.pages ? last.page + 1 : undefined),
 })
@@ -46,6 +52,7 @@ async function confirmDelete(): Promise<void> {
   try {
     await deleteReflection(deleteTarget.value.id)
     deleteTarget.value = null
+    if (props.target) emit('deleted')
     await refresh()
   } catch (error) {
     deleteError.value = error instanceof ApiError ? error.userMessage : '删除失败，请稍后重试'
@@ -63,7 +70,7 @@ async function confirmDelete(): Promise<void> {
     </div>
     <div v-else-if="query.isError.value" class="grid min-h-[240px] place-items-center text-center" role="alert">
       <div>
-        <p class="text-sm text-[#7A7770]">札记暂时无法加载</p>
+        <p class="text-sm text-[#7A7770]">{{ target ? '指定札记已删除或暂时无法加载' : '札记暂时无法加载' }}</p>
         <button type="button" class="focus-ring mt-4 text-sm underline underline-offset-4" @click="query.refetch()">重新加载</button>
       </div>
     </div>

@@ -85,6 +85,13 @@ class GraphIntegrationTest {
         long sameBookLink = link(reader.id(), noteA1, bookA, "NOTE", noteA2, bookA, "a");
         long crossBookLink = link(reader.id(), noteA1, bookA, "CHUNK", chunkB, bookB, "b");
 
+        String pair = "/api/graph/links?first=" + bookB + "&second=" + bookA;
+        mvc.perform(get(pair).header(HttpHeaders.AUTHORIZATION, bearer(reader)))
+                .andExpect(jsonPath("$.data[0].sourceNote.refId").value(noteA1))
+                .andExpect(jsonPath("$.data[0].target.spineIndex").value(3));
+        mvc.perform(get(pair).header(HttpHeaders.AUTHORIZATION, bearer(stranger)))
+                .andExpect(jsonPath("$.data", hasSize(0)));
+
         mvc.perform(get("/api/graph").header(HttpHeaders.AUTHORIZATION, bearer(reader)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.pendingSources").value(1))

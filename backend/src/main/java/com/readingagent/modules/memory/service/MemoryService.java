@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class MemoryService {
@@ -188,6 +189,7 @@ public class MemoryService {
         if (candidate == null || candidate.content() == null || candidate.content().isBlank()) {
             return false;
         }
+        if (repository.suppressed(userId, candidate.content())) return false;
         String candidateVector = embedDocumentSafe(candidate.content());
         List<ReaderMemoryVO> similar = repository.findSimilarActive(
                 userId, candidate.content(), candidateVector, MEM0_CANDIDATE_LIMIT);
@@ -199,21 +201,13 @@ public class MemoryService {
             return false;
         }
         return switch (decision.operation()) {
-            case ADD -> {
+            case ADD, UPDATE -> {
                 String content = decision.content() != null && !decision.content().isBlank()
                         ? decision.content() : candidate.content();
                 String vec = content.equals(candidate.content()) ? candidateVector : embedDocumentSafe(content);
-                yield repository.insert(userId, candidate.type(), content, sessionId, bookIds, vec, decision.salience()) != null;
-            }
-            case UPDATE -> {
-                String merged = decision.content() != null && !decision.content().isBlank()
-                        ? decision.content() : candidate.content();
-                String vec = merged.equals(candidate.content()) ? candidateVector : embedDocumentSafe(merged);
-                Long newId = repository.insert(userId, candidate.type(), merged, sessionId, bookIds, vec, decision.salience());
-                if (newId != null && decision.targetMemoryId() != null) {
-                    repository.supersede(userId, decision.targetMemoryId(), newId);
-                }
-                yield newId != null;
+                yield repository.reconcile(userId, candidate.type(), candidate.content(), content, sessionId,
+                        bookIds, vec, decision.salience(),
+                        decision.operation() == MemoryOperation.UPDATE ? decision.targetMemoryId() : null) != null;
             }
             case DELETE -> decision.targetMemoryId() != null && repository.forget(userId, decision.targetMemoryId());
             case NOOP -> false;
@@ -224,11 +218,25 @@ public class MemoryService {
         return repository.listActive(currentUserId(), 50);
     }
 
+    public List<ReaderMemoryVO> managed() {
+        return repository.managed(currentUserId());
+    }
+
+    @Transactional
+    public void setEnabled(long id, boolean enabled) {
+        long owner = currentUserId();
+        if (!repository.setEnabled(owner, id, enabled)) throw new BusinessException(404, "记忆不存在");
+        if (briefService != null) briefService.refreshForUser(owner);
+    }
+
+    @Transactional
     public void forget(Long memoryId) {
         Long userId = currentUserId();
-        if (memoryId == null || memoryId <= 0 || !repository.forget(userId, memoryId)) {
+        repository.lock(userId);
+        if (memoryId == null || memoryId <= 0 || !repository.markForgotten(userId, memoryId, true)) {
             throw new BusinessException(404, "Memory not found");
         }
+        if (briefService != null) briefService.refreshForUser(userId);
     }
 
     private String embedQuerySafe(String text) {

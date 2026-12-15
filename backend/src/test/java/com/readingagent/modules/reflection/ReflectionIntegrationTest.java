@@ -143,6 +143,148 @@ class ReflectionIntegrationTest {
                 .isEqualTo("我的札记");
     }
 
+    @Test
+    void searchesAllMaterialsBeforePagingEvenWithoutAnIndex() throws Exception {
+        var owner = registerAndLogin("mat_" + shortId());
+        var other = registerAndLogin("other_" + shortId());
+        long book = seedBook(owner.id(), "Materials");
+        long second = seedBook(owner.id(), "Other");
+        String path = "/api/books/" + book + "/materials";
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(jsonPath("$.data.emptyBook").value(true));
+        jdbc.update("""
+                INSERT INTO reading_notes(user_id,book_id,quote,content,chapter_title)
+                SELECT ?, ?, '摘录' || i, CASE WHEN i=1 THEN '100%读过' END, '第一章' FROM generate_series(1,101) i
+                """, owner.id(), book);
+        create(owner.token(), second, null, null, "100%读过");
+        long id = idOf(create(owner.token(), book, 2, "第二章", "100%读过"));
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)).param("page", "6"))
+                .andExpect(jsonPath("$.data.results.total").value(102))
+                .andExpect(jsonPath("$.data.results.records[1].note.quoteText").value("摘录1"));
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)).param("q", "%"))
+                .andExpect(jsonPath("$.data.results.total").value(2));
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)).param("kind", "ANNOTATION")
+                        .param("chapter", "第一章"))
+                .andExpect(jsonPath("$.data.results.total").value(1));
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)).param("color", "BLUE"))
+                .andExpect(jsonPath("$.data.results.total").value(1));
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(other))).andExpect(status().isNotFound());
+        String star = path + "/REFLECTION/" + id + "/favorite?value=true";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(star)
+                .header(HttpHeaders.AUTHORIZATION, bearer(other))).andExpect(status().isNotFound());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(star)
+                .header(HttpHeaders.AUTHORIZATION, bearer(owner))).andExpect(status().isOk());
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(owner)).param("favorites", "true"))
+                .andExpect(jsonPath("$.data.results.records[0].reflection.id").value(id));
+    }
+
+    @Test
+    void keepsOnlyTheOriginalEvidenceAcrossEditedRetriesAndDeletion() throws Exception {
+        var reader = registerAndLogin("source_" + shortId());
+        var other = registerAndLogin("wrong_" + shortId());
+        long a = seedBook(reader.id(), "Book A");
+        long b = seedBook(reader.id(), "Book B");
+        long first = chunk(reader.id(), a);
+        long second = chunk(reader.id(), b);
+        UUID origin = UUID.randomUUID();
+        long session = jdbc.queryForObject("INSERT INTO chat_sessions(user_id,book_id) VALUES (?,?) RETURNING id",
+                Long.class, reader.id(), a);
+        jdbc.update("""
+                INSERT INTO chat_messages(session_id,user_id,request_id,role,status,content,scope_level,spoiler_guard,
+                                          max_chunk_index,agent_visible_chars)
+                VALUES (?,?,?,'USER','COMPLETED','问题','READ_SO_FAR',true,1,2)
+                """, session, reader.id(), origin);
+        long answer = answer(reader.id(), session, origin, null);
+        cite(reader.id(), answer, first, "C1");
+        cite(reader.id(), answer, second, "C2");
+        String path = "/api/books/" + a + "/reflections/from-answer";
+        UUID save = UUID.randomUUID();
+        var body = new LinkedHashMap<String,Object>(Map.of("saveId", save, "requestId", origin, "content", "我的正文"));
+        submit(other, path, body).andExpect(status().isConflict());
+        jdbc.update("UPDATE chat_messages SET agent_visible_chars=1 WHERE request_id=? AND role='USER'", origin);
+        submit(reader, path, body).andExpect(status().isConflict());
+        jdbc.update("UPDATE chat_messages SET agent_visible_chars=2 WHERE request_id=? AND role='USER'", origin);
+        submit(reader, path.replace("/" + a + "/", "/" + b + "/"), body).andExpect(status().isConflict());
+        long id = idOf(submit(reader, path, body).andExpect(status().isOk()));
+        body.put("content", "不要覆盖");
+        submit(reader, path, body).andExpect(jsonPath("$.data.content").value("我的正文"));
+        body.put("saveId", UUID.randomUUID());
+        assertThat(idOf(submit(reader, path, body))).isNotEqualTo(id);
+        String sources = "/api/reflections/" + id + "/sources";
+        mvc.perform(get(sources).header(HttpHeaders.AUTHORIZATION, bearer(other))).andExpect(status().isNotFound());
+        mvc.perform(get(sources).header(HttpHeaders.AUTHORIZATION, bearer(reader)))
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].excerpt").value("可见"));
+
+        UUID draft = UUID.randomUUID();
+        long library = jdbc.queryForObject("INSERT INTO chat_sessions(user_id,scope) VALUES (?,'LIBRARY') RETURNING id",
+                Long.class, reader.id());
+        var link = Map.of("step", "DRAFT", "allowShelf", true, "useHighlights", false, "originRequestId", origin,
+                "sourceBookId", a, "targetBookId", b);
+        jdbc.update("""
+                INSERT INTO chat_messages(session_id,user_id,request_id,role,status,content,reading_link)
+                VALUES (?,?,?,'USER','COMPLETED','整理',?::jsonb)
+                """, library, reader.id(), draft, json.writeValueAsString(link));
+        var payload = Map.of("bookId", a, "content", "模型草稿", "linked", true);
+        long card = answer(reader.id(), library, draft, json.writeValueAsString(
+                java.util.List.of(Map.of("type", "DRAFT_REFLECTION", "payload", payload))));
+        cite(reader.id(), card, first, "C1");
+        cite(reader.id(), card, second, "C2");
+        var edit = new LinkedHashMap<String,Object>(Map.of("requestId", draft, "actionIndex", 0,
+                "type", "DRAFT_REFLECTION", "payload", payload, "editedContent", "读者定稿"));
+        String confirm = "/api/agent/proposals/confirm";
+        jdbc.update("UPDATE chat_messages SET updated_at=now()-interval '16 minutes' WHERE id=?", card);
+        submit(reader, confirm, edit).andExpect(status().isConflict());
+        jdbc.update("UPDATE chat_messages SET updated_at=now() WHERE id=?", card);
+        edit.put("payload", Map.of("bookId", b, "content", "伪造", "linked", true));
+        submit(reader, confirm, edit).andExpect(status().isConflict());
+        edit.put("payload", payload);
+        submit(reader, confirm, edit).andExpect(status().isOk());
+        jdbc.update("UPDATE chat_sessions SET reading_link_closed=true WHERE id=?", library);
+        edit.put("editedContent", "网络重试");
+        submit(reader, confirm, edit).andExpect(status().isOk());
+        long linked = jdbc.queryForObject("SELECT reflection_id FROM reflection_origins WHERE request_id=?", Long.class, draft);
+        assertThat(jdbc.queryForObject("SELECT content FROM reading_reflections WHERE id=?", String.class, linked))
+                .isEqualTo("读者定稿");
+        mvc.perform(get("/api/reflections/" + linked + "/sources").header(HttpHeaders.AUTHORIZATION, bearer(reader)))
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[1].bookId").value(b));
+
+        jdbc.update("DELETE FROM book_chunks WHERE id=?", first);
+        mvc.perform(get(sources).header(HttpHeaders.AUTHORIZATION, bearer(reader)))
+                .andExpect(jsonPath("$.data[0].excerpt").doesNotExist());
+        body.put("saveId", UUID.randomUUID());
+        submit(reader, path, body).andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM reading_reflections WHERE user_id=?", Long.class, reader.id()))
+                .isEqualTo(3);
+    }
+
+    private long chunk(long owner, long book) {
+        return jdbc.queryForObject("""
+                INSERT INTO book_chunks(user_id,book_id,chunk_index,anchor_json,content,embedding_model)
+                VALUES (?,?,1,'{"spineIndex":2}','可见不可见','test') RETURNING id
+                """, Long.class, owner, book);
+    }
+
+    private long answer(long owner, long session, UUID request, String actions) {
+        return jdbc.queryForObject("""
+                INSERT INTO chat_messages(session_id,user_id,request_id,role,status,content,actions)
+                VALUES (?,?,?,'ASSISTANT','COMPLETED','回答',?::jsonb) RETURNING id
+                """, Long.class, session, owner, request, actions);
+    }
+
+    private void cite(long owner, long answer, long chunk, String label) {
+        jdbc.update("""
+                INSERT INTO chat_message_citations(message_id,user_id,chunk_id,citation_label,agent_excerpt)
+                VALUES (?,?,?,?,'可见')
+                """, answer, owner, chunk, label);
+    }
+
+    private ResultActions submit(AuthenticatedUser user, String path, Object body) throws Exception {
+        return mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, bearer(user))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)));
+    }
+
     private ResultActions create(String token, Long bookId, Integer spineIndex, String chapterTitle, String content)
             throws Exception {
         var body = new LinkedHashMap<String, Object>();

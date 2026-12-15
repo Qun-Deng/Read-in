@@ -23,18 +23,20 @@ const props = defineProps<{
   spineIndex?: number | null
   chapterTitle?: string | null
   reflection?: Reflection
+  draft?: { key: string; initial: string; submit: (content: string) => Promise<number> }
 }>()
 
 const emit = defineEmits<{
   close: []
   saved: [reflection: Reflection]
+  confirmed: [id: number]
 }>()
 
 const { text: content, retained, clear } = useDraft(
-  () => 'reflection.' + (props.reflection ? 'edit.' + props.reflection.id : props.bookId + '.' + (props.spineIndex ?? 'book')),
-  () => props.reflection?.content ?? '',
+  () => 'reflection.' + (props.draft?.key ?? (props.reflection ? 'edit.' + props.reflection.id : props.bookId + '.' + (props.spineIndex ?? 'book'))),
+  () => props.draft?.initial ?? props.reflection?.content ?? '',
 )
-const dirty = computed(() => content.value !== (props.reflection?.content ?? ''))
+const dirty = computed(() => content.value !== (props.draft?.initial ?? props.reflection?.content ?? ''))
 const discardOpen = ref(false)
 function requestClose() {
   if (saving.value) return
@@ -48,6 +50,7 @@ function discard() {
 const saving = ref(false)
 const errorMessage = ref('')
 const textarea = ref<HTMLTextAreaElement | null>(null)
+const dialog = ref<HTMLDialogElement>()
 
 const scope = computed(() => reflectionScope(props.reflection ?? {
   spineIndex: props.spineIndex ?? null,
@@ -61,6 +64,12 @@ async function save(): Promise<void> {
   saving.value = true
   errorMessage.value = ''
   try {
+    if (props.draft) {
+      const id = await props.draft.submit(content.value)
+      clear()
+      emit('confirmed', id)
+      return
+    }
     const saved = props.reflection
       ? await updateReflection(props.reflection.id, content.value)
       : await createReflection(props.bookId!, {
@@ -78,25 +87,33 @@ async function save(): Promise<void> {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && !discardOpen.value) requestClose()
+  if (event.key === 'Escape' && !discardOpen.value) {
+    event.preventDefault()
+    requestClose()
+  }
   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void save()
 }
 
 onMounted(() => {
+  // The reading companion itself is a modal dialog. A body overlay would be inert below it.
+  dialog.value?.showModal?.()
   document.addEventListener('keydown', onKeydown)
   void nextTick(() => textarea.value?.focus())
 })
-onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  dialog.value?.close?.()
+  document.removeEventListener('keydown', onKeydown)
+})
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="fixed inset-0 z-50 grid place-items-center bg-[#1A1918]/25 px-4" @mousedown.self="requestClose">
-      <section
-        role="dialog"
+      <dialog
+        ref="dialog"
+        @cancel.prevent="requestClose"
         aria-modal="true"
         aria-labelledby="reflection-editor-title"
-        class="flex max-h-[90dvh] w-full max-w-[560px] flex-col rounded border border-[#D8D4CC] bg-[#FCFBF9] p-7 text-[#1A1918]"
+        class="fixed inset-0 m-auto max-h-[90dvh] w-full max-w-[560px] flex-col rounded border border-[#D8D4CC] bg-[#FCFBF9] p-7 text-[#1A1918] open:flex backdrop:bg-[#1A1918]/25"
       >
         <div class="flex items-start justify-between gap-6">
           <div class="min-w-0">
@@ -107,7 +124,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
             <X :size="17" aria-hidden="true" />
           </button>
         </div>
+        <details v-if="draft" class="mt-4 max-h-36 shrink-0 overflow-auto text-xs leading-5">
+          <summary class="cursor-pointer text-[#365f50]">模型归纳与依据</summary>
+          <p class="my-2 whitespace-pre-wrap break-words">{{ draft.initial }}</p>
+          <slot name="sources" />
+        </details>
         <label class="mt-5 block min-h-0 flex-1">
+          <span v-if="draft" class="mb-2 block text-sm">我的正文</span>
           <span class="sr-only">札记内容</span>
           <textarea
             ref="textarea"
@@ -130,10 +153,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
             保存
           </button>
         </div>
-      </section>
-    </div>
+        <ConfirmModal contained :open="discardOpen" title="放弃未保存的札记？" confirm-label="放弃修改"
+          :description="retained ? '取消后可继续编辑，或保留草稿到本标签页关闭。' : '关闭后本次修改将丢失。'"
+          @cancel="discardOpen = false" @confirm="discard" />
+      </dialog>
   </Teleport>
-  <ConfirmModal :open="discardOpen" title="放弃未保存的札记？" confirm-label="放弃修改"
-    :description="retained ? '取消后可继续编辑，或保留草稿到本标签页关闭。' : '关闭后本次修改将丢失。'"
-    @cancel="discardOpen = false" @confirm="discard" />
 </template>

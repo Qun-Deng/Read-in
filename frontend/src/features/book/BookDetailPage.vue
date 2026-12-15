@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowLeft, ArrowRight, BookOpen, Download, Feather, Highlighter, LoaderCircle, PenLine, Trash2, Waypoints } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, BookOpen, Download, Feather, Highlighter, LoaderCircle, PenLine, Search, Trash2, Waypoints } from 'lucide-vue-next'
+import MaterialSearch from '@/features/note/MaterialSearch.vue'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -21,10 +22,11 @@ import type { ReadingStatus } from './types'
 const NOTE_PAGE_SIZE = 100
 const statusLabels: Record<ReadingStatus, string> = { UNREAD: '未读', READING: '在读', FINISHED: '已读' }
 
-type DetailTab = 'notes' | 'reflections' | 'graph'
+type DetailTab = 'notes' | 'reflections' | 'graph' | 'materials'
 const tabs = [
   { value: 'notes', label: '划线批注', icon: Highlighter },
   { value: 'reflections', label: '读后札记', icon: Feather },
+  { value: 'materials', label: '查找资料', icon: Search },
   { value: 'graph', label: '本书图谱', icon: Waypoints },
 ] as const
 
@@ -33,11 +35,11 @@ const router = useRouter()
 const queryClient = useQueryClient()
 const bookId = computed(() => Number(route.params.bookId))
 const activeTab = computed<DetailTab>(() => (
-  route.query.tab === 'reflections' || route.query.tab === 'graph' ? route.query.tab : 'notes'))
+  route.query.tab === 'reflections' || route.query.tab === 'graph' || route.query.tab === 'materials' ? route.query.tab : 'notes'))
 const writingReflection = ref(false)
 
 function selectTab(tab: DetailTab): void {
-  void router.replace({ query: { ...route.query, tab: tab === 'notes' ? undefined : tab } })
+  void router.replace({ query: { ...route.query, reflection: undefined, tab: tab === 'notes' ? undefined : tab } })
 }
 
 async function onReflectionSaved(): Promise<void> {
@@ -190,6 +192,8 @@ async function confirmDelete(): Promise<void> {
         <GraphView :book-id="book.id" />
       </section>
 
+      <MaterialSearch v-else-if="activeTab === 'materials'" :key="book.id" :book-id="book.id" />
+
       <section v-else-if="activeTab === 'reflections'" class="mt-6" aria-label="读后札记">
         <div class="mb-5 flex justify-end">
           <button type="button" class="focus-ring inline-flex h-9 items-center gap-2 rounded border border-[#E5E2DC] px-4 text-xs text-[#5F5C56] hover:border-[#1A1918] hover:text-[#1A1918]" @click="writingReflection = true">
@@ -197,7 +201,8 @@ async function confirmDelete(): Promise<void> {
             写全书札记
           </button>
         </div>
-        <ReflectionList :book-id="book.id">
+        <button v-if="route.query.reflection" class="focus-ring mb-4 text-sm underline" @click="selectTab('reflections')">查看全部札记</button>
+        <ReflectionList :book-id="book.id" :target="Number(route.query.reflection) || undefined" @deleted="selectTab('reflections')">
           <template #empty>
             <div>
               <p class="font-serif text-xl">还没有为这本书写札记</p>

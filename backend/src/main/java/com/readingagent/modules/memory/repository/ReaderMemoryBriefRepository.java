@@ -34,9 +34,10 @@ public class ReaderMemoryBriefRepository {
 
     public ReaderMemoryBriefVO saveUserEdit(long userId, String contentMd, int tokenCount) {
         return jdbc.queryForObject("""
-                INSERT INTO reader_memory_briefs (user_id, version, content_md, token_count, user_edited_at, updated_at)
-                VALUES (?, 1, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                INSERT INTO reader_memory_briefs (user_id, version, content_md, token_count, user_edited_at, updated_at, manual)
+                VALUES (?, 1, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, true)
                 ON CONFLICT (user_id) DO UPDATE SET
+                    manual = true,
                     version = reader_memory_briefs.version + 1,
                     content_md = EXCLUDED.content_md,
                     token_count = EXCLUDED.token_count,
@@ -56,6 +57,7 @@ public class ReaderMemoryBriefRepository {
                 INSERT INTO reader_memory_briefs (user_id, version, content_md, token_count, updated_at)
                 VALUES (?, 1, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT (user_id) DO UPDATE SET
+                    manual = false,
                     version = reader_memory_briefs.version + 1,
                     content_md = EXCLUDED.content_md,
                     token_count = EXCLUDED.token_count,

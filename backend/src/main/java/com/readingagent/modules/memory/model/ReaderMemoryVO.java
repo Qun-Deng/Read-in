@@ -12,7 +12,13 @@ public record ReaderMemoryVO(
         List<Long> bookIds,
         BigDecimal salience,
         OffsetDateTime lastAccessedAt,
-        OffsetDateTime createdAt) {
+        OffsetDateTime createdAt,
+        boolean disabled) {
+
+    public ReaderMemoryVO(Long id, MemoryType type, String content, Long sourceSessionId, List<Long> bookIds,
+                          BigDecimal salience, OffsetDateTime lastAccessedAt, OffsetDateTime createdAt) {
+        this(id, type, content, sourceSessionId, bookIds, salience, lastAccessedAt, createdAt, false);
+    }
 
     public ReaderMemoryVO {
         bookIds = bookIds == null ? List.of() : List.copyOf(bookIds);

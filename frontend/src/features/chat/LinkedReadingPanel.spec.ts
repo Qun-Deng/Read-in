@@ -3,6 +3,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import * as api from '@/features/agent/agentApi'
 import LinkedReadingPanel from './LinkedReadingPanel.vue'
+import { confirmEdited } from '@/features/reflection/reflectionApi'
+
+vi.mock('@/features/reflection/reflectionApi', async importOriginal => ({
+  ...await importOriginal<typeof import('@/features/reflection/reflectionApi')>(),
+  confirmEdited: vi.fn(),
+}))
 
 vi.mock('@/features/agent/agentApi', async () => ({
   ...await vi.importActual<typeof import('@/features/agent/agentApi')>('@/features/agent/agentApi'),
@@ -12,7 +18,7 @@ vi.mock('@/features/agent/agentApi', async () => ({
 function mountPanel() {
   return mount(LinkedReadingPanel, {
     props: { origin: { bookId: 7, requestId: 'origin', excerpt: '林舟是管理员。', question: '' } },
-    global: { plugins: [[VueQueryPlugin, new QueryClient()]] },
+    global: { plugins: [[VueQueryPlugin, new QueryClient()]], stubs: { Teleport: true } },
   })
 }
 
@@ -64,6 +70,35 @@ describe('linked reading scope', () => {
     panel.unmount()
     expect(api.closeReadingLink).toHaveBeenCalledExactlyOnceWith(13)
     expect(api.confirmAgentProposal).not.toHaveBeenCalled()
+  })
+
+  it('sends only an edited body alongside the original card, even on double click', async () => {
+    const payload = { bookId: 7, linked: true, content: '模型草稿' }
+    const answer = result('draft', [7, 8])
+    answer.actions = [{ type: 'DRAFT_REFLECTION', payload, proposalId: null, summary: '草稿' }]
+    stream.mockResolvedValueOnce(result('find', [7, 8])).mockResolvedValueOnce(result('compare', [7, 8]))
+      .mockResolvedValueOnce(answer)
+    vi.mocked(confirmEdited).mockResolvedValue({ resourceId: 30, message: '已保存' })
+    const panel = mountPanel()
+    const button = (text: string) => panel.findAll('button').find(b => b.text() === text)!
+    await button('允许并查找').trigger('click')
+    await flushPromises()
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    await button('整理成札记').trigger('click')
+    await flushPromises()
+    await button('编辑草稿').trigger('click')
+    await flushPromises()
+    await panel.get('textarea').setValue('读者定稿')
+    expect(confirmEdited).not.toHaveBeenCalled()
+    const save = button('保存')
+    await Promise.all([save.trigger('click'), save.trigger('click')])
+    await flushPromises()
+    expect(confirmEdited).toHaveBeenCalledExactlyOnceWith('draft', 0, payload, '读者定稿')
+    expect(payload.content).toBe('模型草稿')
+    expect(panel.text()).toContain('札记已保存到本书')
+    expect(stream).toHaveBeenCalledTimes(3)
+    panel.unmount()
   })
 
   it('does not let a no-evidence answer turn into a comparison or draft', async () => {

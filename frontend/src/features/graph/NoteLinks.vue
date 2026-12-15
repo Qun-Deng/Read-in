@@ -33,7 +33,9 @@ function inPlace(link: RelatedLink): string | null {
     </h3>
     <ul class="mt-2 max-h-48 space-y-2 overflow-y-auto">
       <li v-for="link in links" :key="link.linkId">
+        <p v-if="!nodeLocation(link.other)" class="text-xs text-[#625E57]">关联来源暂无可用位置</p>
         <component
+          v-else
           :is="inPlace(link) ? 'button' : 'RouterLink'"
           v-bind="inPlace(link) ? { type: 'button' } : { to: nodeLocation(link.other) ?? '' }"
           class="focus-ring block w-full rounded border border-[#EFECE6] p-2.5 text-left hover:border-[#D8D4CC]"
@@ -44,6 +46,7 @@ function inPlace(link: RelatedLink): string | null {
             <ArrowUpRight v-if="!inPlace(link)" :size="10" aria-hidden="true" />
           </span>
           <span class="mt-0.5 block font-serif text-xs leading-5 text-[#3F3D39]">{{ link.other.label }}</span>
+          <span v-if="link.other.chapterTitle" class="block text-xs">{{ link.other.chapterTitle }}{{ link.other.type === 'PASSAGE' ? ' · 章级定位' : '' }}</span>
           <span class="mt-1 block text-[11px] leading-5 text-[#7A7770]">{{ link.explanation }}</span>
         </component>
       </li>
