@@ -6,6 +6,7 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.tool.ReadOnlyAgentTool;
 import com.readingagent.modules.assistant.model.EvidenceItem;
+import com.readingagent.modules.note.model.NoteColor;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.assistant.model.ToolResult;
 import com.readingagent.modules.cache.QueryEmbeddingCache;
@@ -132,7 +133,7 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
         List<LexicalHit> hits = jdbc.query("""
                 WITH matched_notes AS (
                     SELECT 'NOTE' AS type, n.id, n.book_id, b.title, n.chapter_title,
-                           concat_ws(E'\\n', n.quote, n.content) AS text, n.cfi, NULL::INTEGER AS spine_index,
+                           concat_ws(E'\\n', n.quote, n.content) AS text, n.cfi, NULL::INTEGER AS spine_index, n.color,
                            n.created_at,
                            (lower(COALESCE(n.quote, '')) LIKE ? ESCAPE '\\'
                              OR lower(COALESCE(n.content, '')) LIKE ? ESCAPE '\\'
@@ -153,7 +154,7 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
                 ),
                 matched_reflections AS (
                     SELECT 'REFLECTION' AS type, r.id, r.book_id, b.title, r.chapter_title,
-                           r.content AS text, NULL::TEXT AS cfi, r.spine_index,
+                           r.content AS text, NULL::TEXT AS cfi, r.spine_index, NULL::TEXT AS color,
                            r.created_at,
                            (lower(r.content) LIKE ? ESCAPE '\\'
                              OR lower(b.title) LIKE ? ESCAPE '\\'
@@ -170,10 +171,10 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
                     ORDER BY literal_hit DESC, pgroonga_score DESC, r.created_at DESC
                     LIMIT ?
                 )
-                SELECT type, id, book_id, title, chapter_title, text, cfi, spine_index, literal_hit, pgroonga_score
+                SELECT type, id, book_id, title, chapter_title, text, cfi, spine_index, color, literal_hit, pgroonga_score
                 FROM matched_notes
                 UNION ALL
-                SELECT type, id, book_id, title, chapter_title, text, cfi, spine_index, literal_hit, pgroonga_score
+                SELECT type, id, book_id, title, chapter_title, text, cfi, spine_index, color, literal_hit, pgroonga_score
                 FROM matched_reflections
                 """, (rs, i) -> {
             boolean note = "NOTE".equals(rs.getString("type"));
@@ -189,7 +190,7 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
                     rs.getString("chapter_title"),
                     rs.getString("text"),
                     rs.getString("cfi"),
-                    rs.getObject("spine_index") == null ? null : rs.getInt("spine_index"));
+                    rs.getObject("spine_index", Integer.class), note ? NoteColor.valueOf(rs.getString("color")) : null);
             boolean literal = rs.getBoolean("literal_hit");
             double groonga = rs.getDouble("pgroonga_score");
             double bigram = textScore(query, item);
@@ -216,7 +217,7 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
         List<LexicalHit> hits = jdbc.query("""
                 WITH matched_notes AS (
                     SELECT 'NOTE' AS type, n.id, n.book_id, b.title, n.chapter_title,
-                           concat_ws(E'\\n', n.quote, n.content) AS text, n.cfi, NULL::INTEGER AS spine_index,
+                           concat_ws(E'\\n', n.quote, n.content) AS text, n.cfi, NULL::INTEGER AS spine_index, n.color,
                            n.created_at,
                            (lower(COALESCE(n.quote, '')) LIKE ? ESCAPE '\\'
                              OR lower(COALESCE(n.content, '')) LIKE ? ESCAPE '\\'
@@ -244,7 +245,7 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
                 ),
                 matched_reflections AS (
                     SELECT 'REFLECTION' AS type, r.id, r.book_id, b.title, r.chapter_title,
-                           r.content AS text, NULL::TEXT AS cfi, r.spine_index,
+                           r.content AS text, NULL::TEXT AS cfi, r.spine_index, NULL::TEXT AS color,
                            r.created_at,
                            (lower(r.content) LIKE ? ESCAPE '\\'
                              OR lower(b.title) LIKE ? ESCAPE '\\'
@@ -266,10 +267,10 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
                     ORDER BY literal_hit DESC, trgm_score DESC, r.created_at DESC
                     LIMIT ?
                 )
-                SELECT type, id, book_id, title, chapter_title, text, cfi, spine_index, literal_hit, trgm_score
+                SELECT type, id, book_id, title, chapter_title, text, cfi, spine_index, color, literal_hit, trgm_score
                 FROM matched_notes
                 UNION ALL
-                SELECT type, id, book_id, title, chapter_title, text, cfi, spine_index, literal_hit, trgm_score
+                SELECT type, id, book_id, title, chapter_title, text, cfi, spine_index, color, literal_hit, trgm_score
                 FROM matched_reflections
                 """, (rs, i) -> {
             boolean note = "NOTE".equals(rs.getString("type"));
@@ -285,7 +286,7 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
                     rs.getString("chapter_title"),
                     rs.getString("text"),
                     rs.getString("cfi"),
-                    rs.getObject("spine_index") == null ? null : rs.getInt("spine_index"));
+                    rs.getObject("spine_index", Integer.class), note ? NoteColor.valueOf(rs.getString("color")) : null);
             boolean literal = rs.getBoolean("literal_hit");
             double trgm = rs.getDouble("trgm_score");
             double bigram = textScore(query, item);
@@ -328,7 +329,7 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
                 SELECT s.source_type, s.book_id, b.title, n.id AS note_id, r.id AS reflection_id,
                        COALESCE(n.chapter_title, r.chapter_title) AS chapter_title,
                        COALESCE(concat_ws(E'\\n', n.quote, n.content), r.content) AS text,
-                       n.cfi, r.spine_index,
+                       n.cfi, r.spine_index, n.color,
                        MAX(mc.sim) AS semantic_score
                 FROM matched_concepts mc
                 JOIN knowledge_mentions m ON m.concept_id = mc.id AND m.user_id = ?
@@ -338,7 +339,7 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
                 LEFT JOIN reading_reflections r ON r.id = s.reflection_id AND r.user_id = s.user_id
                 WHERE mc.sim >= ? AND COALESCE(n.id, r.id) IS NOT NULL
                 GROUP BY s.source_type, s.book_id, b.title, n.id, r.id, n.chapter_title, r.chapter_title,
-                         n.quote, n.content, r.content, n.cfi, r.spine_index
+                         n.quote, n.content, r.content, n.cfi, r.spine_index, n.color
                 ORDER BY semantic_score DESC
                 LIMIT ?
                 """, (rs, i) -> {
@@ -354,7 +355,7 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
                     rs.getString("chapter_title"),
                     rs.getString("text"),
                     rs.getString("cfi"),
-                    rs.getObject("spine_index") == null ? null : rs.getInt("spine_index"));
+                    rs.getObject("spine_index", Integer.class), note ? NoteColor.valueOf(rs.getString("color")) : null);
             return new SemanticHit(item, rs.getDouble("semantic_score"));
         }, vectorJson, userId, vectorJson, userId, userId, MIN_CONCEPT_SIMILARITY, SEMANTIC_POOL);
     }
@@ -364,12 +365,12 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
         existing.forEach(hit -> byKey.put(key(hit.item()), hit));
         List<EvidenceItem> recent = jdbc.query("""
                 (SELECT 'NOTE' AS type, n.id, n.book_id, b.title, n.chapter_title,
-                        concat_ws(E'\\n', n.quote, n.content) AS text, n.cfi, NULL::INTEGER AS spine_index,
+                        concat_ws(E'\\n', n.quote, n.content) AS text, n.cfi, NULL::INTEGER AS spine_index, n.color,
                         n.created_at
                  FROM reading_notes n JOIN books b ON b.id = n.book_id AND b.user_id = n.user_id
                  WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT ?)
                 UNION ALL
-                (SELECT 'REFLECTION', r.id, r.book_id, b.title, r.chapter_title, r.content, NULL, r.spine_index,
+                (SELECT 'REFLECTION', r.id, r.book_id, b.title, r.chapter_title, r.content, NULL, r.spine_index, NULL::TEXT,
                         r.created_at
                  FROM reading_reflections r JOIN books b ON b.id = r.book_id AND b.user_id = r.user_id
                  WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT ?)
@@ -379,7 +380,7 @@ public class LibraryNoteSearchTool implements ReadOnlyAgentTool<LibraryNoteSearc
             return new EvidenceItem(null, note ? EvidenceType.NOTE : EvidenceType.REFLECTION,
                     note ? id : null, note ? null : id, null, rs.getLong("book_id"), rs.getString("title"),
                     rs.getString("chapter_title"), rs.getString("text"), rs.getString("cfi"),
-                    rs.getObject("spine_index") == null ? null : rs.getInt("spine_index"));
+                    rs.getObject("spine_index", Integer.class), note ? NoteColor.valueOf(rs.getString("color")) : null);
         }, userId, FALLBACK_RECENT_NOTES, userId, FALLBACK_RECENT_REFLECTIONS);
 
         for (EvidenceItem item : recent) {

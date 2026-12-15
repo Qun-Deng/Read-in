@@ -3,6 +3,7 @@ package com.readingagent.modules.readingagent.context;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.modules.assistant.model.EvidenceItem;
+import com.readingagent.modules.note.model.HighlightGuidance;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry.RegisteredEvidence;
@@ -88,7 +89,9 @@ public class GranularContextAssembler {
      * or per-turn dynamic recalls.
      */
     public String buildStaticPrefix(ScopeLevel level, String memoryBriefMd) {
-        StringBuilder sb = new StringBuilder(BASE_SYSTEM_PROMPT);
+        StringBuilder sb = new StringBuilder(BASE_SYSTEM_PROMPT)
+                .append("\n").append(HighlightGuidance.RULES)
+                .append("读者明确要求查某种颜色或用途的个人划线时，用对应的 color 筛选，勿将颜色或用途当关键词。\n");
         String scopeGuidance = scopeGuidance(level);
         if (!scopeGuidance.isEmpty()) {
             sb.append('\n').append(scopeGuidance);
@@ -457,6 +460,7 @@ public class GranularContextAssembler {
         });
         map.put("book", item.bookTitle() == null ? "" : item.bookTitle());
         map.put("chapter", item.chapterTitle() == null ? "" : item.chapterTitle());
+        if (item.color() != null) map.put("highlightIntent", item.color().intent());
         map.put("text", item.text() == null ? "" : item.text());
         return map;
     }
@@ -533,6 +537,7 @@ public class GranularContextAssembler {
         return "[" + item.label() + "] "
                 + (item.bookTitle() == null ? "" : item.bookTitle()) + " "
                 + (item.chapterTitle() == null ? "" : item.chapterTitle()) + " "
+                + (item.color() == null ? "" : "highlightIntent " + item.color().intent() + " ")
                 + (item.text() == null ? "" : item.text());
     }
 
@@ -541,8 +546,7 @@ public class GranularContextAssembler {
         String trimmed = text != null && text.length() > maxChars
                 ? text.substring(0, maxChars) + "…"
                 : text;
-        return new EvidenceItem(item.label(), item.type(), item.noteId(), item.reflectionId(), item.chunkId(),
-                item.bookId(), item.bookTitle(), item.chapterTitle(), trimmed, item.cfi(), item.spineIndex());
+        return item.withText(trimmed);
     }
 
     private String toJson(Object value) {

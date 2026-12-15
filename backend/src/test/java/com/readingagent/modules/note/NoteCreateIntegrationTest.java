@@ -1,10 +1,19 @@
 package com.readingagent.modules.note;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
+import com.readingagent.modules.readingagent.context.EvidenceRegistry;
+import com.readingagent.modules.readingagent.context.GranularContextAssembler;
+import com.readingagent.modules.readingagent.model.ResolvedScope;
+import com.readingagent.modules.readingagent.model.ScopeLevel;
+import com.readingagent.modules.readingagent.tool.AgentToolContextKeys;
+import com.readingagent.modules.readingagent.tool.ReaderKnowledgeTools;
 import io.jsonwebtoken.Jwts;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.List;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
@@ -26,6 +35,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -49,6 +59,46 @@ class NoteCreateIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ReaderKnowledgeTools knowledge;
+
+    @Test
+    void preservesHighlightIntentFromCreationThroughFilteringAndAgentPrompts() throws Exception {
+        var reader = registerAndLogin("colors_" + shortId());
+        var book = seedBook(reader.id(), "夜的图书馆");
+        String quote = "只记问题，不记答案。";
+        var response = mvc.perform(post("/api/books/{bookId}/notes", book)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + reader.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(noteBody("epubcfi(/6/2)", quote, null, "PURPLE", "第一章")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.color").value("PURPLE")).andReturn();
+        long id = json.readTree(response.getResponse().getContentAsByteArray()).path("data").path("id").asLong();
+        jdbc.update("INSERT INTO reading_reflections (user_id, book_id, spine_index, content) VALUES (?, ?, 1, ?)",
+                reader.id(), book, "问题札记");
+
+        var scope = new ResolvedScope(reader.id(), ScopeLevel.LIBRARY, null, null, null, false,
+                null, null, null, ZoneOffset.UTC, UUID.randomUUID());
+        var registry = new EvidenceRegistry();
+        var context = AgentToolContextKeys.create(scope, registry);
+        assertThat(knowledge.searchNotesAndReflections("问题", null, null, "purple", 8, context))
+                .contains("PURPLE（佳句摘抄）", quote).doesNotContain("问题札记");
+        var prompt = new GranularContextAssembler(json).assemble(scope, "我的佳句摘抄", null,
+                List.of(), registry, null, null, List.of());
+        assertThat(prompt.staticPrefixSystemPrompt()).contains("不代表认同", "RED（存疑 / 反驳）", "GRAY（辅助理解）");
+        assertThat(prompt.dynamicUserPrompt()).contains("highlightIntent", "PURPLE（佳句摘抄）", quote);
+        assertThat(prompt.hydratedEvidence()).hasSize(1);
+        assertThat(AssistantCitationVO.from(prompt.hydratedEvidence().getFirst()).excerpt()).isEqualTo(quote);
+
+        mvc.perform(patch("/api/notes/{id}", id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + reader.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("color", "GRAY"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.color").value("GRAY"));
+        var next = AgentToolContextKeys.create(scope, new EvidenceRegistry());
+        assertThat(knowledge.searchNotesAndReflections(null, book, null, "PURPLE", 8, next))
+                .contains("No matching");
+        assertThat(knowledge.searchNotesAndReflections(null, book, null, "GRAY", 8, next))
+                .contains("GRAY（辅助理解）", quote).doesNotContain("问题札记");
+    }
 
     @Test
     void createsOwnedNotesAndRejectsInvalidOrForeignBookRequests() throws Exception {

@@ -4,6 +4,7 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.tool.ReadOnlyAgentTool;
 import com.readingagent.modules.assistant.model.EvidenceItem;
+import com.readingagent.modules.note.model.NoteColor;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.assistant.model.ToolResult;
 import com.readingagent.modules.cache.GraphVersionCache;
@@ -149,7 +150,7 @@ public class ConceptGraphTool implements ReadOnlyAgentTool<ConceptGraphTool.Inpu
         List<EvidenceItem> directMentions = jdbc.query("""
                 SELECT s.source_type, s.book_id, b.title, n.id AS note_id, r.id AS reflection_id,
                        COALESCE(n.chapter_title, r.chapter_title) AS chapter_title,
-                       COALESCE(concat_ws(E'\\n', n.quote, n.content), r.content) AS text, n.cfi, r.spine_index
+                       COALESCE(concat_ws(E'\\n', n.quote, n.content), r.content) AS text, n.cfi, n.color, r.spine_index
                 FROM knowledge_concepts c
                 JOIN knowledge_mentions m ON m.concept_id = c.id AND m.user_id = c.user_id
                 JOIN knowledge_sources s ON s.id = m.source_id AND s.user_id = c.user_id
@@ -165,7 +166,7 @@ public class ConceptGraphTool implements ReadOnlyAgentTool<ConceptGraphTool.Inpu
                     note ? rs.getLong("note_id") : null, note ? null : rs.getLong("reflection_id"), null,
                     rs.getLong("book_id"), rs.getString("title"), rs.getString("chapter_title"),
                     rs.getString("text"), rs.getString("cfi"),
-                    rs.getObject("spine_index") == null ? null : rs.getInt("spine_index"));
+                    rs.getObject("spine_index", Integer.class), note ? NoteColor.valueOf(rs.getString("color")) : null);
         }, userId, key, likePattern, MENTION_LIMIT);
 
         for (EvidenceItem item : directMentions) {
@@ -185,10 +186,10 @@ public class ConceptGraphTool implements ReadOnlyAgentTool<ConceptGraphTool.Inpu
                 SELECT l.relation_type, l.explanation, l.target_type,
                        l.source_note_id, l.source_book_id, sb.title AS source_book_title,
                        sn.chapter_title AS source_chapter,
-                       concat_ws(E'\\n', sn.quote, sn.content) AS source_text, sn.cfi AS source_cfi,
+                       concat_ws(E'\\n', sn.quote, sn.content) AS source_text, sn.cfi AS source_cfi, sn.color AS source_color,
                        l.target_note_id, l.target_chunk_id, l.target_book_id, tb.title AS target_book_title,
                        tn.chapter_title AS target_chapter,
-                       concat_ws(E'\\n', tn.quote, tn.content) AS target_text, tn.cfi AS target_cfi,
+                       concat_ws(E'\\n', tn.quote, tn.content) AS target_text, tn.cfi AS target_cfi, tn.color AS target_color,
                        tc.chapter_title AS chunk_chapter, tc.content AS chunk_text,
                        CASE WHEN (tc.anchor_json ->> 'spineIndex') ~ '^[0-9]+$'
                             THEN (tc.anchor_json ->> 'spineIndex')::INTEGER END AS chunk_spine,
@@ -223,14 +224,14 @@ public class ConceptGraphTool implements ReadOnlyAgentTool<ConceptGraphTool.Inpu
                     putEvidence(evidenceByKey, new EvidenceItem(
                             null, EvidenceType.NOTE, rs.getLong("source_note_id"), null, null,
                             rs.getLong("source_book_id"), sourceBook, rs.getString("source_chapter"),
-                            rs.getString("source_text"), rs.getString("source_cfi"), null));
+                            rs.getString("source_text"), rs.getString("source_cfi"), null, NoteColor.valueOf(rs.getString("source_color"))));
                 }
                 String targetType = rs.getString("target_type");
                 if ("NOTE".equals(targetType) && rs.getObject("target_note_id") != null && !targetMatched) {
                     putEvidence(evidenceByKey, new EvidenceItem(
                             null, EvidenceType.NOTE, rs.getLong("target_note_id"), null, null,
                             rs.getLong("target_book_id"), targetBook, rs.getString("target_chapter"),
-                            rs.getString("target_text"), rs.getString("target_cfi"), null));
+                            rs.getString("target_text"), rs.getString("target_cfi"), null, NoteColor.valueOf(rs.getString("target_color"))));
                 } else if ("CHUNK".equals(targetType) && rs.getObject("target_chunk_id") != null) {
                     putEvidence(evidenceByKey, new EvidenceItem(
                             null, EvidenceType.PASSAGE, null, null, rs.getLong("target_chunk_id"),
@@ -346,7 +347,7 @@ public class ConceptGraphTool implements ReadOnlyAgentTool<ConceptGraphTool.Inpu
                 )
                 SELECT DISTINCT s.source_type, s.book_id, b.title, n.id AS note_id, r.id AS reflection_id,
                        COALESCE(n.chapter_title, r.chapter_title) AS chapter_title,
-                       COALESCE(concat_ws(E'\\n', n.quote, n.content), r.content) AS text, n.cfi, r.spine_index,
+                       COALESCE(concat_ws(E'\\n', n.quote, n.content), r.content) AS text, n.cfi, n.color, r.spine_index,
                        s.id AS source_id
                 FROM sibling_concepts sc
                 JOIN knowledge_mentions m ON m.concept_id = sc.concept_id AND m.user_id = ?
@@ -364,7 +365,7 @@ public class ConceptGraphTool implements ReadOnlyAgentTool<ConceptGraphTool.Inpu
                     note ? rs.getLong("note_id") : null, note ? null : rs.getLong("reflection_id"), null,
                     rs.getLong("book_id"), rs.getString("title"), rs.getString("chapter_title"),
                     rs.getString("text"), rs.getString("cfi"),
-                    rs.getObject("spine_index") == null ? null : rs.getInt("spine_index")));
+                    rs.getObject("spine_index", Integer.class), note ? NoteColor.valueOf(rs.getString("color")) : null));
         }, userId, key, likePattern, userId, userId, userId, userId, TWO_HOP_EVIDENCE_LIMIT);
 
         return facts;

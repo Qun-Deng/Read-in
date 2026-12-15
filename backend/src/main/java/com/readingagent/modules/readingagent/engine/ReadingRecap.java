@@ -1,6 +1,7 @@
 package com.readingagent.modules.readingagent.engine;
 
 import com.readingagent.modules.assistant.model.EvidenceItem;
+import com.readingagent.modules.note.model.NoteColor;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.readingagent.context.SpoilerBoundary;
@@ -41,7 +42,7 @@ record ReadingRecap(JdbcTemplate jdbc) {
         // A free-form comment can describe later events even when attached to an early highlight.
         // Include just an exact quote, located in an earlier body section of this edition.
         var notes = jdbc.query("""
-                SELECT n.id, n.cfi, n.quote, hit.chapter_title, hit.spine
+                SELECT n.id, n.cfi, n.quote, n.color, hit.chapter_title, hit.spine
                 FROM reading_notes n
                 JOIN LATERAL (
                     SELECT c.chapter_title, (c.anchor_json ->> 'spineIndex')::int AS spine
@@ -56,7 +57,7 @@ record ReadingRecap(JdbcTemplate jdbc) {
                 ORDER BY n.created_at DESC, n.id DESC LIMIT 12
                 """, (rs, i) -> new EvidenceItem(null, EvidenceItem.EvidenceType.NOTE, rs.getLong("id"), null, null,
                 scope.bookId(), scope.bookTitle(), rs.getString("chapter_title"), rs.getString("quote"),
-                rs.getString("cfi"), rs.getInt("spine")), scope.maxChunkIndex(), scope.spineIndex(),
+                rs.getString("cfi"), rs.getInt("spine"), NoteColor.valueOf(rs.getString("color"))), scope.maxChunkIndex(), scope.spineIndex(),
                 scope.userId(), scope.bookId());
         notes.stream().filter(n -> n.spineIndex().equals(SpoilerBoundary.spineIndexFromCfi(n.cfi())))
                 .filter(n -> SpoilerBoundary.allows(scope, n))

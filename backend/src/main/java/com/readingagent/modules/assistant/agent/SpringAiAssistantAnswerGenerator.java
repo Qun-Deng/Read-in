@@ -3,6 +3,7 @@ package com.readingagent.modules.assistant.agent;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.modules.note.model.HighlightGuidance;
 import com.readingagent.modules.assistant.model.AssistantContext;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.HistoryMessage;
@@ -38,7 +39,7 @@ public class SpringAiAssistantAnswerGenerator implements AssistantAnswerGenerato
         if (chatClient == null) {
             return Flux.error(new BusinessException(503, "Language model is not configured"));
         }
-        String system = SYSTEM_PROMPT;
+        String system = SYSTEM_PROMPT + "\n" + HighlightGuidance.RULES;
         String modeGuidance = modeGuidance(context.mode());
         if (!modeGuidance.isEmpty()) {
             system += "\n" + modeGuidance;
@@ -92,7 +93,7 @@ public class SpringAiAssistantAnswerGenerator implements AssistantAnswerGenerato
         return Map.of(
                 "label", item.label(),
                 "kind", switch (item.type()) {
-                    case NOTE -> "读者的划线/批注";
+                    case NOTE -> "读者的划线/批注" + (item.color() == null ? "" : " · " + item.color().intent());
                     case REFLECTION -> "读者的读后札记";
                     case PASSAGE -> "书中原文";
                 },

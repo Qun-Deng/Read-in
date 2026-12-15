@@ -2,6 +2,7 @@ package com.readingagent.modules.readingagent.tool;
 
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.assistant.model.EvidenceItem;
+import com.readingagent.modules.note.model.NoteColor;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.assistant.model.ToolResult;
 import com.readingagent.modules.assistant.tool.ConceptGraphTool;
@@ -45,14 +46,14 @@ public class ReaderKnowledgeTools {
     }
 
     @Tool(name = SEARCH_NOTES,
-            description = "严禁用于纯时代背景、作者生平、通识概念或剧情问题。仅当读者明确提及自己的划线、批注、笔记、札记，"
+            description = "严禁用于纯时代背景、作者生平、通识概念或剧情问题。仅当读者明确提及自己的划线、摘抄、批注、笔记、札记，"
                     + "或要求整理札记、复盘、出题时调用。bookNotes=0 时不要调用。"
                     + "按关键词查个人记录；在单书范围或指定 bookId 时可留空 query 列出该书的划线与札记。")
     public String searchNotesAndReflections(
             @ToolParam(required = false, description = "Optional search keyword; omit to list book/chapter notes") String query,
             @ToolParam(required = false, description = "Optional book ID (locked to active book when reading)") Long bookId,
             @ToolParam(required = false, description = "Optional chapter spine index filter for reflections") Integer spineIndex,
-            @ToolParam(required = false, description = "Optional highlight color filter (YELLOW/BLUE/GREEN/PINK)") String color,
+            @ToolParam(required = false, description = "仅筛选划线：YELLOW 核心观点、BLUE 概念定义、GREEN 实践方法、RED 存疑或反驳、PURPLE 佳句摘抄、GRAY 辅助理解") String color,
             @ToolParam(required = false, description = "Max items between 1 and 12") Integer limit,
             ToolContext toolContext) {
         ResolvedScope scope = AgentToolContextKeys.requireScope(toolContext);
@@ -66,7 +67,7 @@ public class ReaderKnowledgeTools {
 
         return UserContext.callAs(scope.userId(), () -> {
             List<EvidenceItem> rawItems;
-            if (trimmedQuery.isEmpty() || effectiveBookId != null) {
+            if (trimmedQuery.isEmpty() || effectiveBookId != null || (color != null && !color.isBlank())) {
                 rawItems = queryBookScopedNotesAndReflections(
                         scope.userId(), effectiveBookId, trimmedQuery, spineIndex, color, boundedLimit);
             } else {
@@ -197,7 +198,7 @@ public class ReaderKnowledgeTools {
         String upperColor = color == null || color.isBlank() ? null : color.trim().toUpperCase(Locale.ROOT);
 
         StringBuilder noteSql = new StringBuilder("""
-                SELECT n.id, n.book_id, b.title, n.chapter_title,
+                SELECT n.id, n.book_id, b.title, n.chapter_title, n.color,
                        concat_ws(E'\\n', n.quote, n.content) AS text, n.cfi
                 FROM reading_notes n
                 JOIN books b ON b.id = n.book_id AND b.user_id = n.user_id
@@ -225,10 +226,10 @@ public class ReaderKnowledgeTools {
         results.addAll(jdbc.query(noteSql.toString(), (rs, i) -> new EvidenceItem(
                 null, EvidenceType.NOTE, rs.getLong("id"), null, null,
                 rs.getLong("book_id"), rs.getString("title"), rs.getString("chapter_title"),
-                rs.getString("text"), rs.getString("cfi"), null), noteArgs.toArray()));
+                rs.getString("text"), rs.getString("cfi"), null, NoteColor.valueOf(rs.getString("color"))), noteArgs.toArray()));
 
         int remaining = Math.max(0, limit - results.size());
-        if (remaining > 0) {
+        if (remaining > 0 && upperColor == null) {
             StringBuilder refSql = new StringBuilder("""
                     SELECT r.id, r.book_id, b.title, r.chapter_title, r.content, r.spine_index
                     FROM reading_reflections r
