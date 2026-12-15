@@ -71,6 +71,48 @@ class MemoryBriefAndMem0IntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.readingagent.modules.memory.service.ReaderMemoryBriefService briefs;
+
+    @Test
+    void readerDecisionsSurviveConsolidationAndDoNotRewriteManualBriefs() throws Exception {
+        var owner = registerAndLogin("controls_" + shortId());
+        var other = registerAndLogin("foreign_" + shortId());
+        String auth = "Bearer " + owner.token();
+        long session = jdbc.queryForObject("INSERT INTO chat_sessions(user_id,scope) VALUES (?,'LIBRARY') RETURNING id",
+                Long.class, owner.id());
+        jdbc.update("""
+                INSERT INTO chat_messages(user_id,session_id,request_id,role,content,status)
+                VALUES (?,?,?,'USER','原会话','COMPLETED')
+                """, owner.id(), session, UUID.randomUUID());
+        String text = "关注回忆与真实";
+        long id = memoryRepository.insert(owner.id(), MemoryType.INSIGHT, text, session, List.of(), null, 0.8);
+        String path = "/api/memories/" + id;
+        assertThat(briefs.refreshForUser(owner.id()).contentMd()).contains(text);
+        mvc.perform(get(path + "/sources").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(jsonPath("$.data.messages[0].content").value("原会话"));
+        mvc.perform(get(path + "/sources").header(HttpHeaders.AUTHORIZATION, "Bearer " + other.token()))
+                .andExpect(status().isNotFound());
+        mvc.perform(put(path + "/enabled?value=false").header(HttpHeaders.AUTHORIZATION, "Bearer " + other.token()))
+                .andExpect(status().isNotFound());
+        mvc.perform(put(path + "/enabled?value=false").header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isOk());
+        assertThat(memoryRepository.recall(owner.id(), text, null, 5)).isEmpty();
+        assertThat(briefs.getOrCreate(owner.id()).contentMd()).doesNotContain(text);
+        assertThat(memoryService.applyMem0Resolution(owner.id(), session, List.of(),
+                new ExtractedMemory(MemoryType.INSIGHT, text, 0.9))).isFalse();
+        mvc.perform(get("/api/memories?includeDisabled=true").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(jsonPath("$.data[0].disabled").value(true));
+        mvc.perform(put(path + "/enabled?value=true").header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isOk());
+        assertThat(memoryRepository.recall(owner.id(), text, null, 5)).hasSize(1);
+        mvc.perform(put("/api/memory/brief").header(HttpHeaders.AUTHORIZATION, auth)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("contentMd","自由格式手写简报"))))
+                .andExpect(status().isOk());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(path)
+                .header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isOk());
+        assertThat(briefs.refreshForUser(owner.id()).contentMd()).isEqualTo("自由格式手写简报");
+        assertThat(memoryRepository.insert(owner.id(), MemoryType.INSIGHT, text, session, List.of(), null, 1)).isNull();
+        mvc.perform(put(path + "/enabled?value=true").header(HttpHeaders.AUTHORIZATION, auth)).andExpect(status().isNotFound());
+    }
+
     @Autowired MemoryService memoryService;
     @Autowired ReaderMemoryRepository memoryRepository;
     @MockitoBean MemoryConsolidator consolidator;

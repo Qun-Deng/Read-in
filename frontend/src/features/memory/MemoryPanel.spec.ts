@@ -6,6 +6,7 @@ import {
   forgetMemory,
   getMemoryBrief,
   listMemories,
+  setMemoryEnabled,
   refreshMemoryBrief,
   updateMemoryBrief,
 } from './memoryApi'
@@ -14,6 +15,7 @@ import MemoryPanel from './MemoryPanel.vue'
 vi.mock('./memoryApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./memoryApi')>()),
   listMemories: vi.fn(),
+  setMemoryEnabled: vi.fn(),
   forgetMemory: vi.fn(),
   getMemoryBrief: vi.fn(),
   updateMemoryBrief: vi.fn(),
@@ -27,6 +29,7 @@ function mountPanel() {
   return mount(MemoryPanel, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }]],
+      stubs: { Teleport: true },
     },
   })
 }
@@ -78,6 +81,8 @@ describe('MemoryPanel', () => {
     expect(wrapper.get('[data-testid="memory-brief-version"]').text()).toBe('v3')
 
     await wrapper.get('[data-testid="memory-brief-refresh"]').trigger('click')
+    expect(refreshMemoryBrief).not.toHaveBeenCalled()
+    await wrapper.findAll('button').find(b => b.text() === '确认整理')!.trigger('click')
     await flushPromises()
     expect(refreshMemoryBrief).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-testid="memory-brief-version"]').text()).toBe('v4')
@@ -106,10 +111,15 @@ describe('MemoryPanel', () => {
     expect(wrapper.text()).toContain('重要度 90%')
     expect(wrapper.text()).toContain('荒诞与清醒反抗')
 
+    await wrapper.findAll('button').find(b => b.text() === '停用')!.trigger('click')
+    await flushPromises()
+    expect(setMemoryEnabled).toHaveBeenCalledWith(15, false)
     await wrapper.get('[data-testid="memory-forget-button"]').trigger('click')
+    expect(forgetMemory).not.toHaveBeenCalled()
+    await wrapper.findAll('button').find(b => b.text() === '确认遗忘')!.trigger('click')
     await flushPromises()
     expect(forgetMemory).toHaveBeenCalledWith(15)
-    expect(listMemories).toHaveBeenCalledTimes(2)
+    expect(listMemories).toHaveBeenCalledTimes(3)
   })
 
   it('renders a clear empty state when no memories exist yet', async () => {

@@ -3,6 +3,7 @@ import { apiRequest } from '@/shared/api/http'
 export type MemoryType = 'INSIGHT' | 'QUESTION' | 'CROSS_BOOK_LINK' | 'PREFERENCE_HINT'
 
 export interface ReaderMemory {
+  disabled?: boolean
   id: number
   type: MemoryType
   content: string
@@ -29,8 +30,22 @@ export interface ReaderMemoryBrief {
 }
 
 export async function listMemories(): Promise<ReaderMemory[]> {
-  const data = await apiRequest<ReaderMemory[]>({ method: 'GET', url: '/memories' })
+  const data = await apiRequest<ReaderMemory[]>({ method: 'GET', url: '/memories', params: { includeDisabled: true } })
   return Array.isArray(data) ? data : []
+}
+
+export function setMemoryEnabled(id: number, value: boolean): Promise<void> {
+  return apiRequest({ method: 'PUT', url: '/memories/' + id + '/enabled', params: { value } })
+}
+
+export interface MemoryContext {
+  books: { id: number; title: string }[]
+  messages: { id: number; role: string; content: string }[]
+  hasMore: boolean
+}
+
+export function memorySources(id: number, before?: number): Promise<MemoryContext> {
+  return apiRequest({ method: 'GET', url: '/memories/' + id + '/sources', params: { before } })
 }
 
 export function forgetMemory(memoryId: number): Promise<void> {

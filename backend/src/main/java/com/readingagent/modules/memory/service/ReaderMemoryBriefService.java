@@ -18,6 +18,7 @@ import org.springframework.ai.tokenizer.TokenCountEstimator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Compiles, serves, and updates each reader's {@code MEMORY.md} brief across 4 structured sections:
@@ -29,6 +30,7 @@ import org.springframework.stereotype.Service;
  * </ol>
  */
 @Service
+@Transactional
 public class ReaderMemoryBriefService {
     public static final String SECTION_EXPLICIT = "## 显式偏好（最高优先级）";
     public static final String SECTION_SCAFFOLDING = "## 伴读风格与认知脚手架";
@@ -77,6 +79,7 @@ public class ReaderMemoryBriefService {
 
     public ReaderMemoryBriefVO updateCurrent(String contentMd) {
         long userId = currentUserId();
+        memoryRepository.lock(userId);
         String normalized = contentMd == null ? "" : contentMd.strip();
         if (normalized.length() > 12000) {
             throw new BusinessException(400, "MEMORY.md must not exceed 12000 characters");
@@ -86,7 +89,9 @@ public class ReaderMemoryBriefService {
     }
 
     public ReaderMemoryBriefVO refreshCurrent() {
-        return refreshForUser(currentUserId());
+        long userId = currentUserId();
+        memoryRepository.lock(userId);
+        return compile(userId);
     }
 
     /**
@@ -94,6 +99,15 @@ public class ReaderMemoryBriefService {
      * while preserving any reader-edited {@code ## 显式偏好（最高优先级）} section verbatim.
      */
     public ReaderMemoryBriefVO refreshForUser(long userId) {
+        memoryRepository.lock(userId);
+        if (Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT FROM reader_memory_briefs WHERE user_id=? AND manual)", Boolean.class, userId))) {
+            return briefRepository.findByUser(userId).orElseThrow();
+        }
+        return compile(userId);
+    }
+
+    private ReaderMemoryBriefVO compile(long userId) {
         Optional<ReaderMemoryBriefVO> existing = briefRepository.findByUser(userId);
         String preservedExplicitSection = existing
                 .filter(b -> b.userEditedAt() != null)

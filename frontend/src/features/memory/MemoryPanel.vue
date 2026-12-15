@@ -4,12 +4,15 @@ import { Brain, Check, FileText, LoaderCircle, Pencil, RefreshCw, Trash2, X } fr
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import { ApiError } from '@/shared/api/api-error'
+import ConfirmModal from '@/shared/components/ConfirmModal.vue'
+import MemoryOrigin from './MemoryOrigin.vue'
 import MarkdownContent from '@/shared/markdown/MarkdownContent.vue'
 
 import {
   forgetMemory,
   getMemoryBrief,
   listMemories,
+  setMemoryEnabled,
   MEMORY_TYPE_LABELS,
   refreshMemoryBrief,
   updateMemoryBrief,
@@ -18,6 +21,9 @@ import {
 
 const queryClient = useQueryClient()
 const forgettingId = ref<number | null>(null)
+const switching = ref(false)
+const confirmRefresh = ref(false)
+const forgetTarget = ref<ReaderMemory>()
 const errorMessage = ref('')
 
 const editingBrief = ref(false)
@@ -86,6 +92,7 @@ async function saveBrief(): Promise<void> {
 }
 
 async function handleRefreshBrief(): Promise<void> {
+  confirmRefresh.value = false
   if (refreshingBrief.value || savingBrief.value) return
   refreshingBrief.value = true
   briefError.value = ''
@@ -104,17 +111,21 @@ async function handleRefreshBrief(): Promise<void> {
   }
 }
 
-async function handleForget(memory: ReaderMemory): Promise<void> {
-  if (forgettingId.value !== null) return
-  forgettingId.value = memory.id
+async function changeMemory(memory: ReaderMemory, forget = false): Promise<void> {
+  if (forgettingId.value !== null || switching.value) return
+  forgetTarget.value = undefined
+  if (forget) forgettingId.value = memory.id
+  else switching.value = true
   errorMessage.value = ''
   try {
-    await forgetMemory(memory.id)
-    await queryClient.invalidateQueries({ queryKey: ['reader-memories'] })
+    if (forget) await forgetMemory(memory.id)
+    else await setMemoryEnabled(memory.id, !!memory.disabled)
+    await Promise.all([memoriesQuery.refetch(), briefQuery.refetch()])
   } catch (error) {
-    errorMessage.value = error instanceof ApiError ? error.userMessage : '遗忘操作失败，请稍后重试'
+    errorMessage.value = error instanceof ApiError ? error.userMessage : '修改记忆失败，请稍后重试'
   } finally {
     forgettingId.value = null
+    switching.value = false
   }
 }
 </script>
@@ -141,7 +152,7 @@ async function handleForget(memory: ReaderMemory): Promise<void> {
             </template>
           </div>
           <p class="mt-1 text-xs leading-5 text-[#7A7770]">
-            每次与伴读助手对话都会优先读取这份简报。「## 显式偏好（最高优先级）」区块由你掌控，系统自动整理时会原样保留。
+            手写简报独立保留。停用或遗忘自动记忆不会删除手写内容和原会话。
           </p>
         </div>
 
@@ -151,7 +162,7 @@ async function handleForget(memory: ReaderMemory): Promise<void> {
             class="focus-ring inline-flex h-8 items-center gap-1 rounded border border-[#E5E2DC] px-2.5 text-xs text-[#3F3D39] hover:border-[#1A1918] disabled:opacity-50"
             :disabled="refreshingBrief"
             data-testid="memory-brief-refresh"
-            @click="handleRefreshBrief"
+            @click="briefQuery.data.value.userEditedAt ? confirmRefresh = true : handleRefreshBrief()"
           >
             <RefreshCw :size="12" :class="refreshingBrief ? 'animate-spin' : ''" aria-hidden="true" />
             {{ refreshingBrief ? '整理中' : '重新整理' }}
@@ -160,6 +171,7 @@ async function handleForget(memory: ReaderMemory): Promise<void> {
             type="button"
             class="focus-ring inline-flex h-8 items-center gap-1 rounded border border-[#B8894A] bg-[#FBF6EC] px-2.5 text-xs text-[#7A5A2E] hover:bg-[#F3EBDD]"
             data-testid="memory-brief-edit"
+            :disabled="refreshingBrief"
             @click="startEditBrief"
           >
             <Pencil :size="12" aria-hidden="true" />
@@ -232,6 +244,7 @@ async function handleForget(memory: ReaderMemory): Promise<void> {
 
     <!-- Episodic Memories List -->
     <div>
+      <h3 class="mb-3 text-sm font-medium">自动记忆</h3>
       <p v-if="errorMessage" role="alert" class="mb-3 text-xs text-[#8B4940]">{{ errorMessage }}</p>
 
       <div v-if="memoriesQuery.isPending.value" class="flex items-center gap-2 py-4 text-xs text-[#8C8881]">
@@ -240,6 +253,7 @@ async function handleForget(memory: ReaderMemory): Promise<void> {
 
       <div v-else-if="memoriesQuery.isError.value" role="alert" class="rounded border border-[#E5E2DC] p-4 text-xs text-[#8B4940]">
         记忆列表暂时无法加载，请稍后重试。
+        <button class="underline" @click="memoriesQuery.refetch()">重试</button>
       </div>
 
       <div
@@ -264,17 +278,23 @@ async function handleForget(memory: ReaderMemory): Promise<void> {
                 {{ MEMORY_TYPE_LABELS[memory.type] ?? memory.type }}
               </span>
               <span>{{ formatSalience(memory.salience) }}</span>
+              <span v-if="memory.disabled" class="text-[#8B4940]">已停用，不参与召回</span>
               <span v-if="formatDate(memory.createdAt)">· {{ formatDate(memory.createdAt) }}</span>
             </div>
             <p class="mt-1.5 text-sm leading-6 text-[#1A1918]">{{ memory.content }}</p>
+            <MemoryOrigin :id="memory.id" />
           </div>
+          <button type="button" class="focus-ring h-8 shrink-0 text-xs underline underline-offset-4"
+            :disabled="switching || forgettingId !== null" @click="changeMemory(memory)">
+            {{ memory.disabled ? '恢复' : '停用' }}
+          </button>
           <button
             type="button"
             class="focus-ring inline-flex h-8 shrink-0 items-center gap-1 rounded border border-[#E5E2DC] px-2.5 text-xs text-[#8B4940] hover:border-[#8B4940] disabled:opacity-50"
-            :disabled="forgettingId === memory.id"
+            :disabled="switching || forgettingId !== null"
             :aria-label="`遗忘记忆：${memory.content}`"
             data-testid="memory-forget-button"
-            @click="handleForget(memory)"
+            @click="forgetTarget = memory"
           >
             <LoaderCircle v-if="forgettingId === memory.id" :size="12" class="animate-spin" aria-hidden="true" />
             <Trash2 v-else :size="12" aria-hidden="true" />
@@ -283,5 +303,11 @@ async function handleForget(memory: ReaderMemory): Promise<void> {
         </li>
       </ul>
     </div>
+    <ConfirmModal :open="confirmRefresh" title="重新整理简报？" confirm-label="确认整理"
+      description="仅保留「显式偏好（最高优先级）」段，其余手写内容将替换为最新的自动简报。"
+      @cancel="confirmRefresh = false" @confirm="handleRefreshBrief" />
+    <ConfirmModal :open="!!forgetTarget" title="遗忘这条记忆？" confirm-label="确认遗忘"
+      description="此条记忆将不再召回，无法恢复。暂时不用可选择停用。"
+      @cancel="forgetTarget = undefined" @confirm="forgetTarget && changeMemory(forgetTarget, true)" />
   </div>
 </template>
