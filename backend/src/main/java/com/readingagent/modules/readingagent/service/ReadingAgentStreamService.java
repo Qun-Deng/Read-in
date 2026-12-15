@@ -3,6 +3,7 @@ package com.readingagent.modules.readingagent.service;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.graph.AgentTraceRecorder;
+import com.readingagent.modules.assistant.service.AgentSseStream.Stage;
 import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.ai.gateway.AiUsageLedger;
@@ -91,7 +92,7 @@ public class ReadingAgentStreamService {
 
     public SseEmitter start(long userId, ReadingAgentRequest request, ZoneId zone, Runnable onFinished) {
         SseEmitter emitter = new SseEmitter(timeoutMs);
-        var stream = new AgentSseStream(emitter, "Reading agent", onFinished);
+        var stream = new AgentSseStream(emitter, "Reading agent", request.requestId(), request.sessionId(), onFinished);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         executor.execute(() -> UserContext.runAs(userId, () -> run(userId, request, zone, stream, deadline)));
         return emitter;
@@ -109,6 +110,7 @@ public class ReadingAgentStreamService {
             return;
         }
 
+        stream.bind(turn.sessionId(), null);
         stream.send("meta", Map.of(
                 "sessionId", turn.sessionId(),
                 "requestId", turn.requestId(),
@@ -116,6 +118,9 @@ public class ReadingAgentStreamService {
                 "spoilerGuard", scope.spoilerGuard()));
 
         if (turn.replayResponse() != null) {
+            var usage = turn.replayResponse().usage();
+            stream.bind(turn.sessionId(), usage == null ? null : usage.runId());
+            stream.stage(Stage.REPLAY);
             stream.done(turn.replayResponse());
             return;
         }
@@ -124,6 +129,7 @@ public class ReadingAgentStreamService {
                 .map(recorder -> recorder.startRun(
                         userId, turn.sessionId(), turn.requestId(), "READING_AGENT", scope.level().name()))
                 .orElse(null);
+        stream.bind(turn.sessionId(), runId);
 
         AiCallContext.Snapshot runContext = new AiCallContext.Snapshot(
                 runId, turn.sessionId(), turn.requestId(), "READING_AGENT", AiPhase.OTHER);
@@ -137,8 +143,10 @@ public class ReadingAgentStreamService {
         AiCallContext.runWith(runContext, () -> {
             try {
                 if (stream.cancelled()) return;
+                stream.stage(Stage.HISTORY);
                 List<HistoryMessage> history = request.readingLink() == null
                         ? store.history(scope, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES) : List.of();
+                stream.stage(Stage.EXECUTION);
                 ReadingAgentEngine.ExecutionResult execution = engine.execute(
                         scope,
                         turn.sessionId(),
@@ -185,6 +193,7 @@ public class ReadingAgentStreamService {
 
                 if (stream.cancelled()) return;
 
+                stream.stage(Stage.ANSWER);
                 StringBuilder raw = new StringBuilder();
                 StringBuilder pending = new StringBuilder();
                 // Install cancellation before subscribe: synchronous publishers can emit immediately.
@@ -259,6 +268,7 @@ public class ReadingAgentStreamService {
             AgentSseStream stream) {
         CitationFilter.Result filtered;
         try {
+            stream.stage(Stage.VALIDATION);
             filtered = CitationFilter.apply(raw, allowedEvidence);
             if (filtered.text().isBlank()) {
                 throw new BusinessException(502, "The reading agent returned an empty answer");
@@ -266,8 +276,12 @@ public class ReadingAgentStreamService {
             var actions = execution.registry().actions();
             long durationMs = elapsedMs(runStart);
             ReadingAgentResponseVO.TurnUsage turnUsage = resolveTurnUsage(userId, runId, execution.task(), durationMs);
+            stream.stage(Stage.COMMIT);
             store.complete(userId, turn, filtered.text(), filtered.cited(), actions, turnUsage, execution.pending());
-            finishTrace(runId, userId, execution, "COMPLETED", durationMs, null);
+            finishTrace(runId, userId, execution, "COMPLETED", elapsedMs(runStart), null);
+            log.info("Agent usage runId={} task={} costStatus={}", runId, execution.task(),
+                    execution.task() == TaskRouter.Task.DIRECT_STATS ? "ZERO_CALLS"
+                            : turnUsage == null || turnUsage.costUsd() == null ? "UNKNOWN" : "PRICED");
 
             stream.done(new ReadingAgentResponseVO(
                     turn.sessionId(),

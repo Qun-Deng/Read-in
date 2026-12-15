@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.assistant.agent.AssistantAnswerGenerator;
 import com.readingagent.modules.assistant.agent.AssistantSkill;
 import com.readingagent.modules.assistant.agent.AssistantSessionTitleGenerator;
@@ -27,6 +28,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -108,10 +110,18 @@ class LegacyStreamContractIntegrationTest {
         var cancelled = new CountDownLatch(1);
         when(skill.gather(any(), any(), anyString(), anyList(), any(), any(), any()))
                 .thenReturn(new AssistantSkill.Gathered(new AssistantContext(List.of(), List.of()), false, 0));
-        when(generator.stream(anyString(), anyList(), any())).thenReturn(Flux.just("partial")
-                .concatWith(Flux.<String>never().doOnSubscribe(s -> subscribed.countDown()).doOnCancel(cancelled::countDown)));
+        var invocation = new AtomicReference<AiCallContext.Snapshot>();
+        when(generator.stream(anyString(), anyList(), any())).thenAnswer(call -> {
+            invocation.set(AiCallContext.current());
+            return Flux.just("partial").concatWith(Flux.<String>never()
+                    .doOnSubscribe(s -> subscribed.countDown()).doOnCancel(cancelled::countDown));
+        });
         var async = (MockAsyncContext) start().getRequest().getAsyncContext();
         assertThat(subscribed.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(invocation.get().requestId()).isEqualTo(id);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM agent_runs WHERE user_id=? AND request_id=? AND session_id=? AND id=?
+                """, Integer.class, user, id, invocation.get().sessionId(), invocation.get().runId())).isOne();
         if (timeout) {
             for (var listener : List.copyOf(async.getListeners())) listener.onTimeout(new AsyncEvent(async));
         }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.assistant.model.AssistantPlan;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.profile.advisor.UserProfileAdvisor;
@@ -86,11 +87,11 @@ public class SpringAiAssistantPlanner implements AssistantPlanner {
             throw new IllegalStateException(exception);
         }
         try {
-            AssistantPlan plan = Mono.fromCallable(() -> chatClient.prompt()
+            AssistantPlan plan = Mono.fromSupplier(AiCallContext.wrap(() -> chatClient.prompt()
                             .system(SYSTEM_PROMPT)
                             .user(user)
                             .call()
-                            .entity(AssistantPlan.class))
+                            .entity(AssistantPlan.class)))
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofMillis(timeoutMs))
                     .onErrorMap(TimeoutException.class,
@@ -114,7 +115,7 @@ public class SpringAiAssistantPlanner implements AssistantPlanner {
             UserProfileContext context = profileAdvisor.get().advise();
             return context.includedFacets().isEmpty() ? "" : context.referenceData();
         } catch (RuntimeException exception) {
-            log.warn("Unable to load reader profile for assistant planner: {}", exception.getMessage());
+            log.warn("Unable to load reader profile for assistant planner: {}", exception.getClass().getSimpleName());
             return "";
         }
     }

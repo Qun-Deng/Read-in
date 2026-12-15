@@ -3,8 +3,10 @@ package com.readingagent.modules.assistant.service;
 import com.readingagent.common.exception.BusinessException;
 import java.io.IOException;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -18,6 +20,13 @@ import reactor.core.Disposable;
 /** Shared transport for the two agent endpoints. A closed socket is not a failed commit. */
 public final class AgentSseStream {
     private static final Logger log = LoggerFactory.getLogger(AgentSseStream.class);
+    public enum Stage { ADMISSION, HISTORY, EXECUTION, ANSWER, VALIDATION, COMMIT, REPLAY }
+
+    private final long started = System.nanoTime();
+    private final UUID requestId;
+    private volatile Long sessionId;
+    private volatile Long runId;
+    private volatile Stage stage = Stage.ADMISSION;
     private final SseEmitter emitter;
     private final String label;
     private final AtomicBoolean terminal = new AtomicBoolean();
@@ -25,7 +34,9 @@ public final class AgentSseStream {
     private final CompletableFuture<Throwable> aborted = new CompletableFuture<>();
     private final AtomicReference<Disposable> subscription = new AtomicReference<>();
 
-    public AgentSseStream(SseEmitter emitter, String label, Runnable onFinished) {
+    public AgentSseStream(SseEmitter emitter, String label, UUID requestId, Long sessionId, Runnable onFinished) {
+        this.requestId = requestId;
+        this.sessionId = sessionId;
         this.emitter = emitter;
         this.label = label;
         var released = new AtomicBoolean();
@@ -35,6 +46,21 @@ public final class AgentSseStream {
         emitter.onCompletion(() -> close(false, release));
         emitter.onError(error -> close(false, release));
         emitter.onTimeout(() -> close(true, release));
+    }
+
+    public void bind(Long sessionId, Long runId) {
+        this.sessionId = sessionId;
+        this.runId = runId;
+    }
+
+    public void stage(Stage stage) {
+        this.stage = stage;
+    }
+
+    private void report(String outcome, int code) {
+        log.info("chain={} requestId={} sessionId={} runId={} stage={} outcome={} code={} elapsedMs={}",
+                label, requestId, sessionId, runId, stage, outcome, code,
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
     }
 
     private void close(boolean timeout, Runnable release) {
@@ -64,6 +90,8 @@ public final class AgentSseStream {
     }
 
     public void done(Object response) {
+        // Both paths read a committed answer. Even successful send() is not a client ACK.
+        report(stage == Stage.REPLAY ? "REPLAYED" : "COMMITTED", 200);
         if (terminal.compareAndSet(false, true)) {
             sendRaw("done", response);
             dispose();
@@ -75,6 +103,8 @@ public final class AgentSseStream {
         if (!terminal.compareAndSet(false, true)) return;
         dispose();
         BusinessException business = map(exception);
+        report(exception instanceof TimeoutException ? "MODEL_TIMEOUT"
+                : business.getCode() == 504 ? "DEADLINE" : "ERROR", business.getCode());
         try {
             emitter.send(SseEmitter.event().name("error")
                     .data(Map.of("code", business.getCode(), "message", business.getMessage()),
@@ -88,6 +118,8 @@ public final class AgentSseStream {
     private boolean abort(Throwable error) {
         if (!terminal.compareAndSet(false, true)) return false;
         try {
+            if (error instanceof TimeoutException) report("SERVLET_TIMEOUT", 504);
+            else report("DISCONNECTED", 0);
             aborted.complete(error);
         } finally {
             dispose();
@@ -108,7 +140,7 @@ public final class AgentSseStream {
         try {
             emitter.send(SseEmitter.event().name(name).data(data, MediaType.APPLICATION_JSON));
         } catch (IOException | IllegalStateException exception) {
-            abort(new CancellationException("Client disconnected"));
+            if (!abort(new CancellationException("Client disconnected"))) report("SEND_FAILED", 0);
         }
     }
 

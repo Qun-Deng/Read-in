@@ -3,6 +3,8 @@ package com.readingagent.modules.assistant.service;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.graph.AgentTraceRecorder;
+import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.assistant.service.AgentSseStream.Stage;
 import com.readingagent.modules.assistant.agent.AssistantAnswerGenerator;
 import com.readingagent.modules.assistant.agent.AssistantSkill;
 import com.readingagent.modules.assistant.agent.CitationFilter;
@@ -97,7 +99,7 @@ public class AssistantStreamService {
 
     public SseEmitter start(long userId, AssistantQuestionRequest request, ZoneId zone, Runnable onFinished) {
         SseEmitter emitter = new SseEmitter(timeoutMs);
-        var stream = new AgentSseStream(emitter, "Assistant", onFinished);
+        var stream = new AgentSseStream(emitter, "Assistant", request.requestId(), request.sessionId(), onFinished);
         executor.execute(() -> UserContext.runAs(userId, () -> run(userId, request, zone, stream)));
         return emitter;
     }
@@ -111,8 +113,10 @@ public class AssistantStreamService {
             stream.fail(exception);
             return;
         }
+        stream.bind(turn.sessionId(), null);
         stream.send("meta", Map.of("sessionId", turn.sessionId(), "requestId", turn.requestId()));
         if (turn.answer() != null) {
+            stream.stage(Stage.REPLAY);
             var answer = turn.answer();
             stream.done(new AssistantAnswerVO(turn.sessionId(), turn.requestId(), answer.content(),
                     answer.citations(), answer.actions()));
@@ -129,7 +133,9 @@ public class AssistantStreamService {
                 .map(recorder -> recorder.startRun(
                         userId, turn.sessionId(), turn.requestId(), "ASSISTANT", requestedMode.name()))
                 .orElse(null);
+        stream.bind(turn.sessionId(), runId);
 
+        var runContext = AiCallContext.current().withRun(runId, turn.sessionId(), turn.requestId());
         var current = new AtomicReference<AssistantSkill.Gathered>();
         Consumer<Throwable> failure = error -> {
             if (!stream.claimTurn()) return;
@@ -139,8 +145,10 @@ public class AssistantStreamService {
         stream.onAbort(failure);
         try {
             if (stream.cancelled()) return;
+            stream.stage(Stage.HISTORY);
             List<HistoryMessage> history = store.history(userId, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
-            AssistantSkill.Gathered gathered = skill.gather(
+            stream.stage(Stage.EXECUTION);
+            AssistantSkill.Gathered gathered = AiCallContext.callWith(runContext, () -> skill.gather(
                     userId,
                     turn.sessionId(),
                     request.question(),
@@ -154,7 +162,7 @@ public class AssistantStreamService {
                                 "label", stepLabel(step.nodeName()),
                                 "summary", step.summary(),
                                 "durationMs", step.durationMs()));
-                    });
+                    }));
 
             current.set(gathered);
             if (stream.cancelled()) return;
@@ -181,6 +189,7 @@ public class AssistantStreamService {
                     "reflectionRounds", gathered.reflectionRounds()));
 
             if (stream.cancelled()) return;
+            stream.stage(Stage.ANSWER);
             StringBuilder raw = new StringBuilder();
             StringBuilder pending = new StringBuilder();
             var subscriber = new BaseSubscriber<String>() {
@@ -198,22 +207,22 @@ public class AssistantStreamService {
 
                 @Override
                 protected void hookOnComplete() {
-                    UserContext.runAs(userId, () -> {
+                    UserContext.runAs(userId, () -> AiCallContext.runWith(runContext, () -> {
                         String tail = CitationFilter.flushPending(context.evidence(), pending);
                         if (!tail.isEmpty()) stream.send("token", Map.of("text", tail));
                         if (stream.claimTurn()) {
                             finish(userId, turn, request.question(), context, raw.toString(),
                                     actions, gathered, runId, runStart, stream);
                         }
-                    });
+                    }));
                 }
             };
             stream.subscription(subscriber);
             if (!stream.cancelled()) {
-                generator.stream(request.question(), history, context)
+                AiCallContext.runWith(runContext, () -> generator.stream(request.question(), history, context)
                         .timeout(Duration.ofMillis(timeoutMs))
                         .filter(token -> !token.isEmpty())
-                        .subscribe(subscriber);
+                        .subscribe(subscriber));
             }
         } catch (Throwable exception) {
             failure.accept(exception);
@@ -263,10 +272,12 @@ public class AssistantStreamService {
             AgentSseStream stream) {
         CitationFilter.Result filtered;
         try {
+            stream.stage(Stage.VALIDATION);
             filtered = CitationFilter.apply(raw, context.evidence());
             if (filtered.text().isBlank()) {
                 throw new BusinessException(502, "The assistant returned an empty answer");
             }
+            stream.stage(Stage.COMMIT);
             store.complete(userId, turn, filtered.text(), filtered.cited(), actions);
         } catch (Throwable exception) {
             settleFailure(userId, turn, gathered.mode(), gathered, runId, runStart, exception);
