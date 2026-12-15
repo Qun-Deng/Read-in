@@ -2,6 +2,7 @@
 import { useDraft } from '@/shared/useDraft'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
+  ArrowDown,
   ArrowUpRight,
   BookOpen,
   CalendarClock,
@@ -99,6 +100,24 @@ const streamError = ref('')
 const attemptEnded = ref(false)
 const active = shallowRef<AbortController>()
 const scrollArea = ref<HTMLElement | null>(null)
+const followAnswer = ref(true)
+const requestMode = ref<BookDrawerScopeLevel>('READ_SO_FAR')
+const requestWeb = ref(false)
+const retryScopeChanged = computed(() => requestMode.value !== selectedScope.value
+  || requestWeb.value !== allowExternalKnowledge.value)
+const waitingForRetry = ref(false)
+const composer = ref<HTMLTextAreaElement>()
+
+function trackScroll() {
+  const area = scrollArea.value
+  if (!area?.clientHeight) return
+  followAnswer.value = area.scrollHeight - area.scrollTop - area.clientHeight < 48
+}
+
+function latest() {
+  followAnswer.value = true
+  if (scrollArea.value) scrollArea.value.scrollTop = scrollArea.value.scrollHeight
+}
 const messageActions = ref<Record<string, AgentActionProposal[]>>({})
 const messageCitationsMeta = ref<Record<string, ReadingSource[]>>({})
 const messageTraces = ref<Record<string, { steps: AssistantStep[]; evidenceCount: number }>>({})
@@ -208,11 +227,9 @@ watch(() => sessions.data.value, (items) => {
 }, { immediate: true })
 
 watch(
-  () => [messages.value.length, pendingQuestion.value, partial.value, streamSteps.value.length],
-  async () => {
-    await nextTick()
-    if (scrollArea.value) scrollArea.value.scrollTop = scrollArea.value.scrollHeight
-  },
+  () => [messages.value.length, pendingQuestion.value, partial.value, streamSteps.value.length, streamError.value],
+  () => { if (followAnswer.value) latest() },
+  { flush: 'post' },
 )
 
 watch(
@@ -259,6 +276,7 @@ function sessionLabel(preview: string | null, updatedAt: string): string {
 }
 
 function selectSession(): void {
+  followAnswer.value = true
   pendingQuestion.value = ''
   partial.value = ''
   streamNote.value = ''
@@ -269,6 +287,7 @@ function selectSession(): void {
 
 function startNewConversation(): void {
   if (streaming.value) return
+  followAnswer.value = true
   initializedSelection = true
   selectedSessionId.value = null
   pendingQuestion.value = ''
@@ -469,13 +488,29 @@ function assistantMessage(
   }
 }
 
-async function runStream(request: ReadingAgentRequest): Promise<void> {
+async function runStream(request: ReadingAgentRequest, retrying = false): Promise<void> {
   if (active.value) return
   const controller = new AbortController()
   active.value = controller
+  if (!retrying) {
+    requestMode.value = selectedScope.value
+    requestWeb.value = !!request.scope.allowExternalKnowledge
+    partial.value = ''
+  }
+  followAnswer.value = true
+  waitingForRetry.value = retrying && !!partial.value
+  // Retain the interrupted fragment until replacement text actually arrives.
+  let received = ''
+  let timer: number | undefined
+  function publish() {
+    timer = undefined
+    if (received && active.value === controller) {
+      waitingForRetry.value = false
+      partial.value = received
+    }
+  }
   pendingQuestion.value = request.question
   attemptEnded.value = false
-  partial.value = ''
   streamNote.value = `正在「${SCOPE_LEVEL_LABELS[request.scope.level]}」范围内检索…`
   streamSteps.value = []
   streamEvidenceCount.value = 0
@@ -499,10 +534,17 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
           : '正在生成回答…'
       },
       onText: (text) => {
-        if (!controller.signal.aborted) partial.value += text
+        if (controller.signal.aborted || !text) return
+        const first = !received
+        received += text
+        if (first) {
+          streamNote.value = '正在生成回答…'
+          publish()
+        } else if (timer === undefined) timer = window.setTimeout(publish, 50)
       },
     })
-    if (controller.signal.aborted) return
+    window.clearTimeout(timer)
+    if (controller.signal.aborted) throw new DOMException('Stopped', 'AbortError')
     if (props.brief) briefAnswer.value = done
     const resolvedCitations = done.citations ?? []
     const resolvedActions = done.actions ?? []
@@ -561,10 +603,13 @@ async function runStream(request: ReadingAgentRequest): Promise<void> {
     lastRequest = null
     await queryClient.invalidateQueries({ queryKey: ['chat-sessions', props.bookId] })
   } catch (cause) {
+    window.clearTimeout(timer)
+    publish()
     streamNote.value = ''
     attemptEnded.value = cause instanceof ApiError && cause.code === 410
     streamError.value = controller.signal.aborted ? '已停止生成' : streamMessage(cause)
   } finally {
+    waitingForRetry.value = false
     if (active.value === controller) active.value = undefined
   }
 }
@@ -594,11 +639,19 @@ function triggerQuickPrompt(chip: QuickPromptChip): void {
 }
 
 function retry(): void {
-  if (!lastRequest || streaming.value) return
+  if (!lastRequest || streaming.value || retryScopeChanged.value) return
   // An interrupted connection may hide a committed answer. Only start a new attempt
   // after the server confirms the previous request is terminal and the reader agrees.
   if (attemptEnded.value) lastRequest = { ...lastRequest, requestId: crypto.randomUUID() }
-  void runStream(lastRequest)
+  void runStream(lastRequest, true)
+}
+
+async function editInterruptedQuestion() {
+  if (streaming.value || question.value.trim()) return
+  question.value = pendingQuestion.value
+  discardPending()
+  await nextTick()
+  composer.value?.focus()
 }
 
 function discardPending(): void {
@@ -735,7 +788,7 @@ onBeforeUnmount(() => active.value?.abort())
       </button>
     </div>
 
-    <div ref="scrollArea" data-chat-scroll class="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+    <div ref="scrollArea" data-chat-scroll class="min-h-0 flex-1 overflow-y-auto px-5 py-5" @scroll="trackScroll">
       <div v-if="sessions.isPending.value || (selectedSessionId !== null && conversation.isPending.value)" class="grid min-h-48 place-items-center" role="status">
         <LoaderCircle class="animate-spin text-[#7A7770]" :size="20" aria-hidden="true" />
       </div>
@@ -943,22 +996,28 @@ onBeforeUnmount(() => active.value?.abort())
             :evidence-count="streamEvidenceCount"
             test-id="book-agent-status"
           />
-          <MarkdownContent v-if="partial" :content="partial" size="compact" class="mt-2" />
+          <p v-if="waitingForRetry" class="mt-2 text-xs text-[#716855]">上次收到的片段</p>
+          <p v-if="partial" data-testid="book-partial" class="mt-2 whitespace-pre-wrap break-words text-sm leading-7">{{ partial }}</p>
         </article>
 
         <div v-if="streamError" class="border-l-2 border-[#8B4940] pl-3 text-xs text-[#8B4940]" role="alert">
           <p>{{ streamError }}</p>
-          <div class="mt-2 flex items-center gap-4">
-            <button v-if="lastRequest && !streaming" type="button" class="focus-ring underline underline-offset-4" @click="retry">
+          <p v-if="retryScopeChanged" class="mt-2 leading-5">原提问范围：{{ SCOPE_LEVEL_LABELS[requestMode] }} · {{ requestWeb ? '允许联网' : '不联网' }}。请恢复原范围后重试。</p>
+          <div class="mt-2 flex flex-wrap items-center gap-4">
+            <button v-if="lastRequest && !streaming && !retryScopeChanged" type="button" class="focus-ring underline underline-offset-4" @click="retry">
               {{ attemptEnded ? '重新生成' : '重试' }}
             </button>
+            <button v-if="!question.trim()" type="button" class="focus-ring underline underline-offset-4" @click="editInterruptedQuestion">修改问题</button>
             <button type="button" class="focus-ring underline underline-offset-4" @click="discardPending">放弃本次</button>
           </div>
         </div>
       </div>
     </div>
 
-    <form class="shrink-0 border-t border-[#E5E2DC] p-4" @submit.prevent="submit">
+    <form class="relative shrink-0 border-t border-[#E5E2DC] p-4" @submit.prevent="submit">
+      <button v-if="!followAnswer" type="button" class="focus-ring absolute bottom-full left-1/2 mb-2 inline-flex -translate-x-1/2 items-center gap-1 rounded border border-[#D4DAD4] bg-white px-3 py-2 text-xs text-[#365F50] shadow-sm" @click="latest">
+        <ArrowDown :size="14" />回到最新
+      </button>
       <p v-if="ready" class="mb-2 text-[11px] text-[#8C8881]">
         想了解作者、时代背景或书籍资料？可以直接问；我会区分书内原文、个人笔记与外部资料。
       </p>
@@ -1062,6 +1121,7 @@ onBeforeUnmount(() => active.value?.abort())
       <label class="block">
         <span class="sr-only">向书籍提问</span>
         <textarea
+          ref="composer"
           v-model="question"
           rows="3"
           maxlength="2000"

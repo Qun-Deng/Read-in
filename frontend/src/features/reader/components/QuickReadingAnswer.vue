@@ -46,17 +46,18 @@ function previewLabel(label: string) {
     </header>
     <div data-chat-scroll class="min-h-0 overflow-y-auto px-5 pb-4">
       <h2 id="companion-heading" class="mb-2 line-clamp-2 break-words font-serif text-lg leading-7">{{ title }}</h2>
+      <p v-if="partial && !answer" class="mb-2 whitespace-pre-wrap break-words text-sm leading-6">{{ partial }}</p>
       <div v-if="error" role="alert" class="text-sm leading-6">
         {{ error }}
         <button class="focus-ring ml-1 underline underline-offset-4" type="button" @click="emit('retry')">
           {{ ended ? '重新生成' : '重试' }}
         </button>
       </div>
-      <MarkdownContent v-else-if="answer || partial" :content="answer?.content ?? partial" size="compact"
+      <MarkdownContent v-else-if="answer" :content="answer.content" size="compact"
         class="brief-answer" :hide-unknown-citations="true"
         :resolve-citation="label => sourceByLabel(label) ? { ariaLabel: '查看依据 ' + label } : undefined"
         @citation-click="previewLabel" />
-      <p v-else role="status" class="flex items-center gap-2 py-2 text-sm opacity-75">
+      <p v-else-if="!partial" role="status" class="flex items-center gap-2 py-2 text-sm opacity-75">
         <LoaderCircle :size="15" class="animate-spin" />
         {{ brief.kind === 'resume' ? '正在整理此前的阅读片段…' : '正在回看前文…' }}
       </p>
