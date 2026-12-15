@@ -88,9 +88,7 @@ public class EvidenceRegistry {
             case REFLECTION -> "R" + (++reflectionCounter);
             case PASSAGE -> "C" + (++chunkCounter);
         };
-        EvidenceItem labeled = new EvidenceItem(
-                label, raw.type(), raw.noteId(), raw.reflectionId(), raw.chunkId(),
-                raw.bookId(), raw.bookTitle(), raw.chapterTitle(), raw.text(), raw.cfi(), raw.spineIndex());
+        EvidenceItem labeled = raw.withLabel(label);
         RegisteredEvidence registered = new RegisteredEvidence(labeled, null, null, ++sequence);
         byKey.put(key, registered);
         return registered;
@@ -160,7 +158,8 @@ public class EvidenceRegistry {
         String chapter = item.chapterTitle() == null || item.chapterTitle().isBlank() ? "" : "·" + truncate(item.chapterTitle(), 16);
         String flat = item.text() == null ? "" : item.text().replaceAll("\\s+", " ").strip();
         String snippet = truncate(flat, INDEX_CARD_EXCERPT_CHARS);
-        String card = "[" + item.label() + "] " + book + chapter + " \"" + snippet + "\"";
+        String intent = item.color() == null ? "" : item.color().intent() + " ";
+        String card = "[" + item.label() + "] " + intent + book + chapter + " \"" + snippet + "\"";
         return card.length() <= MAX_INDEX_CARD_CHARS ? card : card.substring(0, MAX_INDEX_CARD_CHARS - 1) + "…";
     }
 

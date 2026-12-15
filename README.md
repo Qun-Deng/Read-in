@@ -392,7 +392,12 @@ calendar period is reused while the model input is unchanged. Concurrent generat
 Model failures and timeouts (default 30 seconds, `REVIEW_TIMEOUT_MS`) allow retry.
 
 Reading notes are private, user-owned EPUB highlights attached to a book. Each note stores a CFI range, quoted text,
-optional chapter title and annotation, plus one semantic color (`YELLOW`, `BLUE`, `GREEN`, `RED`).
+optional chapter title and annotation, plus one semantic color: `YELLOW` 核心观点 (default),
+`BLUE` 概念定义, `GREEN` 实践方法, `RED` 存疑 / 反驳, `PURPLE` 佳句摘抄 or `GRAY` 辅助理解.
+V42 widens the existing color constraint without rewriting old highlights. Upgrade the backend
+before enabling the new colors in the reader. When the reading agent retrieves an authorized
+highlight, it receives the color and its meaning separately from the quoted text. Highlighting
+signals attention, not agreement; an explicit annotation takes precedence over the color.
 Book ownership is checked before creation.
 Note lists are one-based, default to 20 items and return newest notes first.
 Patch requests leave omitted fields unchanged; sending an empty string clears optional CFI or quote fields.

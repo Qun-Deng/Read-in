@@ -10,6 +10,7 @@ import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.assistant.agent.CitationFilter;
 import com.readingagent.modules.assistant.model.EvidenceItem;
+import com.readingagent.modules.note.model.NoteColor;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
 import com.readingagent.modules.readingagent.context.SpoilerBoundary;
 import com.readingagent.modules.readingagent.model.AgentActionProposal;
@@ -176,24 +177,25 @@ final class LinkedReading {
 
     private String compare(RunState run, ChatModel model, ReadingAgentRequest request, EvidenceItem a, EvidenceItem b) {
         var text = new StringBuilder(cite(run, a)).append("\n\n").append(cite(run, b));
-        var highlights = new ArrayList<String>();
+        var highlights = new ArrayList<Map<String, String>>();
         if (request.readingLink().useHighlights()) {
             long start = reserve(run);
             var notes = jdbc.query("""
-                    SELECT n.id,n.book_id,n.quote,n.cfi FROM reading_notes n
+                    SELECT n.id,n.book_id,n.quote,n.cfi,n.color FROM reading_notes n
                     WHERE n.user_id=? AND n.book_id IN (?,?) AND length(trim(n.quote)) BETWEEN 2 AND 150
                       AND ((n.book_id=? AND strpos(?,n.quote)>0) OR (n.book_id=? AND strpos(?,n.quote)>0))
                     ORDER BY n.created_at DESC,n.id DESC LIMIT 20
                     """, (rs, i) -> {
                 var book = a.bookId().equals(rs.getLong("book_id")) ? a : b;
                 return new EvidenceItem(null, EvidenceType.NOTE, rs.getLong("id"), null, null, book.bookId(),
-                        book.bookTitle(), book.chapterTitle(), rs.getString("quote"), rs.getString("cfi"), book.spineIndex());
+                        book.bookTitle(), book.chapterTitle(), rs.getString("quote"), rs.getString("cfi"), book.spineIndex(),
+                        NoteColor.valueOf(rs.getString("color")));
             }, run.scope.userId(), a.bookId(), b.bookId(), a.bookId(), a.text(), b.bookId(), b.text());
             var seen = new HashSet<Long>();
             for (var note : notes) {
                 if (note.spineIndex() == null || !note.spineIndex().equals(SpoilerBoundary.spineIndexFromCfi(note.cfi()))
                         || !seen.add(note.bookId())) continue;
-                highlights.add(note.text());
+                highlights.add(Map.of("text", note.text(), "highlightIntent", note.color().intent()));
                 text.append("\n\n你的划线：").append(cite(run, note));
             }
             if (highlights.isEmpty()) text.append("\n\n这两处原文中没有匹配的划线，仅比较原文。");

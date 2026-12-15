@@ -41,12 +41,12 @@ const errorMessage = ref('')
 const viewport = ref({ width: window.innerWidth, height: window.innerHeight })
 let copyTimer: number | undefined
 
-const width = computed(() => (expanded.value || askExpanded.value) ? 376 : 386)
+const width = 448
 const estimatedHeight = computed(() => expanded.value ? 264 : askExpanded.value ? 174 : 52)
 const layout = computed(() => {
   const margin = 12
   const center = props.selection.x + props.selection.width / 2
-  const maxWidth = Math.min(width.value, Math.max(280, viewport.value.width - margin * 2))
+  const maxWidth = Math.min(width, viewport.value.width - margin * 2)
   const left = Math.min(
     viewport.value.width - maxWidth - margin,
     Math.max(margin, center - maxWidth / 2),
@@ -209,7 +209,7 @@ onBeforeUnmount(() => {
         :style="{ left: `${layout.arrowOffset}px` }"
       />
 
-      <div class="flex items-center gap-0.5">
+      <div class="flex flex-wrap items-center gap-0.5">
         <button
           v-for="color in HIGHLIGHT_OPTIONS"
           :key="color.value"

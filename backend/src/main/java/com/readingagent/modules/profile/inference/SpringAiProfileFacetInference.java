@@ -3,6 +3,7 @@ package com.readingagent.modules.profile.inference;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.modules.note.model.HighlightGuidance;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
@@ -60,7 +61,7 @@ public class SpringAiProfileFacetInference implements ProfileFacetInference {
         AiCallContext.Snapshot profileCtx = AiCallContext.current().withTaskAndPhase("PROFILE_INFERENCE", AiPhase.PROFILE);
         try {
             ProfileInferenceResponse response = Mono.fromCallable(() -> UserContext.callAs(userId, () -> AiCallContext.callWith(profileCtx, () -> chatClient.prompt()
-                            .system(SYSTEM_PROMPT)
+                            .system(SYSTEM_PROMPT + "\n" + HighlightGuidance.RULES)
                             .user(prompt)
                             .call()
                             .entity(ProfileInferenceResponse.class))))

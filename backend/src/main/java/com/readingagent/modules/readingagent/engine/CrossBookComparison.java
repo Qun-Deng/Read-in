@@ -252,7 +252,7 @@ final class CrossBookComparison {
             text = text.substring(start, end);
         }
         return new EvidenceItem(null, item.type(), item.noteId(), item.reflectionId(), item.chunkId(), item.bookId(),
-                title, item.chapterTitle(), text, item.cfi(), item.spineIndex());
+                title, item.chapterTitle(), text, item.cfi(), item.spineIndex(), item.color());
     }
 
     /** Re-evaluate the actual prompt after hydration, never just the number of hits. */

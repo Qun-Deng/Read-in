@@ -41,6 +41,14 @@ describe('HighlightPopover', () => {
     vi.mocked(createNote).mockResolvedValue(created)
   })
 
+  it.each([['佳句摘抄', 'PURPLE'], ['辅助理解', 'GRAY']])('saves %s without requiring a comment', async (label, color) => {
+    const wrapper = mountPopover()
+    await wrapper.get(`button[aria-label="${label}高亮"]`).trigger('click')
+    await flushPromises()
+    expect(createNote).toHaveBeenCalledWith(7, expect.objectContaining({ color, noteContent: undefined }))
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
   it('creates a pure yellow highlight and closes', async () => {
     const wrapper = mountPopover()
     await wrapper.get('button[aria-label="核心观点高亮"]').trigger('click')

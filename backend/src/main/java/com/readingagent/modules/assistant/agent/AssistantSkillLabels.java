@@ -39,8 +39,7 @@ public final class AssistantSkillLabels {
                 case REFLECTION -> "R" + ++reflections;
                 case PASSAGE -> "C" + ++passages;
             };
-            labelled.add(new EvidenceItem(label, item.type(), item.noteId(), item.reflectionId(), item.chunkId(),
-                    item.bookId(), item.bookTitle(), item.chapterTitle(), item.text(), item.cfi(), item.spineIndex()));
+            labelled.add(item.withLabel(label));
         }
         return new AssistantContext(List.copyOf(labelled), List.copyOf(facts));
     }

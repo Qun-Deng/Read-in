@@ -5,7 +5,7 @@ import { indexToc, locationIndex } from './tocLocations'
 import { searchBook } from './bookSearch'
 
 export type ReaderTheme = 'paper' | 'antique' | 'night'
-export type HighlightColor = 'YELLOW' | 'BLUE' | 'GREEN' | 'RED'
+export type HighlightColor = 'YELLOW' | 'BLUE' | 'GREEN' | 'RED' | 'PURPLE' | 'GRAY'
 
 export interface OpenOptions {
   initialCfi?: string | null
@@ -38,6 +38,8 @@ export const HIGHLIGHT_COLORS: Record<HighlightColor, string> = {
   BLUE: 'rgba(94, 146, 198, 0.30)',
   GREEN: 'rgba(95, 168, 118, 0.30)',
   RED: 'rgba(212, 106, 98, 0.30)',
+  PURPLE: 'rgba(161, 128, 207, 0.32)',
+  GRAY: 'rgba(150, 155, 161, 0.32)',
 }
 
 export interface RelocateEvent {
