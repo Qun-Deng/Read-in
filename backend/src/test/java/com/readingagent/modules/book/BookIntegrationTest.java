@@ -93,6 +93,13 @@ class BookIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @Autowired FileStorageService storage;
+    @Autowired jakarta.servlet.MultipartConfigElement multipartConfig;
+
+    @Test
+    void allowsLargeEpubWithBoundedMultipartOverhead() {
+        assertThat(multipartConfig.getMaxFileSize()).isEqualTo(200L * 1024 * 1024);
+        assertThat(multipartConfig.getMaxRequestSize()).isEqualTo(201L * 1024 * 1024);
+    }
 
     private final Set<String> storedObjectKeys = new HashSet<>();
 

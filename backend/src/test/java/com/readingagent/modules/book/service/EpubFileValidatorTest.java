@@ -1,6 +1,9 @@
 package com.readingagent.modules.book.service;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.config.EpubUploadConfig;
+import org.springframework.boot.autoconfigure.web.servlet.MultipartProperties;
+import org.springframework.util.unit.DataSize;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -18,7 +21,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class EpubFileValidatorTest {
-    private final EpubFileValidator validator = new EpubFileValidator();
+    private final EpubFileValidator validator = new EpubFileValidator(new EpubUploadConfig(new MultipartProperties()));
 
     @Test
     void validatesMinimalEpubAndCalculatesContentHash() throws Exception {
@@ -80,10 +83,10 @@ class EpubFileValidatorTest {
     }
 
     @Test
-    void rejectsFileAboveTwentyMegabytes() {
+    void rejectsFileAboveConfiguredLimit() {
         MultipartFile file = mock(MultipartFile.class);
         when(file.isEmpty()).thenReturn(false);
-        when(file.getSize()).thenReturn(EpubFileValidator.MAX_FILE_SIZE + 1);
+        when(file.getSize()).thenReturn(DataSize.ofMegabytes(1).toBytes() + 1);
 
         assertThatThrownBy(() -> validator.validate(file))
                 .isInstanceOf(BusinessException.class)
@@ -185,7 +188,26 @@ class EpubFileValidatorTest {
         }
     }
 
+    @Test
+    void acceptsOnlyExactMimeOrLegacyCrlfAndHonorsLargerLimit() throws Exception {
+        var props = new MultipartProperties();
+        props.setMaxFileSize(DataSize.ofMegabytes(200));
+        var configured = new EpubFileValidator(new EpubUploadConfig(props));
+        var file = new MockMultipartFile("file", "large.epub", "application/epub+zip",
+                minimalEpub(false, true, "\r\n")) {
+            @Override public long getSize() { return 45_341_575L; }
+        };
+        assertThat(configured.validate(file).fileSize()).isEqualTo(45_341_575L);
+        assertThatThrownBy(() -> configured.validate(new MockMultipartFile("file", "bad.epub",
+                "application/epub+zip", minimalEpub(false, true, "XY"))))
+                .isInstanceOf(BusinessException.class);
+    }
+
     private byte[] minimalEpub(boolean compressMimetype, boolean includeContainer) throws Exception {
+        return minimalEpub(compressMimetype, includeContainer, "");
+    }
+
+    private byte[] minimalEpub(boolean compressMimetype, boolean includeContainer, String suffix) throws Exception {
         String container = """
                 <?xml version="1.0"?>
                 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -196,7 +218,7 @@ class EpubFileValidatorTest {
                 """;
         try (ByteArrayOutputStream output = new ByteArrayOutputStream();
              ZipOutputStream zip = new ZipOutputStream(output)) {
-            writeEntry(zip, "mimetype", "application/epub+zip".getBytes(StandardCharsets.US_ASCII),
+            writeEntry(zip, "mimetype", ("application/epub+zip" + suffix).getBytes(StandardCharsets.US_ASCII),
                     !compressMimetype);
             if (includeContainer) {
                 writeEntry(zip, "META-INF/container.xml",

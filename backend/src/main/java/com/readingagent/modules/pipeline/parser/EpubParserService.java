@@ -1,5 +1,6 @@
 package com.readingagent.modules.pipeline.parser;
 
+import com.readingagent.config.EpubUploadConfig;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,13 +29,19 @@ import org.xml.sax.helpers.DefaultHandler;
 
 @Component
 public class EpubParserService {
-    private static final long MAX_INPUT_BYTES = 20L * 1024 * 1024;
+    private final long maxInputBytes;
+
+    public EpubParserService(EpubUploadConfig config) {
+        this.maxInputBytes = config.maxBytes();
+    }
     private static final int MAX_CONTAINER_XML_BYTES = 1024 * 1024;
     private static final int MAX_OPF_BYTES = 2 * 1024 * 1024;
     private static final int MAX_CHAPTER_BYTES = 2 * 1024 * 1024;
     private static final int MAX_TOTAL_TEXT_CHARS = 10 * 1024 * 1024;
     private static final int MAX_ZIP_ENTRIES = 10_000;
     private static final int MAX_SPINE_ITEMS = 500;
+    private static final Pattern NUMBERED_CHAPTER = Pattern.compile("^第\\s*[一二三四五六七八九十百千万零〇0-9]+\\s*章.*");
+    private static final String TEXT_BLOCKS = "h1, h2, h3, h4, p, li, blockquote, pre";
     private static final int CHUNK_SIZE = 500;
     private static final int CHUNK_OVERLAP = 50;
     private static final int MIN_BOUNDARY_OFFSET = 325;
@@ -90,8 +97,8 @@ public class EpubParserService {
             int read;
             while ((read = input.read(buffer)) != -1) {
                 total += read;
-                if (total > MAX_INPUT_BYTES) {
-                    throw new EpubParseException("EPUB exceeds the 20 MB parser limit");
+                if (total > maxInputBytes) {
+                    throw new EpubParseException("EPUB exceeds the configured upload limit");
                 }
                 output.write(buffer, 0, read);
             }
@@ -186,7 +193,12 @@ public class EpubParserService {
             if (totalTextChars > MAX_TOTAL_TEXT_CHARS) {
                 throw new EpubParseException("EPUB extracted text exceeds the 10 MB limit");
             }
-            sections.add(new SpineSection(spineIndex, entryPath, chapterTitle, epubTypes, text));
+            var section = new SpineSection(spineIndex, entryPath, chapterTitle, epubTypes, text);
+            if (itemRefs.getLength() <= 2 && chapterTitle.startsWith("版权") && epubTypes.isBlank()) {
+                sections.addAll(splitPackedBook(section, htmlDocument));
+            } else {
+                sections.add(section);
+            }
         }
 
         List<ParsedChunk> chunks = new ArrayList<>();
@@ -364,8 +376,35 @@ public class EpubParserService {
         }
     }
 
+    // Some books put the copyright page and every chapter in one spine item. Keep
+    // the physical spine (and CFI) intact; never treat the preamble as evidence.
+    private List<SpineSection> splitPackedBook(SpineSection original, org.jsoup.nodes.Document document) {
+        var headings = document.select("h1[id]").stream()
+                .filter(h -> NUMBERED_CHAPTER.matcher(normalizeInlineWhitespace(h.text())).matches()).toList();
+        if (headings.size() < 2 || headings.size() > MAX_SPINE_ITEMS) return List.of(original);
+        var parts = new ArrayList<SpineSection>();
+        String title = original.chapterTitle();
+        StringBuilder body = new StringBuilder();
+        for (var block : document.select(TEXT_BLOCKS)) {
+            String line = normalizeInlineWhitespace(block.text());
+            if (line.isEmpty()) continue;
+            if (block.is("h1") && (headings.contains(block) || BACK_MATTER_TITLE.matcher(line).matches()
+                    && parts.size() > 0)) {
+                if (!body.isEmpty()) {
+                    parts.add(new SpineSection(original.spineIndex(), original.entryPath(), title, "", body.toString()));
+                    body.setLength(0);
+                }
+                title = line.substring(0, Math.min(255, line.length()));
+            }
+            if (!body.isEmpty()) body.append('\n');
+            body.append(line);
+        }
+        if (!body.isEmpty()) parts.add(new SpineSection(original.spineIndex(), original.entryPath(), title, "", body.toString()));
+        return parts;
+    }
+
     private String extractText(org.jsoup.nodes.Document document) {
-        var blocks = document.select("h1, h2, h3, h4, p, li, blockquote, pre");
+        var blocks = document.select(TEXT_BLOCKS);
         if (blocks.isEmpty()) {
             return normalizeInlineWhitespace(document.text());
         }

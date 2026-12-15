@@ -1,5 +1,7 @@
 package com.readingagent.modules.pipeline.parser;
 
+import com.readingagent.config.EpubUploadConfig;
+import org.springframework.boot.autoconfigure.web.servlet.MultipartProperties;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -13,7 +15,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class EpubParserServiceTest {
-    private final EpubParserService parser = new EpubParserService();
+    private final EpubParserService parser = new EpubParserService(new EpubUploadConfig(new MultipartProperties()));
+
+    @Test
+    void stopsAtConfiguredUploadLimitBeforeParsing() {
+        assertThatThrownBy(() -> parser.parse(new ByteArrayInputStream(new byte[1024 * 1024 + 1])))
+                .isInstanceOf(EpubParseException.class).hasMessageContaining("configured upload limit");
+    }
 
     @Test
     void treatsWorkNamedCommentaryAsFrontMatter() {
@@ -221,6 +229,21 @@ class EpubParserServiceTest {
             assertThat(chunks).extracting(ParsedChunk::sectionRole)
                     .containsExactly(SectionRole.FRONT_MATTER, SectionRole.BODY, SectionRole.BODY, SectionRole.BACK_MATTER);
         }
+    }
+
+    @Test
+    void splitsNumberedHeadingsInsideCopyrightSpineWithoutLeakingFrontMatter() throws Exception {
+        var bytes = customEpub("all.xhtml", "OEBPS/all.xhtml", """
+                <html><body><h1>版权信息</h1><p>前言透露结局。</p><p>第 1 章 目录链接</p>
+                <h1 id="a">第 1 章 基础</h1><p>正文甲。</p>
+                <h1 id="b">第 2 章 应用</h1><p>正文乙。</p>
+                <h1 id="c">附录</h1><p>附加内容。</p></body></html>
+                """);
+        var chunks = parser.parse(new ByteArrayInputStream(bytes));
+        assertThat(chunks).extracting(ParsedChunk::sectionRole).containsExactly(
+                SectionRole.FRONT_MATTER, SectionRole.BODY, SectionRole.BODY, SectionRole.BACK_MATTER);
+        assertThat(chunks).allMatch(c -> c.anchor().spineIndex() == 1);
+        assertThat(chunks.get(1).content()).contains("正文甲").doesNotContain("结局", "目录", "正文乙");
     }
 
     private byte[] customEpub(String manifestHref, String zipEntryPath, String xhtml) throws Exception {

@@ -49,7 +49,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
     public Result<Void> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException exception) {
-        return Result.error(413, "File exceeds the 20 MB limit");
+        return Result.error(413, "文件超过服务器上传上限");
     }
 
     @ExceptionHandler(MissingServletRequestPartException.class)

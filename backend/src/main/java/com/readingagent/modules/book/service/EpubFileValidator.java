@@ -1,6 +1,7 @@
 package com.readingagent.modules.book.service;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.config.EpubUploadConfig;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -22,7 +23,6 @@ import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 import org.springframework.stereotype.Component;
-import org.springframework.util.unit.DataSize;
 import org.springframework.web.multipart.MultipartFile;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -32,10 +32,16 @@ import org.xml.sax.helpers.DefaultHandler;
 
 @Component
 public class EpubFileValidator {
-    public static final long MAX_FILE_SIZE = DataSize.ofMegabytes(20).toBytes();
+    private final long maxFileSize;
+
+    public EpubFileValidator(EpubUploadConfig config) {
+        this.maxFileSize = config.maxBytes();
+    }
 
     private static final String EPUB_CONTENT_TYPE = "application/epub+zip";
     private static final byte[] EPUB_MIMETYPE = EPUB_CONTENT_TYPE.getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] EPUB_MIMETYPE_CRLF = (EPUB_CONTENT_TYPE + "\r\n").getBytes(StandardCharsets.US_ASCII);
+    private static final long MAX_EXPANDED_BYTES = 512L * 1024 * 1024;
     private static final int MAX_CONTAINER_XML_SIZE = 1024 * 1024;
     private static final int MAX_FILENAME_LENGTH = 255;
     private static final int MAX_PACKAGE_DOCUMENT_SIZE = 1024 * 1024;
@@ -45,8 +51,8 @@ public class EpubFileValidator {
         if (file == null || file.isEmpty()) {
             throw new BusinessException("File is required");
         }
-        if (file.getSize() > MAX_FILE_SIZE) {
-            throw new BusinessException(413, "File exceeds the 20 MB limit");
+        if (file.getSize() > maxFileSize) {
+            throw new BusinessException(413, "文件超过服务器上传上限");
         }
 
         String originalFilename = sanitizeFilename(file.getOriginalFilename());
@@ -124,7 +130,11 @@ public class EpubFileValidator {
                 new BufferedInputStream(file.getInputStream()))) {
             ZipEntry entry;
             boolean firstEntry = true;
+            int entries = 0;
+            long expanded = 0;
+            byte[] buffer = new byte[8192];
             while ((entry = zip.getNextEntry()) != null) {
+                if (++entries > 10_000) throw new BusinessException("EPUB contains too many ZIP entries");
                 if (firstEntry && !"mimetype".equals(entry.getName())) {
                     throw new BusinessException("EPUB mimetype entry must be first");
                 }
@@ -132,8 +142,8 @@ public class EpubFileValidator {
                     if (!firstEntry || mimetypeFound || entry.getMethod() != ZipEntry.STORED) {
                         throw new BusinessException("EPUB mimetype entry is invalid");
                     }
-                    byte[] mimetype = readLimited(zip, EPUB_MIMETYPE.length);
-                    if (!Arrays.equals(EPUB_MIMETYPE, mimetype)) {
+                    byte[] mimetype = readLimited(zip, EPUB_MIMETYPE_CRLF.length);
+                    if (!Arrays.equals(EPUB_MIMETYPE, mimetype) && !Arrays.equals(EPUB_MIMETYPE_CRLF, mimetype)) {
                         throw new BusinessException("EPUB mimetype content is invalid");
                     }
                     mimetypeFound = true;
@@ -142,6 +152,13 @@ public class EpubFileValidator {
                         throw new BusinessException("EPUB container metadata is invalid");
                     }
                     packageDocumentPath = validateContainerXml(readLimited(zip, MAX_CONTAINER_XML_SIZE));
+                } else {
+                    // getNextEntry would otherwise inflate skipped resources without a bound.
+                    int read;
+                    while ((read = zip.read(buffer)) != -1) {
+                        expanded += read;
+                        if (expanded > MAX_EXPANDED_BYTES) throw new BusinessException(413, "EPUB 解压内容过大");
+                    }
                 }
                 firstEntry = false;
             }
