@@ -167,6 +167,18 @@ export function edgeAssistantLocation(
   }
 }
 
+export interface PairedLink {
+  id: number
+  relationType: RelationType
+  explanation: string
+  sourceNote: GraphNode
+  target: GraphNode
+}
+
+export function linksBetween(first: number, second: number): Promise<PairedLink[]> {
+  return apiRequest({ method: 'GET', url: '/graph/links', params: { first, second } })
+}
+
 export function listNoteLinks(noteId: number): Promise<RelatedLink[]> {
   return apiRequest({ method: 'GET', url: `/notes/${noteId}/links` })
 }
@@ -178,14 +190,15 @@ export function removeLink(linkId: number): Promise<void> {
 /** Where a node opens: notes and passages in the reader, reflections and books on the book page. */
 export function nodeLocation(node: GraphNode): RouteLocationRaw | null {
   if (node.bookId === null) return null
+  if (node.type === 'NOTE' && !node.cfi) return null
   if (node.type === 'NOTE' && node.cfi) {
     return { name: 'reader', params: { bookId: node.bookId }, query: { cfi: node.cfi } }
   }
   if (node.type === 'PASSAGE') {
-    return { name: 'reader', params: { bookId: node.bookId }, query: node.spineIndex ? { spine: String(node.spineIndex) } : {} }
+    return node.spineIndex ? { name: 'reader', params: { bookId: node.bookId }, query: { spine: String(node.spineIndex) } } : null
   }
   if (node.type === 'REFLECTION') {
-    return { name: 'book', params: { bookId: node.bookId }, query: { tab: 'reflections' } }
+    return { name: 'book', params: { bookId: node.bookId }, query: { tab: 'reflections', reflection: String(node.refId) } }
   }
   return { name: 'book', params: { bookId: node.bookId }, query: { tab: 'graph' } }
 }

@@ -107,6 +107,17 @@ describe('GraphView', () => {
     expect(getGraph).toHaveBeenCalledTimes(2)
   })
 
+  it('compares both sides of a relation with independent source destinations', async () => {
+    const wrapper = await mountView(3)
+    wrapper.getComponent({ name: 'KnowledgeGraphCanvas' }).vm.$emit('select', 'link:7')
+    await flushPromises()
+    const sources = wrapper.get('[data-testid="relation-sources"]')
+    expect(sources.findAll('a')).toHaveLength(2)
+    expect(sources.text()).toContain('夜的图书馆')
+    expect(sources.text()).toContain('第一章')
+    expect(wrapper.text()).toContain('选择延伸了自由的讨论')
+  })
+
   it('shows an inviting empty state', async () => {
     vi.mocked(getGraph).mockResolvedValue({ nodes: [], edges: [], truncated: false, pendingSources: 0 })
     const wrapper = await mountView()

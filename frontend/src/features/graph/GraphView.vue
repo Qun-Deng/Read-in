@@ -7,6 +7,7 @@ import { ApiError } from '@/shared/api/api-error'
 import ConfirmModal from '@/shared/components/ConfirmModal.vue'
 
 import KnowledgeGraphCanvas from './KnowledgeGraphCanvas.vue'
+import RelationSources from './RelationSources.vue'
 import {
   communityAssistantLocation,
   communityColor,
@@ -134,6 +135,7 @@ async function confirmRemove(): Promise<void> {
     if (selectedId.value === edge.id) selectedId.value = null
     await queryClient.invalidateQueries({ queryKey: ['graph'] })
     await queryClient.invalidateQueries({ queryKey: ['note-links'] })
+    await queryClient.invalidateQueries({ queryKey: ['link-pairs'] })
   } catch (error) {
     removeError.value = error instanceof ApiError ? error.userMessage : '移除失败，请稍后重试'
   } finally {
@@ -286,13 +288,8 @@ async function confirmRemove(): Promise<void> {
           <p class="text-[10px] tracking-[0.16em] text-[#8C8881]">
             {{ selectedEdge.relationType ? RELATION_LABELS[selectedEdge.relationType] : selectedEdge.type === 'RELATES' ? `${selectedEdge.weight} 处呼应` : '提及' }}
           </p>
-          <div class="mt-3 space-y-2">
-            <button v-for="end in [selectedEdge.source, selectedEdge.target]" :key="end" type="button" class="focus-ring block w-full rounded border border-[#EFECE6] p-2.5 text-left" @click="selectedId = end">
-              <span class="text-[10px] text-[#8C8881]">{{ NODE_TYPE_LABELS[nodesById.get(end)!.type] }}</span>
-              <span class="mt-0.5 block text-xs leading-5">{{ nodesById.get(end)!.label }}</span>
-            </button>
-          </div>
-          <p v-if="selectedEdge.explanation" class="mt-3 text-xs leading-5 text-[#5F5C56]">{{ selectedEdge.explanation }}</p>
+          <RelationSources :edge="selectedEdge" :source="nodesById.get(selectedEdge.source)" :target="nodesById.get(selectedEdge.target)"
+            @select="selectedId = $event" @remove="removing = $event" />
           <div class="mt-3 flex flex-wrap items-center gap-3">
             <RouterLink
               :to="edgeAssistantLocation(selectedEdge, nodesById.get(selectedEdge.source), nodesById.get(selectedEdge.target))"

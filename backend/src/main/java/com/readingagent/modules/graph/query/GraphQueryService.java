@@ -265,7 +265,16 @@ public class GraphQueryService {
         return new GraphVO(List.copyOf(nodes.values()), edges, truncated, pending, communities);
     }
 
-    record LinkRow(Long id, String relationType, String explanation, GraphNode sourceNote, GraphNode target) {
+    public record LinkRow(Long id, String relationType, String explanation, GraphNode sourceNote, GraphNode target) {
+    }
+
+    @Transactional(readOnly = true)
+    public List<LinkRow> between(long first, long second) {
+        var params = new MapSqlParameterSource("userId", currentUser()).addValue("a", first).addValue("b", second);
+        return activeLinks(params, """
+                ((l.source_book_id=:a AND l.target_book_id=:b)
+                 OR (l.source_book_id=:b AND l.target_book_id=:a))
+                """);
     }
 
     private List<LinkRow> activeLinks(MapSqlParameterSource params, String where) {
@@ -280,12 +289,12 @@ public class GraphQueryService {
                        c.anchor_json ->> 'excerpt' AS c_excerpt,
                        l.target_book_id AS t_book, tb.title AS t_title
                 FROM knowledge_links l
-                JOIN reading_notes sn ON sn.id = l.source_note_id
-                JOIN books sb ON sb.id = l.source_book_id
-                JOIN books tb ON tb.id = l.target_book_id
-                LEFT JOIN reading_notes tn ON tn.id = l.target_note_id
-                LEFT JOIN book_chunks c ON c.id = l.target_chunk_id
-                WHERE l.user_id = :userId AND l.removed_at IS NULL AND
+                JOIN reading_notes sn ON sn.id = l.source_note_id AND sn.user_id=l.user_id AND sn.book_id=l.source_book_id
+                JOIN books sb ON sb.id = l.source_book_id AND sb.user_id=l.user_id
+                JOIN books tb ON tb.id = l.target_book_id AND tb.user_id=l.user_id
+                LEFT JOIN reading_notes tn ON tn.id = l.target_note_id AND tn.user_id=l.user_id AND tn.book_id=tb.id
+                LEFT JOIN book_chunks c ON c.id = l.target_chunk_id AND c.user_id=l.user_id AND c.book_id=tb.id
+                WHERE l.user_id = :userId AND l.removed_at IS NULL AND (tn.id IS NOT NULL OR c.id IS NOT NULL) AND
                 """ + where + " ORDER BY l.confidence DESC NULLS LAST, l.id LIMIT " + MAX_ITEMS,
                 params, (rs, row) -> {
                     GraphNode source = noteNode(rs.getLong("s_id"), rs.getLong("s_book"), rs.getString("s_title"),

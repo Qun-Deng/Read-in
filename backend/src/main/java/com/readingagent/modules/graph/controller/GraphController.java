@@ -48,6 +48,11 @@ public class GraphController {
         return Result.success(graphQueryService.linksOfNote(noteId));
     }
 
+    @GetMapping("/api/graph/links")
+    public Result<List<GraphQueryService.LinkRow>> between(@RequestParam long first, @RequestParam long second) {
+        return Result.success(graphQueryService.between(first, second));
+    }
+
     @DeleteMapping("/api/graph/links/{linkId}")
     public Result<Void> removeLink(@PathVariable Long linkId) {
         graphQueryService.removeLink(linkId);

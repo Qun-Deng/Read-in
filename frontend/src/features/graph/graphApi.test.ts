@@ -63,7 +63,9 @@ describe('graphApi', () => {
     expect(nodeLocation(node({ type: 'PASSAGE', spineIndex: 4 }))).toEqual(
       { name: 'reader', params: { bookId: 3 }, query: { spine: '4' } })
     expect(nodeLocation(node({ type: 'REFLECTION' }))).toEqual(
-      { name: 'book', params: { bookId: 3 }, query: { tab: 'reflections' } })
+      { name: 'book', params: { bookId: 3 }, query: { tab: 'reflections', reflection: '1' } })
+    expect(nodeLocation(node({ type: 'PASSAGE' }))).toBeNull()
+    expect(nodeLocation(node({ type: 'NOTE' }))).toBeNull()
     expect(nodeLocation(node({ type: 'BOOK' }))).toEqual(
       { name: 'book', params: { bookId: 3 }, query: { tab: 'graph' } })
     expect(nodeLocation(node({ type: 'CONCEPT', bookId: null }))).toBeNull()
