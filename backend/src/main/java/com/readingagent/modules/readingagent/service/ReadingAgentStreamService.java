@@ -10,6 +10,7 @@ import com.readingagent.modules.assistant.agent.CitationFilter;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
+import com.readingagent.modules.assistant.service.AgentSseStream;
 import com.readingagent.modules.assistant.service.AssistantSessionTitleService;
 import com.readingagent.modules.memory.service.MemoryService;
 import com.readingagent.modules.readingagent.context.SpoilerBoundary;
@@ -19,7 +20,6 @@ import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
 import com.readingagent.modules.readingagent.task.TaskRouter;
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.ZoneId;
@@ -27,22 +27,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import reactor.core.Disposable;
 import reactor.core.publisher.BaseSubscriber;
 
 /**
@@ -95,39 +90,14 @@ public class ReadingAgentStreamService {
     }
 
     public SseEmitter start(long userId, ReadingAgentRequest request, ZoneId zone, Runnable onFinished) {
-        var released = new AtomicBoolean();
-        Runnable finishHook = () -> {
-            if (onFinished != null && released.compareAndSet(false, true)) onFinished.run();
-        };
         SseEmitter emitter = new SseEmitter(timeoutMs);
-        Stream stream = new Stream(emitter);
-        emitter.onCompletion(() -> {
-            try {
-                stream.cancel();
-            } finally {
-                finishHook.run();
-            }
-        });
-        emitter.onTimeout(() -> {
-            try {
-                stream.timeout();
-            } finally {
-                finishHook.run();
-            }
-        });
-        emitter.onError(exception -> {
-            try {
-                stream.cancel();
-            } finally {
-                finishHook.run();
-            }
-        });
+        var stream = new AgentSseStream(emitter, "Reading agent", onFinished);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         executor.execute(() -> UserContext.runAs(userId, () -> run(userId, request, zone, stream, deadline)));
         return emitter;
     }
 
-    private void run(long userId, ReadingAgentRequest request, ZoneId zone, Stream stream, long deadline) {
+    private void run(long userId, ReadingAgentRequest request, ZoneId zone, AgentSseStream stream, long deadline) {
         if (stream.cancelled()) return;
         ResolvedScope scope;
         AgentConversationStore.Turn turn;
@@ -161,7 +131,7 @@ public class ReadingAgentStreamService {
         // A disconnect can precede startTurn returning, occur in a blocking decision, or race
         // subscription. A late observer still receives the disconnect exactly once.
         var current = new AtomicReference<ReadingAgentEngine.ExecutionResult>();
-        stream.aborted.thenAccept(error -> {
+        stream.onAbort(error -> {
             if (stream.claimTurn()) failTurn(userId, turn, scope, runId, runStart, current.get(), error);
         });
         AiCallContext.runWith(runContext, () -> {
@@ -286,7 +256,7 @@ public class ReadingAgentStreamService {
             String raw,
             Long runId,
             long runStart,
-            Stream stream) {
+            AgentSseStream stream) {
         CitationFilter.Result filtered;
         try {
             filtered = CitationFilter.apply(raw, allowedEvidence);
@@ -420,107 +390,5 @@ public class ReadingAgentStreamService {
 
     private static long elapsedMs(long startNanos) {
         return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
-    }
-
-    private static final class Stream {
-        private final SseEmitter emitter;
-        private final AtomicBoolean terminal = new AtomicBoolean();
-        private final AtomicBoolean turnClaimed = new AtomicBoolean();
-        private final CompletableFuture<Throwable> aborted = new CompletableFuture<>();
-        private final AtomicReference<Disposable> subscription = new AtomicReference<>();
-
-        Stream(SseEmitter emitter) {
-            this.emitter = emitter;
-        }
-
-        boolean claimTurn() {
-            return turnClaimed.compareAndSet(false, true);
-        }
-
-        void send(String name, Object data) {
-            if (!terminal.get()) {
-                sendRaw(name, data);
-            }
-        }
-
-        void done(ReadingAgentResponseVO response) {
-            if (terminal.compareAndSet(false, true)) {
-                sendRaw("done", response);
-                dispose();
-                emitter.complete();
-            }
-        }
-
-        void fail(Throwable exception) {
-            if (!terminal.compareAndSet(false, true)) {
-                return;
-            }
-            dispose();
-            BusinessException business = map(exception);
-            try {
-                emitter.send(SseEmitter.event().name("error")
-                        .data(Map.of("code", business.getCode(), "message", business.getMessage()),
-                                MediaType.APPLICATION_JSON));
-                emitter.complete();
-            } catch (IOException | IllegalStateException sendFailure) {
-                emitter.completeWithError(sendFailure);
-            }
-        }
-
-        void cancel() {
-            abort(new CancellationException("Client disconnected"));
-        }
-
-        void timeout() {
-            var error = new TimeoutException("Reading agent stream timed out");
-            if (abort(error)) emitter.completeWithError(error);
-        }
-
-        private boolean abort(Throwable error) {
-            if (!terminal.compareAndSet(false, true)) return false;
-            try {
-                aborted.complete(error);
-            } finally {
-                dispose();
-            }
-            return true;
-        }
-
-        boolean cancelled() {
-            return terminal.get();
-        }
-
-        void subscription(Disposable disposable) {
-            subscription.set(disposable);
-            if (terminal.get()) {
-                disposable.dispose();
-            }
-        }
-
-        private void sendRaw(String name, Object data) {
-            try {
-                emitter.send(SseEmitter.event().name(name).data(data, MediaType.APPLICATION_JSON));
-            } catch (IOException | IllegalStateException exception) {
-                cancel();
-            }
-        }
-
-        private void dispose() {
-            Disposable disposable = subscription.getAndSet(null);
-            if (disposable != null && !disposable.isDisposed()) {
-                disposable.dispose();
-            }
-        }
-
-        private static BusinessException map(Throwable exception) {
-            if (exception instanceof BusinessException business) {
-                return business;
-            }
-            if (exception instanceof TimeoutException) {
-                return new BusinessException(504, "Language model request timed out");
-            }
-            log.error("Reading agent stream failed: {}", exception.getClass().getSimpleName());
-            return new BusinessException(500, "Reading agent stream failed");
-        }
     }
 }
