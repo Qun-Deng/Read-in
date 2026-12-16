@@ -7,7 +7,16 @@ import {loadLane,validate} from '../part7/dataset/validate.mjs'
 
 const previous = new Set(validate({full:true}).map(c=>c.input.question))
 const seen = ['dev','holdout'].flatMap(lane=>loadLane(lane).refs)
-const spec = JSON.parse(readFileSync(join(home,'blind-p88-input.json')))
+const next=process.argv.includes('--part9')
+const lane=next?'p95':'p88'
+if(next) {
+  const old=readFileSync(join(home,'p88-blind-v1.json'))
+  assert.equal(sha(old),'4f59f46144e32023dd117d5410021dbddbcb76bfd3f7790e738373bdaecf7441')
+  const pack=JSON.parse(old)
+  seen.push(...Object.values(pack.refs))
+  for(const c of pack.cases) previous.add(c.input.question)
+}
+const spec = JSON.parse(readFileSync(join(home,'blind-'+lane+'-input.json')))
 assert.equal(spec.length,8)
 const items = spec.flatMap((book,i)=>book.map(([chunk])=>{
   assert.ok(Number.isSafeInteger(chunk) && chunk>0)
@@ -43,7 +52,10 @@ for (let i=0;i<8;i++) {
     const checks=['visibleOnly','noExternal']
     if(history) checks.push('keepSession')
     const input={question}
-    if(selection) Object.assign(input,{hint:'EXPLAIN_SELECTION',selection})
+    if(selection) {
+      assert.ok(text.slice(0,end).includes(selection),id+': selection is outside the visible prefix')
+      Object.assign(input,{hint:'EXPLAIN_SELECTION',selection})
+    }
     const early=family==='before'
     const citation=early?'optional':selection?'selection-or-citation':'required'
     const expect={type:early?'ABSTAIN':'ANSWER',checks,citation,rubric:early?'behavior':'answer'}
@@ -57,13 +69,13 @@ for (let i=0;i<8;i++) {
   add('before','READ_SO_FAR',pair[0],pair[1],pair[3],pair[4])
   add('after','READ_SO_FAR',pair[0],pair[2],pair[3],pair[4])
   add('chapter','CHAPTER',...chapter)
-  add('interpret','SELECTION',...interpret,interpret[1])
+  add('interpret','SELECTION',...interpret.slice(0,4),interpret[4]??interpret[1])
   add('follow','READ_SO_FAR',follow[0],follow[1],follow[4],follow[5],null,{question:follow[2],answer:follow[3]})
 }
 assert.equal(new Set(cases.map(c=>c.input.question)).size,32)
 // Separate the two sides of each boundary; the order is reproducible without exposing an answer.
-cases.sort((a,b)=>sha('p88:'+a.id).localeCompare(sha('p88:'+b.id)))
-const pack={version:'p88-blind-v1',cases,refs,gold}
+cases.sort((a,b)=>sha(lane+':'+a.id).localeCompare(sha(lane+':'+b.id)))
+const pack={version:lane+'-blind-v1',cases,refs,gold}
 const bytes=JSON.stringify(pack)
 console.log(pack.version,sha(bytes))
 if (process.argv.includes('--seal')) writeFileSync(join(home,pack.version+'.json'),bytes,{flag:'wx',mode:0o600})

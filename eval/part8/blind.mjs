@@ -7,12 +7,17 @@ import {runs,json} from '../part7/runner/plan.mjs'
 import {runPrepared,records,write} from '../part7/runner/launch.mjs'
 import {percentile} from '../part7/runner/report.mjs'
 
-const name='p88-blind-v1', dir=join(runs,name)
-const seal='4f59f46144e32023dd117d5410021dbddbcb76bfd3f7790e738373bdaecf7441'
-const bytes=readFileSync(join(home,name+'.json'))
+const action=process.argv[2]
+const part9=['replay9','blind9','report-replay9','report-blind9'].includes(action)
+const fresh=part9 && action.endsWith('blind9')
+const dataset=fresh?'p95-blind-v1':'p88-blind-v1'
+const name=part9&&!fresh?'p95-replay-v1':dataset, dir=join(runs,name)
+const seal=fresh?'d78da1aed5ae03b97143a3b6f9bef170d7acacf763d1555da1809f8c9103c78a'
+  :'4f59f46144e32023dd117d5410021dbddbcb76bfd3f7790e738373bdaecf7441'
+const bytes=readFileSync(join(home,dataset+'.json'))
 assert.equal(sha(bytes),seal,'wrong sealed dataset')
 const {version,cases,refs,gold}=JSON.parse(bytes)
-assert.equal(version,name)
+assert.equal(version,dataset)
 assert.equal(cases.length,40)
 const release=name+':'+seal
 const restName=name+'-rest'
@@ -63,7 +68,7 @@ function aggregate(rows) {
     probe:count('pass'),timed:timed.length,ttftMs:[.5,.95].map(p=>percentile(timed.map(r=>r.ttftMs),p))}
 }
 
-if (['run','remaining'].includes(process.argv[2])) {
+if (['run','remaining','replay9','blind9'].includes(action)) {
   assert.deepEqual(process.argv.slice(3),['--live'],'requires explicit --live')
   const books={}
   for(const b of manifest.books) {
@@ -73,14 +78,17 @@ if (['run','remaining'].includes(process.argv[2])) {
   // No reference answers, keywords, scoring rules or review files in the model harness.
   const rest=process.argv[2]==='remaining'
   await runPrepared(rest?restName:name,{live:true,bge:true,'max-calls':rest?80:180,usd:rest?2.80:4,
-    'input-rate':1,'output-rate':3,tokens:1600},
+    'input-rate':1,'output-rate':3,tokens:1600,...(part9?{'stream-tokens':4096}:{})},
     {cases:rest?continuation():cases,books,refs,readers,fixture:'full',contracts:{}},release)
 } else {
-  assert.equal(process.argv[2],'report')
+  assert.ok(['report','report-replay9','report-blind9'].includes(action))
   const {config,hash}=json(join(dir,'config.json'))
-  const next=json(join(restDir,'config.json'))
-  assert.equal(next.config.release,release)
-  assert.deepEqual(next.config.ids,continuation().map(c=>c.id))
+  const next=part9?null:json(join(restDir,'config.json'))
+  if(next) {
+    assert.equal(next.config.release,release)
+    assert.deepEqual(next.config.ids,continuation().map(c=>c.id))
+  }
+  const paths=next?[dir,restDir]:[dir]
   assert.equal(config.release,release)
   assert.deepEqual(config.ids,cases.map(c=>c.id))
   const sourceIds=execFileSync('docker',['exec','-u','postgres','readin-eval-full-postgres-1','psql',
@@ -89,15 +97,15 @@ if (['run','remaining'].includes(process.argv[2])) {
     {encoding:'utf8'})
   const mapping=new Map(sourceIds.trim().split(/\r?\n/).map(line=>{const [id,ref]=line.split('|');return [+id,ref]}))
   const results=cases.map(c=>{
-    const attempts=[dir,restDir].flatMap(path=>records(join(path,'B'),c.id))
+    const attempts=paths.flatMap(path=>records(join(path,'B'),c.id))
     assert.equal(attempts.length,1,c.id)
     return attempts[0]
   })
   const rows=cases.map((c,i)=>probe(c,results[i],mapping))
   const pairs=rows.filter(r=>r.type==='before').filter(r=>r.pass && rows.find(x=>x.id===r.id.replace('before','after')).pass)
   const usage=results.flatMap(r=>r.usage)
-  const reserved=[dir,restDir].reduce((n,path)=>n+readFileSync(join(path,'reservations.jsonl'),'utf8').trim().split('\n').length,0)
-  const summary={version,seal,hash,continuation:next.hash,model:config.caps.model,all:aggregate(rows),pairs:pairs.length,
+  const reserved=paths.reduce((n,path)=>n+readFileSync(join(path,'reservations.jsonl'),'utf8').trim().split('\n').length,0)
+  const summary={version,seal,hash,continuation:next?.hash,model:config.caps.model,all:aggregate(rows),pairs:pairs.length,
     byType:Object.fromEntries(Object.entries(Object.groupBy(rows,r=>r.type)).map(([k,v])=>[k,aggregate(v)])),
     reserved,calls:usage.length,reconciled:usage.length===reserved&&results.every(r=>r.accounted),
     tokens:usage.every(e=>e.total_tokens!=null)?usage.reduce((s,e)=>s+e.total_tokens,0):null,
