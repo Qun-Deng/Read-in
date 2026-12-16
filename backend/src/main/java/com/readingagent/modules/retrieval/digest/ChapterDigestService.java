@@ -33,6 +33,9 @@ public class ChapterDigestService {
     private final ChapterDigestGenerator generator;
     private final int batchMaxChars;
     private final int batchMaxChapters;
+    private final java.util.concurrent.Semaphore warming = new java.util.concurrent.Semaphore(1);
+    @Value("${retrieval.digest.background-warmup:false}")
+    private boolean backgroundWarmup;
 
     public ChapterDigestService(
             JdbcTemplate jdbc,
@@ -77,6 +80,16 @@ public class ChapterDigestService {
             Long bookId,
             Integer maxSpineIndex,
             boolean excludeNonBodyWhenBounded) {
+        return resolve(userId, bookId, maxSpineIndex, excludeNonBodyWhenBounded, false);
+    }
+
+    /** Interactive outlines only consume cached or locally extracted text. */
+    public List<ChapterDigestVO> onlineOutline(long userId, Long bookId, Integer maxSpineIndex, boolean bodyOnly) {
+        return resolve(userId, bookId, maxSpineIndex, bodyOnly, true);
+    }
+
+    private List<ChapterDigestVO> resolve(long userId, Long bookId, Integer maxSpineIndex,
+                                          boolean excludeNonBodyWhenBounded, boolean online) {
         if (bookId == null || bookId <= 0) {
             throw new BusinessException(404, "书籍不存在");
         }
@@ -110,32 +123,56 @@ public class ChapterDigestService {
             }
         }
 
-        if (!toGenerate.isEmpty()) {
-            List<ChapterDigestVO> newlyGenerated = new ArrayList<>(toGenerate.size());
-            for (List<ChapterSource> batch : partitionBatches(toGenerate)) {
-                Map<Integer, GeneratedDigest> generated = generator.generateBatch(bookTitle, batch);
-                for (ChapterSource chapter : batch) {
-                    GeneratedDigest digest = generated == null ? null : generated.get(chapter.spineIndex());
-                    if (digest == null || digest.summary() == null || digest.summary().isBlank()) {
-                        digest = SpringAiChapterDigestGenerator.deterministicDigest(chapter);
-                    }
-                    ChapterDigestVO vo = new ChapterDigestVO(
-                            bookId,
-                            chapter.spineIndex(),
-                            chapter.chapterTitle(),
-                            chapter.sectionRole(),
-                            contentHashes.get(chapter.spineIndex()),
-                            digest.summary().strip(),
-                            digest.keyEntities() == null ? List.of() : List.copyOf(digest.keyEntities()),
-                            chapter.charCount());
-                    newlyGenerated.add(vo);
-                    resolved.put(chapter.spineIndex(), vo);
-                }
+        if (online && !toGenerate.isEmpty()) {
+            for (var chapter : toGenerate) {
+                var local = SpringAiChapterDigestGenerator.deterministicDigest(chapter);
+                resolved.put(chapter.spineIndex(), new ChapterDigestVO(bookId, chapter.spineIndex(),
+                        chapter.chapterTitle(), chapter.sectionRole(), contentHashes.get(chapter.spineIndex()),
+                        local.summary(), local.keyEntities(), chapter.charCount()));
             }
-            repository.upsertAll(userId, bookId, newlyGenerated);
+            // No queue of full books, no implicit paid warmup and no inherited interactive turn.
+            if (backgroundWarmup && warming.tryAcquire()) {
+                var batch = partitionBatches(toGenerate).getFirst();
+                Thread.startVirtualThread(() -> {
+                    try {
+                        UserContext.runAs(userId, () -> generate(userId, bookId, bookTitle, batch, contentHashes));
+                    } finally {
+                        warming.release();
+                    }
+                });
+            }
+        } else if (!toGenerate.isEmpty()) {
+            for (var digest : generate(userId, bookId, bookTitle, toGenerate, contentHashes)) {
+                resolved.put(digest.spineIndex(), digest);
+            }
         }
-
         return List.copyOf(resolved.values());
+    }
+
+    private List<ChapterDigestVO> generate(long userId, Long bookId, String bookTitle,
+                                            List<ChapterSource> toGenerate, Map<Integer, String> contentHashes) {
+        List<ChapterDigestVO> newlyGenerated = new ArrayList<>(toGenerate.size());
+        for (List<ChapterSource> batch : partitionBatches(toGenerate)) {
+            Map<Integer, GeneratedDigest> generated = generator.generateBatch(bookTitle, batch);
+            for (ChapterSource chapter : batch) {
+                GeneratedDigest digest = generated == null ? null : generated.get(chapter.spineIndex());
+                if (digest == null || digest.summary() == null || digest.summary().isBlank()) {
+                    digest = SpringAiChapterDigestGenerator.deterministicDigest(chapter);
+                }
+                ChapterDigestVO vo = new ChapterDigestVO(
+                        bookId,
+                        chapter.spineIndex(),
+                        chapter.chapterTitle(),
+                        chapter.sectionRole(),
+                        contentHashes.get(chapter.spineIndex()),
+                        digest.summary().strip(),
+                        digest.keyEntities() == null ? List.of() : List.copyOf(digest.keyEntities()),
+                        chapter.charCount());
+                newlyGenerated.add(vo);
+            }
+        }
+        repository.upsertAll(userId, bookId, newlyGenerated);
+        return newlyGenerated;
     }
 
     List<List<ChapterSource>> partitionBatches(List<ChapterSource> chapters) {

@@ -11,6 +11,7 @@ final class RunBudget {
     private final long deadline;
     private int remainingTools;
     private int remainingChat;
+    private boolean recovered;
 
     RunBudget(Task task, int decisions, int tools, BooleanSupplier cancelled, long deadline) {
         this.cancelled = cancelled;
@@ -46,7 +47,13 @@ final class RunBudget {
     }
 
     boolean canRecoverAnswer() {
-        return remainingChat > 0 && remainingNanos() > 5_000_000_000L;
+        return !recovered && remainingNanos() > 5_000_000_000L;
+    }
+
+    synchronized boolean reserveRecovery() {
+        if (!canRecoverAnswer()) return false;
+        recovered = true;
+        return true;
     }
 
     // An identity check renders a verified quote directly, without a separate generation.

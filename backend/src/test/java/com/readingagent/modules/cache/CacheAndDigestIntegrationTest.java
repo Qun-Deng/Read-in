@@ -212,6 +212,9 @@ class CacheAndDigestIntegrationTest {
         });
 
         // 1. Spoiler-safe up to spine 2: excludes FRONT_MATTER spine 1 and unread spine 3
+        var online = chapterDigestService.onlineOutline(userId, bookId, 2, true);
+        assertThat(online).extracting(ChapterDigestVO::spineIndex).containsExactly(2);
+        verify(digestGenerator, never()).generateBatch(anyString(), anyList());
         List<ChapterDigestVO> upTo2 = chapterDigestService.listOrGenerateUpToSpine(bookId, 2);
         assertThat(upTo2).hasSize(1);
         assertThat(upTo2.getFirst().spineIndex()).isEqualTo(2);
@@ -223,6 +226,7 @@ class CacheAndDigestIntegrationTest {
         clearInvocations(digestGenerator);
         List<ChapterDigestVO> cachedUpTo2 = chapterDigestService.listOrGenerateUpToSpine(bookId, 2);
         assertThat(cachedUpTo2).isEqualTo(upTo2);
+        assertThat(chapterDigestService.onlineOutline(userId, bookId, 2, true)).isEqualTo(upTo2);
         verify(digestGenerator, never()).generateBatch(anyString(), anyList());
 
         // 3. Advancing to spine 3 generates ONLY spine 3

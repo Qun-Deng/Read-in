@@ -85,6 +85,7 @@ public class AiGatewayService {
             ModelEndpoint endpoint = attempts.get(i);
             boolean fallbackUsed = i > 0;
             Prompt effective = adaptPromptForEndpoint(endpoint, prompt, false, properties.isStreamUsageEnabled());
+            if (ctx.allowance() != null) ctx.allowance().reserve(effective, endpoint.model(), pricingCatalog);
             long startedAt = System.nanoTime();
             try {
                 ChatResponse response = resilienceGuard != null
@@ -144,6 +145,7 @@ public class AiGatewayService {
         Prompt effective = adaptPromptForEndpoint(endpoint, originalPrompt, true, properties.isStreamUsageEnabled());
 
         return Flux.defer(() -> {
+            if (ctx.allowance() != null) ctx.allowance().reserve(effective, endpoint.model(), pricingCatalog);
             long startedAt = System.nanoTime();
             AtomicReference<Long> firstTokenMs = new AtomicReference<>();
             AtomicReference<Usage> lastUsage = new AtomicReference<>();

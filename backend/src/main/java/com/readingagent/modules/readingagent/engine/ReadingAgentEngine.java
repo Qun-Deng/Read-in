@@ -111,6 +111,12 @@ public class ReadingAgentEngine {
     private final Optional<MemoryService> memoryService;
     private final int maxDecisionRounds;
     private final int maxToolCalls;
+    @Value("${readingagent.turn.max-calls:6}")
+    private int turnCalls = 6;
+    @Value("${readingagent.turn.estimated-tokens:96000}")
+    private long turnTokens = 96000;
+    @Value("${readingagent.turn.estimated-usd:0}")
+    private java.math.BigDecimal turnUsd = java.math.BigDecimal.ZERO;
 
     private final TaskRouter router;
     private final EntityRecall entityRecall;
@@ -259,6 +265,8 @@ public class ReadingAgentEngine {
         RunBudget budget = new RunBudget(task, maxDecisionRounds, maxToolCalls, cancelled, deadline);
         budget.checkActive();
         RunState run = new RunState(scope, task, budget, listener);
+        var context = AiCallContext.current().withTaskKind(task.name()).withAllowance(
+                new com.readingagent.modules.ai.gateway.TurnAllowance(budget::checkActive, turnCalls, turnTokens, turnUsd));
         if (scope.chapterOnly() && scope.hasNoVerifiedText()) {
             run.step(NODE_RESOLVE_SCOPE, "当前章节位置未核实", 0);
             var envelope = contextAssembler.assemble(scope, request.question(), request.intentHint(),
@@ -266,7 +274,7 @@ public class ReadingAgentEngine {
             return result(run, envelope, Flux.just("暂时无法定位本章已读部分，请选中一段原文再问我。"));
         }
         if (task == Task.LINKED_READING) {
-            return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()), () -> {
+            return AiCallContext.callWith(context, () -> {
                 var tools = toolBinder.bindMap(scope.level());
                 if (!tools.containsKey("search_passages") || request.readingLink().useHighlights()
                         && !tools.containsKey(ReaderKnowledgeTools.SEARCH_NOTES)) {
@@ -283,7 +291,7 @@ public class ReadingAgentEngine {
             });
         }
         if (task == Task.RESUME_READING) {
-            return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()),
+            return AiCallContext.callWith(context,
                     () -> executeRecap(run, request));
         }
         if (task == Task.HISTORY_UNAVAILABLE) {
@@ -299,7 +307,7 @@ public class ReadingAgentEngine {
         }
         ChatModel model = chatModel
                 .orElseThrow(() -> new BusinessException(503, "Language model is not configured"));
-        return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()), () -> switch (task) {
+        return AiCallContext.callWith(context, () -> switch (task) {
             case CROSS_BOOK_COMPARE -> executeComparison(run, effective, model, questionId, reply);
             case LEGACY -> executeLegacy(run, sessionId, request, visibleHistory, model);
             case ENTITY_RECALL, EXPLAIN_SELECTION -> executeReadingTask(run, request, decision.subject(), model);
@@ -388,26 +396,8 @@ public class ReadingAgentEngine {
                 "结合选句和已核实的邻近原文回应具体问题。区分字面意思和推断，不猜测全章作用或后续内容。"));
     }
 
-    // No model planning or embedding call: use only the indexed prefix ending at the selected text.
     private void registerSelectionContext(RunState run) {
-        var scope = run.scope;
-        if (scope.hasNoVerifiedText() || scope.visibleChars() == null || scope.selection() == null) return;
-        var quote = scope.selection().quote();
-        if (quote == null || quote.isBlank()) return;
-        jdbc.query("""
-                SELECT c.id, c.chapter_title, c.content FROM book_chunks c
-                JOIN parse_jobs j ON j.user_id=c.user_id AND j.book_id=c.book_id
-                WHERE c.user_id=? AND c.book_id=? AND c.chunk_index=? AND c.section_role='BODY'
-                  AND c.anchor_json ->> 'spineIndex'=CAST(? AS text)
-                  AND j.status='READY' AND c.embedding_model=j.embedding_model
-                """, (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
-            String text = rs.getString("content");
-            String prefix = text.substring(0, Math.min(text.length(), scope.visibleChars()));
-            if (prefix.stripTrailing().endsWith(quote.strip())) {
-                run.registry.registerPassage(rs.getLong("id"), scope.bookId(), scope.bookTitle(),
-                        rs.getString("chapter_title"), prefix, scope.spineIndex(), scope.maxChunkIndex(), "BODY");
-            }
-        }, scope.userId(), scope.bookId(), scope.maxChunkIndex(), scope.spineIndex());
+        SelectionEvidence.register(jdbc, run.scope, run.registry);
     }
 
     private ExecutionResult executeLegacy(RunState run, long sessionId, ReadingAgentRequest request,
@@ -449,6 +439,7 @@ public class ReadingAgentEngine {
         loopMessages.add(new UserMessage(buildDecisionUserPrompt(scope, request, history, memory)));
 
         ToolCallingChatOptions decisionOptions = ToolCallingChatOptions.builder()
+                .maxTokens(2048)
                 .toolCallbacks(activeTools)
                 .toolContext(toolContextMap)
                 .internalToolExecutionEnabled(false)
@@ -480,7 +471,7 @@ public class ReadingAgentEngine {
             AssistantMessage assistantMsg = response.getResult().getOutput();
             List<ToolCall> requestedCalls = assistantMsg.getToolCalls();
             if (!response.hasToolCalls() || requestedCalls == null || requestedCalls.isEmpty()) {
-                directAnswer = assistantMsg.getText();
+                if (!AnswerGeneration.truncated(AnswerGeneration.reason(response))) directAnswer = assistantMsg.getText();
                 break;
             }
 
@@ -569,31 +560,22 @@ public class ReadingAgentEngine {
     private static Flux<String> streamAnswer(RunState run, ChatModel model, PromptEnvelope envelope, String instruction) {
         String system = envelope.staticPrefixSystemPrompt() + (instruction.isEmpty() ? "" : "\n" + instruction);
         AiCallContext.Snapshot answerContext = AiCallContext.current().withTaskAndPhase(run.task.name(), AiPhase.ANSWER);
-        var prompt = new Prompt(List.of(new SystemMessage(system), new UserMessage(envelope.dynamicUserPrompt())));
-        var tokens = generate(run, model, prompt, answerContext);
-        // Never replay planning, proposals, partial text or a failed transport. Spend only an unused chat slot.
-        if (run.task != Task.LEGACY || !run.registry.actions().isEmpty() || !run.budget.canRecoverAnswer()) {
+        var prompt = AnswerGeneration.prompt(run.task, system, envelope, false);
+        run.budget.reserveChat();
+        var tokens = generate(model, prompt, answerContext);
+        // Only an empty generation may use the one recovery slot. No replay of tools, actions or partial streams.
+        if (!run.registry.actions().isEmpty() || !run.budget.canRecoverAnswer()) {
             return tokens;
         }
         return tokens.switchIfEmpty(Flux.defer(() -> {
-            if (!run.budget.canRecoverAnswer()) return Flux.empty();
-            var shortPrompt = new Prompt(List.of(new SystemMessage(system + "\n请直接给出最短有依据的答案，不展开推理。"),
-                    new UserMessage(envelope.dynamicUserPrompt())));
-            return UserContext.callAs(run.scope.userId(), () -> generate(run, model, shortPrompt, answerContext));
+            if (!run.budget.reserveRecovery()) return Flux.empty();
+            var shortPrompt = AnswerGeneration.prompt(run.task, system, envelope, true);
+            return UserContext.callAs(run.scope.userId(), () -> generate(model, shortPrompt, answerContext));
         }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()));
     }
 
-    private static Flux<String> generate(RunState run, ChatModel model, Prompt prompt, AiCallContext.Snapshot context) {
-        run.budget.reserveChat();
-        return AiCallContext.callWith(context, () -> model.stream(prompt))
-                .mapNotNull(chatResponse -> {
-                    if (chatResponse.getResult() == null || chatResponse.getResult().getOutput() == null) {
-                        return null;
-                    }
-                    return chatResponse.getResult().getOutput().getText();
-                })
-                .filter(text -> !text.isEmpty())
-                .skipWhile(String::isBlank);
+    private static Flux<String> generate(ChatModel model, Prompt prompt, AiCallContext.Snapshot context) {
+        return AnswerGeneration.visible(AiCallContext.callWith(context, () -> model.stream(prompt)));
     }
 
     private static ExecutionResult result(RunState run, PromptEnvelope envelope, Flux<String> stream) {

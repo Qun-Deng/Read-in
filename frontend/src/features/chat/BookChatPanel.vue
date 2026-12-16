@@ -609,7 +609,7 @@ async function runStream(request: ReadingAgentRequest, retrying = false): Promis
     window.clearTimeout(timer)
     publish()
     streamNote.value = ''
-    attemptEnded.value = cause instanceof ApiError && cause.code === 410
+    attemptEnded.value = cause instanceof ApiError && [410, 422].includes(cause.code)
     streamError.value = controller.signal.aborted ? '已停止生成' : streamMessage(cause)
   } finally {
     waitingForRetry.value = false

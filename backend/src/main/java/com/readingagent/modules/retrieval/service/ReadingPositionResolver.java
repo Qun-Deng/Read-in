@@ -53,21 +53,26 @@ public class ReadingPositionResolver {
         Integer cap = query.explicitMaxChunkIndex();
         String anchor = query.anchorExcerpt();
         if (anchor != null) {
-            // Match the end of the visible prefix, never a later duplicate. Preserve raw offsets
-            // even when EPUB whitespace differs from the text in the index.
+            // A repeated footer can match several chunks. Prefer a full matching anchor;
+            // equal matches keep the earliest position and the client cap can only narrow it.
             String compact = WHITESPACE.matcher(anchor).replaceAll("");
             if (compact.length() >= MIN_ANCHOR_CHARS) {
-                String tail = compact.substring(Math.max(0, compact.length() - BOUNDARY_PROBE_CHARS));
-                var end = Pattern.compile(tail.codePoints().mapToObj(Character::toString)
-                        .map(Pattern::quote).collect(java.util.stream.Collectors.joining("\\s*")));
-                for (var row : positions(userId, query.bookId(), spine)) {
-                    var match = end.matcher(row.content());
-                    if (match.find()) {
-                        if (cap != null && cap < row.chunkIndex()) {
-                            return new GuardedPosition(spine, cap < 0 ? null : cap, null);
+                var rows = positions(userId, query.bookId(), spine);
+                int length = compact.codePointCount(0, compact.length());
+                for (int size : new int[]{Math.min(length, 96), BOUNDARY_PROBE_CHARS}) {
+                    String tail = compact.substring(compact.offsetByCodePoints(0, length - size));
+                    var end = Pattern.compile(tail.codePoints().mapToObj(Character::toString)
+                            .map(Pattern::quote).collect(java.util.stream.Collectors.joining("\\s*+")));
+                    for (var row : rows) {
+                        var match = end.matcher(row.content());
+                        if (match.find()) {
+                            if (cap != null && cap < row.chunkIndex()) {
+                                return new GuardedPosition(spine, cap < 0 ? null : cap, null);
+                            }
+                            return new GuardedPosition(spine, row.chunkIndex(), match.end());
                         }
-                        return new GuardedPosition(spine, row.chunkIndex(), match.end());
                     }
+                    if (size <= BOUNDARY_PROBE_CHARS) break;
                 }
             }
         }

@@ -117,8 +117,8 @@ class ScopeAwareToolBinderAndSecurityTest {
         verify(rag, never()).retrieveChapterForLongContext(anyLong(), eq(9), anyInt(), anyInt());
 
         // Only completed spines can supply whole-chapter digests.
-        when(digestService.listOrGenerateUpToSpine(42L, 10L, 2, true)).thenReturn(List.of());
+        when(digestService.onlineOutline(42L, 10L, 2, true)).thenReturn(List.of());
         tools.getBookOutline(999L, ctx);
-        verify(digestService).listOrGenerateUpToSpine(42L, 10L, 2, true);
+        verify(digestService).onlineOutline(42L, 10L, 2, true);
     }
 }

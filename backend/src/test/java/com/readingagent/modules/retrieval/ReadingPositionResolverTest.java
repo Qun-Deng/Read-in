@@ -47,6 +47,17 @@ class ReadingPositionResolverTest {
     }
 
     @Test
+    void resolvesRepeatedTailByLongerAnchorButNeverExceedsTheCap() {
+        String repeated = "相同的页尾文字".repeat(4);
+        when(chunkMapper.findSpineChunksForPosition(1L, 10L, 2)).thenReturn(List.of(
+                new SpineChunkPositionRow(5, "甲" + repeated), new SpineChunkPositionRow(6, "乙" + repeated + "未读")));
+        assertThat(resolver.resolveGuarded(1L, new ReadingPositionQuery(10L, null, 2, "乙" + repeated)))
+                .isEqualTo(new ReadingPositionResolver.GuardedPosition(2, 6, repeated.length() + 1));
+        assertThat(resolver.resolveGuarded(1L, new ReadingPositionQuery(10L, 5, 2, "乙" + repeated)).chunk())
+                .isEqualTo(5);
+    }
+
+    @Test
     void unknownPositionOrClientCapAloneCannotAuthorizeText() {
         assertThat(resolver.resolveGuarded(1L, new ReadingPositionQuery(10L, 42, null, null)).chunk()).isNull();
         verifyNoInteractions(chunkMapper);

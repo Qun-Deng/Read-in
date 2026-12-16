@@ -16,7 +16,16 @@ public final class AiCallContext {
             Long sessionId,
             UUID requestId,
             String taskKind,
-            AiPhase phase) {
+            AiPhase phase,
+            TurnAllowance allowance) {
+
+        public Snapshot(Long runId, Long sessionId, UUID requestId, String taskKind, AiPhase phase) {
+            this(runId, sessionId, requestId, taskKind, phase, null);
+        }
+
+        public Snapshot withAllowance(TurnAllowance value) {
+            return new Snapshot(runId, sessionId, requestId, taskKind, phase, value);
+        }
 
         public Snapshot {
             taskKind = (taskKind == null || taskKind.isBlank()) ? DEFAULT_TASK_KIND : taskKind.trim();
@@ -28,19 +37,19 @@ public final class AiCallContext {
         }
 
         public Snapshot withRun(Long newRunId, Long newSessionId, UUID newRequestId) {
-            return new Snapshot(newRunId, newSessionId, newRequestId, taskKind, phase);
+            return new Snapshot(newRunId, newSessionId, newRequestId, taskKind, phase, allowance);
         }
 
         public Snapshot withTaskKind(String newTaskKind) {
-            return new Snapshot(runId, sessionId, requestId, newTaskKind, phase);
+            return new Snapshot(runId, sessionId, requestId, newTaskKind, phase, allowance);
         }
 
         public Snapshot withPhase(AiPhase newPhase) {
-            return new Snapshot(runId, sessionId, requestId, taskKind, newPhase);
+            return new Snapshot(runId, sessionId, requestId, taskKind, newPhase, allowance);
         }
 
         public Snapshot withTaskAndPhase(String newTaskKind, AiPhase newPhase) {
-            return new Snapshot(runId, sessionId, requestId, newTaskKind, newPhase);
+            return new Snapshot(runId, sessionId, requestId, newTaskKind, newPhase, allowance);
         }
     }
 

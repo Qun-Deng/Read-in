@@ -458,6 +458,31 @@ class ReadingAgentStreamIntegrationTest {
     }
 
     @Test
+    void resolvesSelectionInMiddleOfPageAndKeepsUnreadSuffixOutOfTheAnswerPrompt() throws Exception {
+        var login = registerReader();
+        long user = login.path("userId").asLong();
+        long book = seedBook(user, "选文");
+        String visible = "城东有一座小院。院里种着梅树，每年冬天都会开花。";
+        seedChunk(user, book, 0, 1, "第一章", "BODY", visible + "不能进入模型的未读标记");
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(inv -> {
+            String prompt = inv.<Prompt>getArgument(0).getUserMessage().getText();
+            assertThat(prompt).contains("院里种着梅树", "C1").doesNotContain("未读标记");
+            return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("梅树是院中的植物。[C1]")))));
+        });
+        for (boolean fromReader : List.of(true, false)) {
+            var selection = new HashMap<String, String>();
+            selection.put("quote", "梅树");
+            if (fromReader) selection.put("beforeContext", "城东有一座小院。院里种着");
+            var scope = Map.of("level", "SELECTION", "bookId", book, "spineIndex", 1,
+                    "pageAnchorExcerpt", fromReader ? "城东有一座小院。院里种着梅树" : visible,
+                    "selection", selection);
+            var result = performSse(login.path("token").asText(), Map.of("requestId", UUID.randomUUID(),
+                    "scope", scope, "question", "解释这句话", "intentHint", "EXPLAIN_SELECTION"));
+            assertThat(result).contains("event:done", "[C1]").doesNotContain("未读标记");
+        }
+    }
+
+    @Test
     void chapterUsesContiguousTitleWithinSpineAndRejectsPriorChapterFallback() throws Exception {
         var login = registerReader();
         long user = login.path("userId").asLong();

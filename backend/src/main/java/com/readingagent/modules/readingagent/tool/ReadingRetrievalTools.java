@@ -196,7 +196,7 @@ public class ReadingRetrievalTools {
 
         return UserContext.callAs(scope.userId(), () -> {
             try {
-                List<ChapterDigestVO> digests = chapterDigestService.listOrGenerateUpToSpine(
+                List<ChapterDigestVO> digests = chapterDigestService.onlineOutline(
                         scope.userId(), effectiveBookId, scope.effectiveMaxSpine(), scope.spoilerGuard());
                 if (digests.isEmpty()) {
                     return "No indexed chapters available for this book yet.";
