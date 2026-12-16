@@ -24,6 +24,8 @@ node eval/part7/runner/cli.mjs run flow-01 --ids cross-18,cross-19,permission-07
 
 ## 隔离与数据流
 
+Part 10 的 `--feature multi-stage --bge` 实验使用 PGroonga 与向量混合的至多 20 个直接候选，在可见范围内做词项覆盖重排。A 为固定基线，B 为新策略，不能与 `--ablate` 同用。生产开关为 `retrieval.multi-stage`，默认关闭。该策略只返回重排的直接命中，不将邻接片段混入 Top-5。详见 [Part 10 实验](../../results/part10-live-v1.md)。
+
 1. Node 校验版本锁和私有映射。按实际 epub.js CFI 找出页锚，按明确题目位置裁掉尾文，调用真实 ReadingPositionResolver 确认上界。丢失或不一致时 BLOCKED，不回退成整本。只使用清单标识查书，不猜主键。题目期望、禁用词、组别、金标不注入回答请求。
 2. 每个臂从评测卷里的 part7.dump 恢复一次性 PostgreSQL 库（p7_run_ 加随机后缀）。不依赖正式应用和正式卷，不用 CREATE DATABASE TEMPLATE 复制 PGroonga 辅助文件。启动随机回环端口的 Spring 测试服务，真实登录；关闭后台服务、自动重试、MCP、额外模型路由和真实向量服务。每题清理本次会话、业务写入、账本和记忆等变动，恢复基线。删除来源在回滚事务里验证。结束时只删除本次临时库。
 3. 检索用生产 MyBatis 的 candidates/matches 排名片段与实际 RagRetrievalService 交叉核验。记录邻块展开前及展开后列表，邻块不参与直接命中。当前语料是 lexical-only；不声称测过向量或融合检索。

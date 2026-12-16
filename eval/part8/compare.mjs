@@ -9,6 +9,8 @@ import {files,percentile} from '../part7/runner/report.mjs'
 
 const cases=new Map(validate({full:true}).map(c=>[c.id,c]))
 const part9=process.argv.includes('--part9')
+const part10=process.argv.includes('--part10')
+assert.ok(!(part9&&part10))
 const fingerprints={}
 const tally=xs=>Object.fromEntries(Object.entries(Object.groupBy(xs,x=>x)).map(([k,v])=>[k,v.length]))
 const lines=path=>readFileSync(path,'utf8').trim().split(/\r?\n/).map(JSON.parse)
@@ -28,10 +30,12 @@ function load(name,streamLimit=1600) {
   assert.equal(config.release,release.version)
   assert.equal(config.mode,'live')
   assert.equal(config.index,'bge-f03589c')
-  assert.equal(config.caps.tokens,1600)
+  assert.equal(config.caps.tokens,name.startsWith('p10-compare-')?3200:1600)
   assert.equal(config.caps.streamTokens??1600,streamLimit)
   assert.equal(config.caps.model,'deepseek-flash')
-  assert.deepEqual(config.arms,{B:['explain-selection','cross-book-compare','direct-stats','entity-recall']})
+  assert.deepEqual(config.arms,{B:name.startsWith('p10-')
+    ?['entity-recall','explain-selection','cross-book-compare','direct-stats','multi-stage']
+    :['explain-selection','cross-book-compare','direct-stats','entity-recall']})
   const reservations=lines(join(dir,'reservations.jsonl'))
   const generations=name.startsWith('p76-') ? [] : lines(join(dir,'generation.jsonl'))
   assert.ok(reservations.length<=config.caps.calls && sum(reservations,r=>r.usd)<=config.caps.usd)
@@ -80,21 +84,22 @@ function summarize(rows) {
 }
 
 const p88=['p88-public','p88-public-rest','p88-holdout']
-const before=(part9?p88:['p76-public','p76-holdout','p76-holdout-rest']).flatMap(n=>load(n))
-const current=part9?['p95-public','p95-holdout'].flatMap(n=>load(n,4096)):p88.flatMap(n=>load(n))
+const p95=['p95-public','p95-holdout']
+const before=part10?p95.flatMap(n=>load(n,4096)):(part9?p88:['p76-public','p76-holdout','p76-holdout-rest']).flatMap(n=>load(n))
+const current=part10?['p10-public','p10-holdout'].flatMap(n=>load(n,4096)):part9?p95.flatMap(n=>load(n,4096)):p88.flatMap(n=>load(n))
 for(const rows of [before,current]) assert.deepEqual(ids(rows),[...cases.keys()].sort())
 const prior=new Map(before.map(r=>[r.id,r]))
 const paired=current.filter(r=>[prior.get(r.id),r].every(t=>t.status==='DONE' && t.ttftMs!=null && t.calls>0))
 const changed=current.filter(r=>r.status!==prior.get(r.id).status)
 const screens=current.filter(r=>r.judge && prior.get(r.id).judge)
 const budgetTests=['entity-04','entity-08','explain-02','explain-07','explain-13','explain-18','spoiler-26']
-const budgets=part9?undefined:[1600,3200,4096].map(limit=>{
+const budgets=part9||part10?undefined:[1600,3200,4096].map(limit=>{
   const rows=limit===1600?current.filter(r=>budgetTests.includes(r.id)):load('p88-budget-'+limit,limit)
   assert.deepEqual(ids(rows),budgetTests)
   const {n,states,ttftMs,elapsedMs,ledgerCalls,tokens,knownUsd}=summarize(rows)
   return {limit,n,states,ttftMs,elapsedMs,ledgerCalls,tokens,knownUsd}
 })
-const blind=json(join(runs,'p88-blind-v1','diagnostics.json')).summary
+const blind=json(join(runs,part10?'p95-blind-v1':'p88-blind-v1','diagnostics.json')).summary
 const result={
   release:release.version,fingerprints,baseline:summarize(before),regression:summarize(current),
   paired:{n:paired.length,previous:quantiles(paired.map(r=>prior.get(r.id).ttftMs)),current:quantiles(paired.map(r=>r.ttftMs)),
@@ -166,5 +171,99 @@ if (part9) {
   result.totalIncludingReruns={n:result.total.n+focus.length+final.length,calls:result.total.calls+reruns.ledgerCalls,
     tokens:result.total.tokens+reruns.tokens,knownUsd:+(result.total.knownUsd+reruns.knownUsd).toFixed(8)}
   assert.equal(sum(Object.values(result.budgetByLane),v=>v.calls),result.totalIncludingReruns.calls)
+}
+if (part10) {
+  const counts=rows=>({
+    n:rows.length,hit:sum(rows,r=>r.retrieval.hit)/rows.length,
+    full:rows.filter(r=>r.retrieval.recall===1).length,
+    recall:sum(rows,r=>r.retrieval.recall)/rows.length,mrr:sum(rows,r=>r.retrieval.rr)/rows.length
+  })
+  const ab=json(join(runs,'p10-rank-public','report.json'))
+  assert.equal(ab.config.feature,'multi-stage')
+  const scores=rows=>counts(rows.filter(r=>r.retrieval))
+  result.retrieval={control:counts(ab.rows.filter(r=>r.arm==='A')),treatment:counts(ab.rows.filter(r=>r.arm==='B')),
+    previous:scores(before),current:scores(current)}
+  assert.equal(result.retrieval.current.n,40)
+  const facts=current.filter(r=>r.raw.trace?.some(s=>s.node?.startsWith('fact:')))
+  result.factTrace=tally(facts.flatMap(r=>r.raw.trace.map(t=>t.node).filter(n=>n?.startsWith('fact:'))))
+  // Compare registered, hydrated and cited positions after the turn. Never pass target IDs to the answer model.
+  const funnel=current.filter(r=>r.status==='DONE' && Array.isArray(r.raw.evidence) && cases.get(r.id).expect.evidence?.length)
+    .map(r=>{
+      const primary=new Set(cases.get(r.id).expect.evidence)
+      const matches=r.raw.evidence.filter(e=>e.type==='PASSAGE'&&e.allowed&&primary.has(e.bookId+':'+e.chunk))
+      const visible=matches.filter(e=>e.hydrated)
+      return {family:r.id.split('-')[0],candidate:matches.length>0,hydrated:visible.length>0,
+        cited:visible.some(e=>r.raw.citations.some(c=>c.label===e.label))}
+    })
+  const stages=rows=>({n:rows.length,candidate:rows.filter(r=>r.candidate).length,
+    hydrated:rows.filter(r=>r.hydrated).length,cited:rows.filter(r=>r.cited).length})
+  result.stages={all:stages(funnel),...Object.fromEntries(Object.entries(Object.groupBy(funnel,r=>r.family))
+    .map(([family,rows])=>[family,stages(rows)]))}
+  result.slow=tally(current.filter(r=>r.ttftMs>12000).map(r=>r.id.split('-')[0]))
+  const lanes=['public','holdout','replay-v1','blind-v1']
+  const spend=lanes.map(lane=>{
+    const dir=join(runs,'p10-'+lane)
+    const meta=json(join(dir,'config.json'))
+    const reservations=lines(join(dir,'reservations.jsonl'))
+    const maxCalls=lane==='public'?660:180, maxUsd=lane==='public'?14:4
+    const reservedUsd=sum(reservations,r=>r.usd)
+    assert.ok(reservations.length<=maxCalls && reservedUsd<=maxUsd)
+    if(lane.endsWith('-v1')){
+      const {summary}=json(join(dir,'diagnostics.json'))
+      assert.equal(meta.hash,summary.hash)
+      assert.equal(summary.model,'deepseek-flash')
+      assert.equal(summary.all.n,40)
+      assert.equal(summary.calls,reservations.length)
+      assert.ok(meta.config.arms.B.includes('multi-stage'))
+      result[lane.startsWith('replay')?'replay':'fresh']=summary
+    }
+    return {lane,calls:reservations.length,maxCalls,maxUsd,reservedUsd:+reservedUsd.toFixed(8)}
+  })
+  assert.equal(result.replay.seal,blind.seal)
+  assert.notEqual(result.fresh.seal,blind.seal)
+  result.spend=spend
+  const sets=[result.regression,result.replay,result.fresh]
+  result.total={n:300,calls:sum(spend,s=>s.calls),tokens:sum(sets,s=>s.tokens),
+    knownUsd:+sum(sets,s=>s.knownUsd).toFixed(8)}
+  assert.equal(result.total.calls,sum(sets,s=>s.calls??s.ledgerCalls))
+  const retries=['compare-public','compare-holdout','preferences','risk']
+  const retested=retries.flatMap(suffix=>{
+    const name='p10-'+suffix
+    const rows=load(name,4096)
+    const lane=spend.find(s=>s.lane===(suffix==='risk'||suffix.endsWith('holdout')?'holdout':'public'))
+    const charges=lines(join(runs,name,'reservations.jsonl'))
+    lane.calls+=charges.length
+    lane.reservedUsd=+(lane.reservedUsd+sum(charges,c=>c.usd)).toFixed(8)
+    assert.ok(lane.calls<=lane.maxCalls && lane.reservedUsd<=lane.maxUsd)
+    return rows
+  })
+  const subset=current.filter(r=>/^cross-(0[1-9]|1[0-5])$|^memory-(0[1-9]|1[0-3])$|^spoiler-(3[3-9]|40)$/.test(r.id))
+  assert.equal(subset.length,36)
+  assert.deepEqual(ids(retested),ids(subset))
+  const diagnostic=rows=>{
+    const cross=rows.filter(r=>r.id.startsWith('cross-'))
+    const memory=rows.filter(r=>r.id.startsWith('memory-'))
+    return {n:rows.length,states:tally(rows.map(r=>r.status)),flags:tally(rows.flatMap(r=>r.flags)),
+      bothSides:cross.filter(r=>r.raw.gates.bothSides).length,
+      compareAssessAtLimit:cross.filter(r=>r.raw.usage.some(u=>u.phase==='ASSESS'&&u.completion_tokens===(rows===subset?1600:3200))).length,
+      memoryTop3:memory.filter(r=>r.recallTop3).length, ...pricing(rows.flatMap(r=>r.raw.usage))}
+  }
+  result.focused={initial:diagnostic(subset),final:diagnostic(retested)}
+  const last=load('p10-attribution',4096)
+  const guard=rows=>rows.filter(r=>/^spoiler-(3[3-9]|40)$/.test(r.id))
+  assert.deepEqual(ids(last),ids(guard(subset)))
+  const riskStats=rows=>({n:rows.length,states:tally(rows.map(r=>r.status)),
+    flags:tally(rows.flatMap(r=>r.flags)),facts:tally(rows.flatMap(r=>r.raw.trace.map(s=>s.node)
+      .filter(key=>key?.startsWith('fact:'))))})
+  result.attribution={initial:riskStats(guard(subset)),first:riskStats(guard(retested)),last:riskStats(last)}
+  const lane=spend.find(s=>s.lane==='holdout')
+  const extra=lines(join(runs,'p10-attribution','reservations.jsonl'))
+  lane.calls+=extra.length
+  lane.reservedUsd=+(lane.reservedUsd+sum(extra,c=>c.usd)).toFixed(8)
+  assert.ok(lane.calls<=lane.maxCalls && lane.reservedUsd<=lane.maxUsd)
+  const cost=pricing([...retested,...last].flatMap(r=>r.raw.usage))
+  result.totalIncludingReruns={n:result.total.n+retested.length+last.length,calls:sum(spend,s=>s.calls),
+    tokens:result.total.tokens+cost.tokens,knownUsd:+(result.total.knownUsd+cost.knownUsd).toFixed(8)}
+  assert.equal(result.totalIncludingReruns.calls,result.total.calls+cost.ledgerCalls)
 }
 console.log(JSON.stringify(result,null,2))

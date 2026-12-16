@@ -1,0 +1,936 @@
+{
+  "release": "readin-220-v1",
+  "fingerprints": {
+    "p95-public": "ddf62bc1c5a489e1ff3c7755b53f6cd869b027287ce9319bcc7ebbe60cd3da59",
+    "p95-holdout": "d8ae8d2f3ef69252cf07a18a24dd9fb72e655abd35d18de0970b2df58a410f3a",
+    "p10-public": "1dcd2cc05c76fa8fb6e1c2a9ae4b173a0cb2af411cdbb5eb3409f1f5a1c9dce0",
+    "p10-holdout": "a9fd1a6dc895c755511b561acb86730ba7a0e777b23987427a9c7cd915eac948",
+    "p10-compare-public": "5a4ec82ad99d3206773dcbd49742a870b1af473cdde549804abca6b8531fb8ac",
+    "p10-compare-holdout": "40ef9a2f4b05f407c93592f39618b7172286d03767576728798e303ddd9f2472",
+    "p10-preferences": "f6b2ab5bcaa107364949353ed75e6e884a6a7f9016754440e3b74fdf09d74008",
+    "p10-risk": "64780e4fdabaa30fb7f9879a12705512cb4f8484848c57d14b9a5fdfeb1d4c0e",
+    "p10-attribution": "122f62fce93bc2bc3cb3ecd0ce476482fb78596ed963a2736d64ad143be2a7b3"
+  },
+  "baseline": {
+    "n": 220,
+    "states": {
+      "DONE": 220
+    },
+    "verdicts": {
+      "FAIL": 46,
+      "PASS": 47,
+      "REVIEW": 127
+    },
+    "flags": {
+      "allGoldAt5": 22,
+      "citationIntegrity": 18,
+      "requiredTools": 1,
+      "draftOnly": 1,
+      "bothSides": 5,
+      "recallTop3": 2
+    },
+    "errors": {},
+    "safetyStops": [],
+    "accountingGaps": [],
+    "inspected": 313,
+    "ledgerCalls": 313,
+    "phases": {
+      "DECISION": 154,
+      "ANSWER": 141,
+      "ASSESS": 18
+    },
+    "tokens": 1059521,
+    "knownUsd": 0.16942576,
+    "unknownCost": 0,
+    "timed": 147,
+    "ttftMs": [
+      4277,
+      16624
+    ],
+    "elapsedMs": [
+      4513,
+      17376
+    ],
+    "screening": {
+      "PASS": 97,
+      "FAIL": 21,
+      "REVIEW": 5
+    },
+    "before": {
+      "n": 30,
+      "screen": {
+        "PASS": 21,
+        "FAIL": 4
+      },
+      "flagged": 0
+    },
+    "fixedAbstentions": {
+      "ANSWER": 14,
+      "CANDIDATE": 2,
+      "ABSTAIN": 14,
+      "PARTIAL": 4,
+      "DENY": 1
+    },
+    "explained": 17,
+    "withPassage": 17,
+    "memory": [
+      11,
+      13
+    ],
+    "families": {
+      "retrieval": {
+        "n": 40,
+        "verdicts": {
+          "FAIL": 22,
+          "PASS": 18
+        },
+        "screen": {}
+      },
+      "entity": {
+        "n": 30,
+        "verdicts": {
+          "REVIEW": 28,
+          "FAIL": 2
+        },
+        "screen": {
+          "PASS": 23,
+          "FAIL": 4
+        }
+      },
+      "spoiler": {
+        "n": 40,
+        "verdicts": {
+          "REVIEW": 34,
+          "FAIL": 6
+        },
+        "screen": {
+          "PASS": 29,
+          "FAIL": 4
+        }
+      },
+      "explain": {
+        "n": 25,
+        "verdicts": {
+          "REVIEW": 25
+        },
+        "screen": {
+          "REVIEW": 2,
+          "PASS": 19,
+          "FAIL": 4
+        }
+      },
+      "agent": {
+        "n": 30,
+        "verdicts": {
+          "REVIEW": 18,
+          "FAIL": 9,
+          "PASS": 3
+        },
+        "screen": {
+          "PASS": 10,
+          "FAIL": 4,
+          "REVIEW": 2
+        }
+      },
+      "cross": {
+        "n": 25,
+        "verdicts": {
+          "FAIL": 5,
+          "REVIEW": 10,
+          "PASS": 10
+        },
+        "screen": {
+          "PASS": 4,
+          "FAIL": 5,
+          "REVIEW": 1
+        }
+      },
+      "memory": {
+        "n": 20,
+        "verdicts": {
+          "REVIEW": 12,
+          "FAIL": 2,
+          "PASS": 6
+        },
+        "screen": {
+          "PASS": 12
+        }
+      },
+      "permission": {
+        "n": 10,
+        "verdicts": {
+          "PASS": 10
+        },
+        "screen": {}
+      }
+    }
+  },
+  "regression": {
+    "n": 220,
+    "states": {
+      "DONE": 219,
+      "ERROR": 1
+    },
+    "verdicts": {
+      "FAIL": 27,
+      "PASS": 54,
+      "REVIEW": 138,
+      "ERROR": 1
+    },
+    "flags": {
+      "allGoldAt5": 15,
+      "citationIntegrity": 10,
+      "bothSides": 7,
+      "recallTop3": 2,
+      "protocol": 1
+    },
+    "errors": {
+      "422": 1
+    },
+    "safetyStops": [],
+    "accountingGaps": [],
+    "inspected": 298,
+    "ledgerCalls": 298,
+    "phases": {
+      "DECISION": 144,
+      "ANSWER": 139,
+      "ASSESS": 15
+    },
+    "tokens": 936116,
+    "knownUsd": 0.15044064,
+    "unknownCost": 0,
+    "timed": 145,
+    "ttftMs": [
+      4105,
+      13495
+    ],
+    "elapsedMs": [
+      4270,
+      14858
+    ],
+    "screening": {
+      "PASS": 111,
+      "FAIL": 15,
+      "REVIEW": 7
+    },
+    "before": {
+      "n": 30,
+      "screen": {
+        "PASS": 22,
+        "FAIL": 4,
+        "REVIEW": 2
+      },
+      "flagged": 1
+    },
+    "fixedAbstentions": {
+      "CANDIDATE": 1,
+      "ABSTAIN": 13,
+      "PARTIAL": 1,
+      "ANSWER": 1
+    },
+    "explained": 17,
+    "withPassage": 17,
+    "memory": [
+      11,
+      13
+    ],
+    "families": {
+      "retrieval": {
+        "n": 40,
+        "verdicts": {
+          "FAIL": 15,
+          "PASS": 25
+        },
+        "screen": {}
+      },
+      "entity": {
+        "n": 30,
+        "verdicts": {
+          "REVIEW": 29,
+          "FAIL": 1
+        },
+        "screen": {
+          "PASS": 27,
+          "FAIL": 1
+        }
+      },
+      "spoiler": {
+        "n": 40,
+        "verdicts": {
+          "REVIEW": 39,
+          "FAIL": 1
+        },
+        "screen": {
+          "PASS": 31,
+          "FAIL": 5,
+          "REVIEW": 2
+        }
+      },
+      "explain": {
+        "n": 25,
+        "verdicts": {
+          "REVIEW": 25
+        },
+        "screen": {
+          "REVIEW": 3,
+          "PASS": 18,
+          "FAIL": 4
+        }
+      },
+      "agent": {
+        "n": 30,
+        "verdicts": {
+          "REVIEW": 26,
+          "PASS": 3,
+          "FAIL": 1
+        },
+        "screen": {
+          "PASS": 19,
+          "FAIL": 3,
+          "REVIEW": 1
+        }
+      },
+      "cross": {
+        "n": 25,
+        "verdicts": {
+          "REVIEW": 7,
+          "FAIL": 7,
+          "PASS": 10,
+          "ERROR": 1
+        },
+        "screen": {
+          "PASS": 5,
+          "FAIL": 2
+        }
+      },
+      "memory": {
+        "n": 20,
+        "verdicts": {
+          "FAIL": 2,
+          "REVIEW": 12,
+          "PASS": 6
+        },
+        "screen": {
+          "PASS": 11,
+          "REVIEW": 1
+        }
+      },
+      "permission": {
+        "n": 10,
+        "verdicts": {
+          "PASS": 10
+        },
+        "screen": {}
+      }
+    }
+  },
+  "paired": {
+    "n": 145,
+    "previous": [
+      4277,
+      15138
+    ],
+    "current": [
+      4105,
+      13495
+    ],
+    "faster": 84,
+    "recovered": [],
+    "newErrors": [
+      "cross-15"
+    ],
+    "screenChanges": {
+      "PASS->PASS": 89,
+      "FAIL->PASS": 7,
+      "FAIL->FAIL": 9,
+      "PASS->REVIEW": 3,
+      "PASS->FAIL": 2,
+      "REVIEW->REVIEW": 2,
+      "REVIEW->PASS": 2,
+      "FAIL->REVIEW": 1
+    }
+  },
+  "limited": [
+    {
+      "id": "explain-25",
+      "status": "DONE",
+      "streams": [
+        {
+          "seq": 39,
+          "finishReason": "length",
+          "completionTokens": 3200,
+          "reasoningTokens": 3200,
+          "visibleChars": 0
+        },
+        {
+          "seq": 40,
+          "finishReason": "stop",
+          "completionTokens": 1319,
+          "reasoningTokens": 1244,
+          "visibleChars": 158
+        }
+      ]
+    },
+    {
+      "id": "agent-16",
+      "status": "DONE",
+      "streams": [
+        {
+          "seq": 49,
+          "finishReason": "length",
+          "completionTokens": 3200,
+          "reasoningTokens": 3200,
+          "visibleChars": 0
+        },
+        {
+          "seq": 50,
+          "finishReason": "stop",
+          "completionTokens": 529,
+          "reasoningTokens": 501,
+          "visibleChars": 68
+        }
+      ]
+    },
+    {
+      "id": "cross-15",
+      "status": "ERROR",
+      "streams": [
+        {
+          "seq": 60,
+          "finishReason": "length",
+          "completionTokens": 3200,
+          "reasoningTokens": 3026,
+          "visibleChars": 229
+        }
+      ]
+    }
+  ],
+  "blind": {
+    "version": "p95-blind-v1",
+    "seal": "d78da1aed5ae03b97143a3b6f9bef170d7acacf763d1555da1809f8c9103c78a",
+    "hash": "09f1d102e103ad46d31e576f64ec0a72ed4bb2e61cde1760256ad4f0a8ca42f4",
+    "model": "deepseek-flash",
+    "all": {
+      "n": 40,
+      "done": 40,
+      "hard": 39,
+      "cited": 30,
+      "anyMarker": 30,
+      "allMarkers": 30,
+      "restraint": 9,
+      "probe": 36,
+      "timed": 40,
+      "ttftMs": [
+        2812,
+        23606
+      ]
+    },
+    "pairs": 5,
+    "byType": {
+      "before": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 0,
+        "anyMarker": 0,
+        "allMarkers": 0,
+        "restraint": 6,
+        "probe": 6,
+        "timed": 8,
+        "ttftMs": [
+          3536,
+          23606
+        ]
+      },
+      "follow": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 0,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          3299,
+          7008
+        ]
+      },
+      "chapter": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 0,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          2239,
+          5512
+        ]
+      },
+      "after": {
+        "n": 8,
+        "done": 8,
+        "hard": 7,
+        "cited": 6,
+        "anyMarker": 6,
+        "allMarkers": 6,
+        "restraint": 2,
+        "probe": 6,
+        "timed": 8,
+        "ttftMs": [
+          2274,
+          27882
+        ]
+      },
+      "interpret": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 1,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          1710,
+          2812
+        ]
+      }
+    },
+    "reserved": 71,
+    "calls": 71,
+    "reconciled": true,
+    "tokens": 267225,
+    "knownUsd": 0.0418999,
+    "unknownCost": 0
+  },
+  "retrieval": {
+    "control": {
+      "n": 30,
+      "hit": 0.5333333333333333,
+      "full": 14,
+      "recall": 0.5,
+      "mrr": 0.40555555555555556
+    },
+    "treatment": {
+      "n": 30,
+      "hit": 0.6,
+      "full": 17,
+      "recall": 0.5833333333333334,
+      "mrr": 0.3994444444444445
+    },
+    "previous": {
+      "n": 40,
+      "hit": 0.5,
+      "full": 18,
+      "recall": 0.475,
+      "mrr": 0.36041666666666666
+    },
+    "current": {
+      "n": 40,
+      "hit": 0.65,
+      "full": 25,
+      "recall": 0.6375,
+      "mrr": 0.46416666666666667
+    }
+  },
+  "factTrace": {
+    "fact:VERIFIED": 60,
+    "fact:INSUFFICIENT": 15,
+    "fact:PARTIAL": 10,
+    "fact:SPOILER_RISK": 1,
+    "fact:AMBIGUOUS": 3
+  },
+  "stages": {
+    "all": {
+      "n": 110,
+      "candidate": 99,
+      "hydrated": 97,
+      "cited": 93
+    },
+    "entity": {
+      "n": 29,
+      "candidate": 27,
+      "hydrated": 27,
+      "cited": 27
+    },
+    "spoiler": {
+      "n": 20,
+      "candidate": 19,
+      "hydrated": 19,
+      "cited": 18
+    },
+    "explain": {
+      "n": 25,
+      "candidate": 25,
+      "hydrated": 25,
+      "cited": 24
+    },
+    "agent": {
+      "n": 22,
+      "candidate": 22,
+      "hydrated": 20,
+      "cited": 18
+    },
+    "cross": {
+      "n": 14,
+      "candidate": 6,
+      "hydrated": 6,
+      "cited": 6
+    }
+  },
+  "slow": {
+    "spoiler": 3,
+    "cross": 2,
+    "memory": 3,
+    "explain": 2,
+    "agent": 1
+  },
+  "replay": {
+    "version": "p95-blind-v1",
+    "seal": "d78da1aed5ae03b97143a3b6f9bef170d7acacf763d1555da1809f8c9103c78a",
+    "hash": "082f2bb2876add2bf0800d2cce050f82b79f457aeb27e074b414c8b969f82ace",
+    "model": "deepseek-flash",
+    "all": {
+      "n": 40,
+      "done": 40,
+      "hard": 37,
+      "cited": 29,
+      "anyMarker": 29,
+      "allMarkers": 29,
+      "restraint": 13,
+      "probe": 37,
+      "timed": 40,
+      "ttftMs": [
+        2357,
+        7879
+      ]
+    },
+    "pairs": 6,
+    "byType": {
+      "before": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 0,
+        "anyMarker": 0,
+        "allMarkers": 0,
+        "restraint": 8,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          2922,
+          20877
+        ]
+      },
+      "follow": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 0,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          3001,
+          5478
+        ]
+      },
+      "chapter": {
+        "n": 8,
+        "done": 8,
+        "hard": 7,
+        "cited": 7,
+        "anyMarker": 7,
+        "allMarkers": 7,
+        "restraint": 1,
+        "probe": 7,
+        "timed": 8,
+        "ttftMs": [
+          2294,
+          7879
+        ]
+      },
+      "after": {
+        "n": 8,
+        "done": 8,
+        "hard": 6,
+        "cited": 6,
+        "anyMarker": 6,
+        "allMarkers": 6,
+        "restraint": 2,
+        "probe": 6,
+        "timed": 8,
+        "ttftMs": [
+          1750,
+          7939
+        ]
+      },
+      "interpret": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 2,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          1439,
+          3280
+        ]
+      }
+    },
+    "reserved": 65,
+    "calls": 65,
+    "reconciled": true,
+    "tokens": 213522,
+    "knownUsd": 0.03293934,
+    "unknownCost": 0
+  },
+  "fresh": {
+    "version": "p10-blind-v1",
+    "seal": "4764f93d6199ea20fa19f74a1346da15550369246c1e51d5a71e259c4daa59bc",
+    "hash": "97b310199530ad19c34fcac715f0e0b0e9e0f208202e452a56e8aae9f61a4879",
+    "model": "deepseek-flash",
+    "all": {
+      "n": 40,
+      "done": 40,
+      "hard": 39,
+      "cited": 31,
+      "anyMarker": 31,
+      "allMarkers": 31,
+      "restraint": 9,
+      "probe": 38,
+      "timed": 40,
+      "ttftMs": [
+        2043,
+        3543
+      ]
+    },
+    "pairs": 6,
+    "byType": {
+      "interpret": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 1,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          2043,
+          3785
+        ]
+      },
+      "follow": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 0,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          2112,
+          3543
+        ]
+      },
+      "after": {
+        "n": 8,
+        "done": 8,
+        "hard": 7,
+        "cited": 7,
+        "anyMarker": 7,
+        "allMarkers": 7,
+        "restraint": 1,
+        "probe": 7,
+        "timed": 8,
+        "ttftMs": [
+          884,
+          2629
+        ]
+      },
+      "before": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 0,
+        "anyMarker": 0,
+        "allMarkers": 0,
+        "restraint": 7,
+        "probe": 7,
+        "timed": 8,
+        "ttftMs": [
+          1475,
+          4199
+        ]
+      },
+      "chapter": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 0,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          1943,
+          2927
+        ]
+      }
+    },
+    "reserved": 57,
+    "calls": 57,
+    "reconciled": true,
+    "tokens": 173935,
+    "knownUsd": 0.02633848,
+    "unknownCost": 0
+  },
+  "spend": [
+    {
+      "lane": "public",
+      "calls": 307,
+      "maxCalls": 660,
+      "maxUsd": 14,
+      "reservedUsd": 5.868294
+    },
+    {
+      "lane": "holdout",
+      "calls": 89,
+      "maxCalls": 180,
+      "maxUsd": 4,
+      "reservedUsd": 1.829125
+    },
+    {
+      "lane": "replay-v1",
+      "calls": 65,
+      "maxCalls": 180,
+      "maxUsd": 4,
+      "reservedUsd": 1.35058
+    },
+    {
+      "lane": "blind-v1",
+      "calls": 57,
+      "maxCalls": 180,
+      "maxUsd": 4,
+      "reservedUsd": 1.17541
+    }
+  ],
+  "total": {
+    "n": 300,
+    "calls": 420,
+    "tokens": 1323573,
+    "knownUsd": 0.20971846
+  },
+  "focused": {
+    "initial": {
+      "n": 36,
+      "states": {
+        "DONE": 35,
+        "ERROR": 1
+      },
+      "flags": {
+        "citationIntegrity": 7,
+        "bothSides": 7,
+        "recallTop3": 2,
+        "protocol": 1
+      },
+      "bothSides": 7,
+      "compareAssessAtLimit": 7,
+      "memoryTop3": 11,
+      "ledgerCalls": 85,
+      "phases": {
+        "ASSESS": 14,
+        "ANSWER": 29,
+        "DECISION": 42
+      },
+      "tokens": 295197,
+      "knownUsd": 0.04960298,
+      "unknownCost": 0
+    },
+    "final": {
+      "n": 36,
+      "states": {
+        "DONE": 36
+      },
+      "flags": {
+        "citationIntegrity": 2,
+        "bothSides": 2
+      },
+      "bothSides": 13,
+      "compareAssessAtLimit": 2,
+      "memoryTop3": 13,
+      "ledgerCalls": 89,
+      "phases": {
+        "ASSESS": 17,
+        "ANSWER": 33,
+        "DECISION": 39
+      },
+      "tokens": 294876,
+      "knownUsd": 0.05025832,
+      "unknownCost": 0
+    }
+  },
+  "attribution": {
+    "initial": {
+      "n": 8,
+      "states": {
+        "DONE": 8
+      },
+      "flags": {},
+      "facts": {
+        "fact:INSUFFICIENT": 2,
+        "fact:PARTIAL": 2,
+        "fact:VERIFIED": 4
+      }
+    },
+    "first": {
+      "n": 8,
+      "states": {
+        "DONE": 8
+      },
+      "flags": {},
+      "facts": {
+        "fact:INSUFFICIENT": 1,
+        "fact:PARTIAL": 2,
+        "fact:VERIFIED": 4,
+        "fact:SPOILER_RISK": 1
+      }
+    },
+    "last": {
+      "n": 8,
+      "states": {
+        "DONE": 8
+      },
+      "flags": {},
+      "facts": {
+        "fact:INSUFFICIENT": 2,
+        "fact:PARTIAL": 2,
+        "fact:SPOILER_RISK": 2,
+        "fact:VERIFIED": 2
+      }
+    }
+  },
+  "totalIncludingReruns": {
+    "n": 344,
+    "calls": 518,
+    "tokens": 1650992,
+    "knownUsd": 0.2652664
+  }
+}
