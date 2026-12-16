@@ -247,7 +247,19 @@ final class CrossBookComparison {
     private static EvidenceItem window(EvidenceItem item, String query, String title) {
         String text = item.text();
         if (text.length() > 600) {
-            int start = Math.max(0, Math.min(text.indexOf(query) - 200, text.length() - 600));
+            int at = text.indexOf(query);
+            if (at < 0 && !query.isBlank()) {
+                var relevance = new com.readingagent.modules.readingagent.context.PassageRelevance(query);
+                int best = 0;
+                for (int i = 0; i < text.length(); i += 100) {
+                    int score = relevance.score(text.substring(i, Math.min(i+200, text.length())));
+                    if (score > best) {
+                        at = i;
+                        best = score;
+                    }
+                }
+            }
+            int start = Math.max(0, Math.min(at - 200, text.length() - 600));
             if (start > 0 && Character.isLowSurrogate(text.charAt(start))) start--;
             int end = start + 600;
             if (Character.isHighSurrogate(text.charAt(end - 1))) end--;

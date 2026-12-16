@@ -90,7 +90,24 @@ class CrossBookComparisonTest {
     }
 
     @Test
+    void rejectsUnalignedEventsEvenWhenBothPassagesExist() {
+        var run = run(6,false);
+        when(rag.retrieve(eq(10L), anyString(), eq(4), isNull())).thenReturn(List.of(passage(10)));
+        when(rag.retrieve(eq(20L), anyString(), eq(4), isNull())).thenReturn(List.of(passage(20)));
+        when(model.call(any(Prompt.class))).thenReturn(reply("""
+                {"support":[{"need":"A_TEXT","id":"A_TEXT_1","quote":"站台挥手","event":"挥手","alignment":"DIRECT"},
+                            {"need":"B_TEXT","id":"B_TEXT_1","quote":"码头送行","event":"送行","alignment":"RELATED"}],"retry":[]}
+                """));
+        var plan = comparison.gather(run, "比较《甲》的站台挥手与《乙》的车站迎接。", model);
+        assertThat(comparison.answer(plan,run.registry.allEvidence()).synthesize()).isFalse();
+        assertThat(run.registry.allEvidence()).extracting(EvidenceItem::bookId).containsExactly(10L);
+    }
+
+    @Test
     void splitsPerBookQuestionsWithoutForcingSeparateTopicsForASharedConcept() {
+        String quoted = "对照《甲》和《乙》，“和气生财”和主动让步分别说什么？";
+        assertThat(ComparisonRequest.parse(quoted).orElseThrow().searchTopics(quoted))
+                .containsExactly("和气生财", "主动让步");
         String explicit = "比较《甲》里的城市交通与《乙》中的城乡迁徙。";
         assertThat(ComparisonRequest.parse(explicit).orElseThrow().searchTopics(explicit))
                 .containsExactly("城市交通", "城乡迁徙");

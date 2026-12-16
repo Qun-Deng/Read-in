@@ -24,6 +24,8 @@ final class FactAnswer {
     private static final Pattern SPACE = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern GLOSS = Pattern.compile("[（(](?:\\d{1,3}|音[^()（）]{1,12})[）)]");
     private final List<EvidenceItem> visible;
+    private final String question;
+    private ClaimEvidence claim = ClaimEvidence.LEGACY;
     private final boolean needsAttribution;
     private static final Pattern REPORT_AFTER_EVENT = Pattern.compile(
             "(?:之后|以后|过后|完|后来|后[，,])[^。！？]{0,36}(?:说|报出|告诉|告知|表示|转述|喊|宣称|宣布|答复)");
@@ -34,6 +36,7 @@ final class FactAnswer {
 
     private FactAnswer(List<EvidenceItem> visible, String question) {
         this.visible = visible;
+        this.question = question;
         this.needsAttribution = REPORT_AFTER_EVENT.matcher(question).find();
     }
 
@@ -64,6 +67,13 @@ final class FactAnswer {
                     for (var atom : EvidenceSentence.split(passage)) sentences.put(atom.id(),atom);
                 }
                 for (var item : items) {
+                    try {
+                        verifier.claim = ClaimEvidence.from(item);
+                    } catch (IllegalArgumentException malformed) {
+                        verifier.incomplete = true;
+                        verifier.rejected = Reason.INVALID_OUTPUT;
+                        continue;
+                    }
                     if (item.has("id")) {
                         var atom = sentences.get(item.path("id").asText().strip());
                         if (atom == null) {
@@ -95,6 +105,9 @@ final class FactAnswer {
             }
         }
         if (verifier.lines.isEmpty()) return insufficient(verifier.rejected);
+        if (verifier.lines.size() < com.readingagent.modules.rag.rerank.EvidencePlan.parse(question).needs().size()) {
+            verifier.incomplete = true;
+        }
         String answer = String.join("\n\n", verifier.lines);
         return verifier.incomplete
                 ? new Result(Status.PARTIAL, answer + "\n\n其余部分在当前范围内还不能确认。",
@@ -136,7 +149,8 @@ final class FactAnswer {
     private void accept(String label, String quote, String answer) {
         String clean = clean(quote);
         // An isolated line of dialogue does not by itself establish a post-event report.
-        if (needsAttribution && !ATTRIBUTION.matcher(clean).find()) {
+        if ((needsAttribution && !ATTRIBUTION.matcher(clean).find())
+                || !claim.supports(question, clean, needsAttribution)) {
             incomplete = true;
             return;
         }
@@ -150,10 +164,11 @@ final class FactAnswer {
         // A concise answer is optional. Reject reworded names, numbers and unsupported paraphrases,
         // but keep the verified basis instead of refusing a supported question.
         String shortAnswer = clean(answer);
-        String lead = shortAnswer.length() >= 2 && shortAnswer.length() <= 48 && clean.contains(shortAnswer)
+        String lead = !claim.indirect(clean) && shortAnswer.length() >= 2 && shortAnswer.length() <= 48 && clean.contains(shortAnswer)
                 && !clean.matches("(?s).*(?:不|无|未|莫|非|否|没|可能|也许|据说|猜测|如果|假如|似乎|恐怕|难道).*")
                 && !shortAnswer.equals(clean) ? shortAnswer + (shortAnswer.matches(".*[。！？]$") ? "" : "。") + "原文：" : "";
-        lines.add(lead + "“" + clean + "” [" + label + "]");
+        String qualifier = claim.speculative(clean) ? "原文中的推测：" : claim.indirect(clean) ? "原文中的说法：" : "";
+        lines.add(qualifier + lead + "“" + clean + "” [" + label + "]");
     }
 
     private static String clean(String value) {

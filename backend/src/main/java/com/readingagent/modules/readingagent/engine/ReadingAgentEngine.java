@@ -360,7 +360,8 @@ public class ReadingAgentEngine {
         Flux<String> output = answer.message().isEmpty() ? Flux.empty() : Flux.just(answer.message());
         if (answer.synthesize()) {
             String instruction = "只根据两本书的已核验短引文回答。逐书说明观点并分别标注原文标签，"
-                    + "再说明异同。材料冲突时并列呈现，区分解释和原文，不作超出片段的全书断言。"
+                    + "仅沿两侧原文都能支持的同一维度比较。不得把同名人物的另一事件或相似概念当作指定事件。"
+                    + "若事件或维度不对应，指出缺口、请读者补充选段，不强行归纳。区分解释和原文，不作超出片段的全书断言。"
                     + "个人记录只代表读者，单独引用；没有个人记录时不推断读者观点。";
             output = output.concatWith(streamAnswer(run, model, envelope, instruction));
         }

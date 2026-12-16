@@ -14,6 +14,23 @@ import reactor.core.publisher.Flux;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class GuardedReadingTest {
+    @Test void checksEventModalityAndSourceBoundFields() {
+        var registry = new EvidenceRegistry();
+        registry.registerPassage(7L,3L,"海港","一","张先生猜测是小林。张先生介绍了小林。张先生提到了小林。",1,3,"BODY");
+        String pick = """
+                {"status":"SUPPORTED","items":[{"id":"C1:S2","subject":"张先生","event":"介绍","kind":"FACT","answer":"小林"}]}
+                """;
+        String q = "张先生介绍了谁？";
+        var visible = registry.allEvidence();
+        assertThat(FactAnswer.verify(pick,visible,q).text()).contains("小林");
+        for (String bad : List.of(pick.replace("张先生","李女士"),pick.replace("介绍","确认"),
+                pick.replace("S2","S3").replace("介绍","提到"),pick.replace("S2","S1").replace("介绍","猜测"))) {
+            assertThat(FactAnswer.verify(bad,visible,q).status()).isEqualTo(FactAnswer.Status.INSUFFICIENT);
+        }
+        assertThat(FactAnswer.verify(pick.replace("S2","S1").replace("介绍","猜测"),visible,"确实是谁？")
+                .status()).isEqualTo(FactAnswer.Status.INSUFFICIENT);
+    }
+
     private final ResolvedScope book = new ResolvedScope(1L, ScopeLevel.READ_SO_FAR, 3L, "海港", 2, true, 8,
             null, null, ZoneOffset.UTC, UUID.randomUUID());
 

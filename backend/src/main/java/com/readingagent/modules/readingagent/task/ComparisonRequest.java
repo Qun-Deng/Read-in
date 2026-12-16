@@ -30,6 +30,16 @@ public record ComparisonRequest(List<Title> titles, String topic, boolean notes,
             String a = focus(left), b = focus(tail);
             if (!a.isBlank() && !b.isBlank()) return List.of(a,b);
         }
+        var quoted = Pattern.compile("[“「]([^”」]{1,40})[”」]").matcher(tail);
+        if (quoted.find()) {
+            String phrase = quoted.group(1);
+            String other = tail.substring(quoted.end()).strip();
+            if (other.matches("^[与和].+")) {
+                String right = focus(other.substring(1));
+                if (!right.isBlank()) return List.of(phrase, right);
+            }
+            if (tail.substring(0,quoted.start()).matches(".*(?:如何|怎样|分别).*")) return List.of(phrase, phrase);
+        }
         String shared = focus(tail);
         var pair = shared.split("[与和]", -1);
         if (pair.length == 2 && focus(pair[0]).length() >= 2 && focus(pair[1]).length() >= 2) {
