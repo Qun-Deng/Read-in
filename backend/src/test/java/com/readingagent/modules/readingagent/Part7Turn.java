@@ -22,6 +22,8 @@ final class Part7Turn {
     final long user;
     final UUID requestId = UUID.randomUUID();
     final AtomicInteger calls = new AtomicInteger();
+    final AtomicInteger embeddingRequests = new AtomicInteger();
+    volatile boolean embeddingFailed;
     long start;
     volatile boolean cancel, terminal;
     volatile ReadingAgentEngine.ExecutionResult execution;
@@ -403,6 +405,8 @@ final class Part7Turn {
     }
 
     void usage() {
+        row.put("embeddingRequests",embeddingRequests.get());
+        if (embeddingFailed) row.put("status","ERROR").put("error","EmbeddingFailure");
         row.set("events",app.json.valueToTree(events));
         row.put("gatewayCalls",calls.get());
         var trace=app.db.queryForList("""

@@ -113,7 +113,8 @@ export function report(dir) {
       status:row?.status,attempts:history.length,...verdict,sampleHash,judge:judge?.sampleHash===sampleHash?judge.screen:null,
       flags:row?Object.keys(row.gates).filter(k=>row.gates[k]===false):[],
       missing:row?gatesFor(test.expect).filter(k=>row.gates[k]==null && human?.gates?.[k]==null):[],
-      retrieval:row?.retrieval,elapsedMs:row?.streamMs??row?.elapsedMs,ttftMs:row?.ttftMs,
+      retrieval:row?.retrieval,ablation:row?.ablation,embeddingRequests:row?.embeddingRequests,
+      elapsedMs:row?.streamMs??row?.elapsedMs,ttftMs:row?.ttftMs,
       calls:history.reduce((sum,h)=>sum+h.gatewayCalls,0),accounted:history.length?history.every(h=>h.accounted):null,
       tokens:history.length && history.every(h=>h.accounted && h.usage.every(u=>u.total_tokens!=null))
         ? history.flatMap(h=>h.usage).reduce((n,v)=>n+v.total_tokens,0):null,
@@ -150,7 +151,7 @@ export function report(dir) {
   }
   write(join(dir,'report.json'),{config,hash,reserved,judgeReserved,reconciled,arms,pairs,rows})
   const lines=['# Read-in '+config.release+' · '+config.mode,'',
-    '实验变量：'+config.feature+'。来源：'+config.fixture+'，词法索引。离线回答不评质量，裁判建议不代替正式复核。','',
+    '实验变量：'+config.feature+'。来源：'+config.fixture+'，索引：'+(config.index??'lexical-only')+'。离线回答不评质量，裁判建议不代替正式复核。','',
     '| 组 | 任务 | n | 各状态 | 首字 P50 / P95 (ms) | Hit / Recall / MRR @5 |',
     '|---|---|---:|---|---|---|']
   for(const [arm,data] of Object.entries(arms)) for(const [k,v] of Object.entries(data.byFamily)){

@@ -57,6 +57,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 })
 @AutoConfigureMockMvc
 class Part7RunIT {
+    static final boolean BGE = Boolean.parseBoolean(System.getenv("P7_BGE"));
+    static final boolean ABLATE = Boolean.parseBoolean(System.getenv("P7_ABLATE"));
+    static final String MODEL = "BAAI/bge-base-zh-v1.5";
+    static final String INSTRUCTION = "为这个句子生成表示以用于检索相关文章：";
     static final boolean LIVE = "live".equals(System.getenv("P7_MODE"));
     static final String DATABASE = System.getenv("P7_DB");
     static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
@@ -93,6 +97,7 @@ class Part7RunIT {
     @Autowired TransactionTemplate tx;
     @Autowired org.apache.ibatis.session.SqlSessionFactory sessions;
     @Autowired com.readingagent.modules.rag.service.RagRetrievalService rag;
+    @Autowired com.readingagent.modules.cache.QueryEmbeddingCache queryCache;
     @Autowired com.readingagent.modules.retrieval.service.LexicalSearchCapability lexical;
     @Autowired com.readingagent.modules.readingagent.tool.ScopeAwareToolBinder binder;
     @Autowired MockMvc mvc;
@@ -125,6 +130,36 @@ class Part7RunIT {
         if (!DATABASE.equals(db.queryForObject("SELECT current_database()", String.class))) throw new IllegalStateException();
         Path path = Path.of(System.getenv("P7_OUTPUT"));
         plan = json.readTree(path.resolve("plan.json").toFile());
+        if (BGE) {
+            var local = WebClient.create("http://127.0.0.1:8081");
+            var info = local.get().uri("/info").retrieve().bodyToMono(JsonNode.class).block(Duration.ofSeconds(10));
+            if (!MODEL.equals(info.path("model_id").asText()) || !Boolean.TRUE.equals(db.queryForObject("""
+                    SELECT bool_and(embedding_model=? AND embedding IS NOT NULL AND abs(vector_norm(embedding)-1)<0.0001)
+                    FROM book_chunks
+                    """,Boolean.class,MODEL))) throw new IllegalStateException("BGE fixture or model mismatch");
+            when(embeddings.modelName()).thenReturn(MODEL);
+            when(embeddings.dimensions()).thenReturn(1536);
+            when(embeddings.queryInstruction()).thenReturn(INSTRUCTION);
+            when(embeddings.embed(anyList())).thenAnswer(inv -> {
+                List<String> inputs=inv.getArgument(0);
+                active.embeddingRequests.incrementAndGet();
+                try {
+                    var data=local.post().uri("/embed").bodyValue(Map.of("inputs",inputs,"truncate",true,"normalize",true))
+                            .retrieve().bodyToMono(float[][].class).block(Duration.ofSeconds(45));
+                    if (data.length!=inputs.size()) throw new IllegalStateException("embedding count mismatch");
+                    return Arrays.stream(data).map(v->{
+                        if (v.length!=768) throw new IllegalStateException("embedding dimension mismatch");
+                        double norm=0;
+                        for (float x:v) norm+=x*x;
+                        if (!(Math.abs(norm-1)<0.0001)) throw new IllegalStateException("invalid BGE vector");
+                        return Arrays.copyOf(v,1536);
+                    }).toList();
+                } catch (RuntimeException e) {
+                    active.embeddingFailed=true;
+                    throw new IllegalStateException("local BGE unavailable",e);
+                }
+            });
+        }
         http = WebClient.builder().baseUrl("http://127.0.0.1:"+port)
                 .codecs(c -> c.defaultCodecs().maxInMemorySize(2_000_000)).build();
         var access = json.readTree(Path.of(System.getenv("P7_ACCESS")).toFile()).required("users");

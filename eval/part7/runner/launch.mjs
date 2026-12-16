@@ -30,14 +30,17 @@ export function pending(dir, cases, retry) {
   })
 }
 
-function database(fixture, name, create) {
+function database(fixture, name, create, bge=false) {
   assert.ok(/^p7_run_[0-9a-f]{24}$/.test(name) && ['dev','full'].includes(fixture))
-  const pg=(...args)=>execFileSync('docker',['exec','-u','postgres','readin-eval-'+fixture+'-postgres-1',...args],{stdio:'inherit'})
+  const pg=(...args)=>execFileSync('docker',['exec','-u','postgres',
+    '-e','PGOPTIONS=-c maintenance_work_mem=384MB -c max_parallel_maintenance_workers=0',
+    'readin-eval-'+fixture+'-postgres-1',...args],{stdio:'inherit'})
   if (!create) return pg('dropdb','-U','eval_owner','--force',name)
   // PGroonga has auxiliary files that PostgreSQL's CREATE DATABASE ... TEMPLATE can omit.
   pg('createdb','-U','eval_owner','-T','template0',name)
   try {
-    pg('pg_restore','-U','eval_owner','--exit-on-error','-d',name,'/var/lib/postgresql/data/part7.dump')
+    pg('pg_restore','-U','eval_owner','--exit-on-error','-d',name,
+      '/var/lib/postgresql/data/'+(bge?'part7-bge.dump':'part7.dump'))
   } catch (error) {
     pg('dropdb','-U','eval_owner','--force',name)
     throw error
@@ -52,12 +55,13 @@ async function launch(batch, out, arm, cfg, proxy) {
   for (const key of Object.keys(env)) if (/^(READIN_|OPENAI|DEEPSEEK|CHAT_MODEL|EMBEDDING_|SPRING_|S3_|AWS_|POSTGRES_|JWT_|P7_|AI_|RABBITMQ_)/i.test(key)) delete env[key]
   Object.assign(env,{
     P7_OUTPUT:out,P7_ACCESS:access,P7_DB:db,P7_DB_PASSWORD:json(access).db,
+    P7_BGE:String(cfg.index==='bge-f03589c'),P7_ABLATE:String(cfg.ablate),
     P7_FIXTURE:batch.fixture,P7_FLAGS:cfg.arms[arm].join(','),P7_MODE:cfg.mode,P7_MODEL:cfg.caps?.model ?? 'gpt-4o-mini',
     P7_BRIDGE:proxy?.url ?? '',P7_TOKEN:proxy?.token ?? '',
     EMBEDDING_BASE_URL:'http://127.0.0.1:1',OPENAI_BASE_URL:'http://127.0.0.1:1',OPENAI_API_KEY:'disabled',
     RABBITMQ_PORT:'1',S3_ENDPOINT:'http://127.0.0.1:1'
   })
-  database(batch.fixture,db,true)
+  database(batch.fixture,db,true,cfg.index==='bge-f03589c')
   try {
     const child=spawn(windows?'cmd.exe':'./mvnw',[
       ...(windows?['/d','/c','mvnw.cmd']:[]),'-o','-q','-Dtest=Part7RunIT','-Dpart7.run=true','test'
@@ -90,6 +94,7 @@ export async function run(name, options) {
   assert.ok(tasks.includes(feature))
   const base=tasks.filter(t=>t!==feature && t!=='passage-bigrams')
   const config={release:release.version,mode:live?'live':'offline',caps:live?.caps ?? null,fixture:batch.fixture,feature,
+    index:options.bge?'bge-f03589c':'lexical-only',ablate:!!options.ablate,
     arms:Object.fromEntries([...arms].map(arm=>[arm,arm==='B'?[...base,feature]:base])),
     ids:batch.cases.map(c=>c.id)}
   const hash=fingerprint(config)

@@ -37,7 +37,7 @@ export function fingerprint(config) {
     for (const f of readdirSync(join(root, path), {withFileTypes:true})) {
       const next = path + '/' + f.name
       if (f.isDirectory()) visit(next)
-      else if (/\.(java|sql|yml|json|mjs|xml|vue|ts)$/.test(f.name) && !f.name.endsWith('.test.mjs')) files.push(next)
+      else if (/\.(java|sql|yml|json|mjs|xml|vue|ts|py)$/.test(f.name) && !f.name.endsWith('.test.mjs')) files.push(next)
     }
   }
   visit('backend/src/main')

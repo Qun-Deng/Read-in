@@ -2,6 +2,8 @@
 
 [联调结果、失败项与已知边界](validation.md)
 
+默认仍使用词法快照。准备独立的 [Part 7.6 向量快照](../experiments/README.md) 后可加 `--bge`，仅离线检索组支持 `--family retrieval --bge --ablate`。向量模式下的查询和记忆嵌入由本地 TEI 生成，不调用远程 Embedding 服务。
+
 从仓库根目录运行，先按 [7.1–7.3](../README.md) 准备语料、依赖和快照。评测对象是 [readin-220-v1](../dataset/README.md)。JDK 21、Docker、Node 24，Maven 依赖需已缓存，前端需安装锁文件依赖。浏览器题需要 Playwright（Windows 默认 Edge）。
 
 ## 首次运行

@@ -7,7 +7,7 @@ import { runs, safeName } from './plan.mjs'
 import { report } from './report.mjs'
 import { exportReviews, human, judge, importScreens } from './judge.mjs'
 
-const flags=['live','resume','retry-failed']
+const flags=['live','resume','retry-failed','bge','ablate']
 const strings=['ids','phase','arms','feature','family','limit','max-calls','usd','tokens','input-rate','output-rate','unlock-holdout','file']
 const { values, positionals }=parseArgs({allowPositionals:true, options:Object.fromEntries([
   ...strings.map(k=>[k,{type:'string'}]),...flags.map(k=>[k,{type:'boolean'}])
@@ -16,6 +16,8 @@ assert.equal(positionals.length,2,'usage: node eval/part7/runner/cli.mjs run|rep
 const [action, name]=positionals
 const dir=join(runs,safeName(name))
 if (action==='run') {
+  assert.ok(!values.ablate || (values.bge && values.family==='retrieval' && !values.live),
+    'ablation requires --bge --family retrieval without --live')
   assert.ok(!(values.resume && values['retry-failed']),'choose resume or retry-failed')
   try { await run(name,values) }
   finally { if (existsSync(join(dir,'config.json')) && !existsSync(join(dir,'running'))) report(dir) }
