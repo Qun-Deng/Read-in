@@ -45,14 +45,16 @@ final class Part7Retrieval {
                 throw new IllegalStateException("Multi-stage requires BGE + PGroonga without --ablate");
             args.put("pgroongaQuery", PgroongaQuerySanitizer.expandedPassageQuery(question));
             args.put("limit",20);
-            var pool=new HashSet<>(matches(app,"retrievePgroonga",args));
+            // Keep the full query shape: removing the expansion JOIN can change the
+            // PostgreSQL plan and PGroonga scoring. Only actual direct_rank rows count.
+            var pool=directPool(app,args);
             if (app.rag.multiQueryEnabled()) {
                 for (String need : com.readingagent.modules.rag.rerank.EvidencePlan.parse(question).needs()) {
                     var sub = new HashMap<>(args);
                     sub.put("query", need);
                     sub.put("rawQuery", need);
                     sub.put("pgroongaQuery", PgroongaQuerySanitizer.expandedPassageQuery(need));
-                    pool.addAll(matches(app,"retrievePgroonga",sub));
+                    pool.addAll(directPool(app,sub));
                 }
             }
             if (!pool.containsAll(expanded) || expanded.size()>5)
@@ -101,6 +103,16 @@ final class Part7Retrieval {
                 out.put("complete",score(out,visible,gold));
             }
         }
+    }
+
+    private static Set<Integer> directPool(Part7RunIT app, Map<String,Object> args) {
+        var pool = new HashSet<Integer>();
+        for (var hit : app.retrievalMapper.retrievePgroonga((Long)args.get("userId"),(Long)args.get("bookId"),
+                (String)args.get("rawQuery"),(String)args.get("pgroongaQuery"),(String)args.get("embedding"),
+                (String)args.get("model"),(Integer)args.get("limit"),(Integer)args.get("maxChunkIndex"))) {
+            if (hit.getDirectRank()!=null) pool.add(hit.getChunkIndex());
+        }
+        return pool;
     }
 
     private static boolean score(ObjectNode metrics, List<Integer> eligible, Set<Integer> gold) {

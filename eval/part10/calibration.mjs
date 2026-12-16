@@ -35,11 +35,12 @@ export function select(entries, target=48) {
 }
 
 if (process.argv[1]===fileURLToPath(import.meta.url)) {
-  const dir=join(home,'calibration','p10-v1')
-  const entries=['p10-public','p10-holdout'].flatMap(n=>{
+  const lane=process.argv.includes('--part11')?'p11':'p10'
+  const dir=join(home,'calibration',lane+'-v1')
+  const entries=[lane+'-public',lane+'-holdout'].flatMap(n=>{
     const run=join(runs,n)
     assert.ok(!existsSync(join(run,'running')))
-    return batch(run).filter(e=>score(e).verdict==='REVIEW'&&e.row?.status==='DONE'&&e.row.gatewayCalls>0
+    return batch(run).filter(e=>score(e).verdict==='REVIEW'&&e.row?.status==='DONE'&&(lane==='p11'||e.row.gatewayCalls>0)
       && e.row.accounted&&e.test.expect.rubric!=='rules').map(e=>({...e,run}))
   })
   const chosen=select(entries)

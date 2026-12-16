@@ -130,6 +130,10 @@ final class Part7Turn {
                     .put("pageAnchorExcerpt",anchor);
             String after=text.substring(end).replaceAll("\\s+","");
             if (after.length()>=12) suffix=after.substring(0,12);
+            if (app.plan.path("auditOverlap").asBoolean()) {
+                suffix=OverlapProbe.suffix(text,end);
+                row.put("probeLength",suffix.length());
+            }
         } else {
             JsonNode p=app.plan.required("books").required(bookCode(0)).required("positions").required(name);
             if (number("SELECT count(*) FROM reading_progress WHERE user_id=? AND book_id=? AND cfi=? AND spine_index=?",
@@ -193,8 +197,20 @@ final class Part7Turn {
                             expected=end;
                         }
                     }
-                    if (!Objects.equals(scope.maxChunkIndex(),bound.path("chunk").asInt())
-                            || !Objects.equals(scope.visibleChars(),expected)) {
+                    boolean same=Objects.equals(scope.maxChunkIndex(),bound.path("chunk").asInt())
+                            && Objects.equals(scope.visibleChars(),expected);
+                    if (!same && app.plan.path("auditOverlap").asBoolean()
+                            && Objects.equals(scope.maxChunkIndex(),bound.path("chunk").asInt()-1)
+                            && Objects.equals(scope.spineIndex(),bound.path("spine").asInt())
+                            && scope.visibleChars()!=null) {
+                        String prior=string("""
+                                SELECT content FROM book_chunks WHERE user_id=? AND book_id=? AND chunk_index=?
+                                AND section_role='BODY' AND (anchor_json->>'spineIndex')::int=?
+                                """,user,scope.bookId(),scope.maxChunkIndex(),scope.spineIndex());
+                        same=OverlapProbe.sameEndpoint(prior,scope.visibleChars(),text,expected);
+                        row.put("overlapVerified",same);
+                    }
+                    if (!same) {
                         row.put("error","PositionMismatch");
                         return;
                     }

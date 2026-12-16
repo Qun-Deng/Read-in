@@ -22,12 +22,28 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def read_body(self):
+        self.connection.settimeout(10)
+        if self.headers.get("Transfer-Encoding", "").lower() != "chunked":
+            size = int(self.headers.get("Content-Length", 0))
+            return self.rfile.read(size) if 0 < size <= 1_000_000 else None
+        body = bytearray()
+        while True:
+            size = int(self.rfile.readline(32).split(b";")[0], 16)
+            if not 0 <= size <= 1_000_000 - len(body):
+                return None
+            body.extend(self.rfile.read(size))
+            if self.rfile.read(2) != b"\r\n":
+                return None
+            if not size:
+                return body
+
     @torch.inference_mode()
     def do_POST(self):
-        size = int(self.headers.get("Content-Length", 0))
-        if self.path != "/rerank" or not 0 < size <= 1_000_000:
+        body = self.read_body()
+        if self.path != "/rerank" or not body:
             return self.send_error(400)
-        payload = json.loads(self.rfile.read(size))
+        payload = json.loads(body)
         docs = payload["documents"]
         if payload["model"] != "BAAI/bge-reranker-base" or not 1 <= len(docs) <= 120:
             return self.send_error(400)

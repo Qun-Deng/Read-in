@@ -6,11 +6,13 @@ import {validate,release} from '../part7/dataset/validate.mjs'
 import {runs,json} from '../part7/runner/plan.mjs'
 import {records} from '../part7/runner/launch.mjs'
 import {files,percentile} from '../part7/runner/report.mjs'
+import {coverage, retrieval, routes} from '../part11/metrics.mjs'
 
 const cases=new Map(validate({full:true}).map(c=>[c.id,c]))
 const part9=process.argv.includes('--part9')
 const part10=process.argv.includes('--part10')
-assert.ok(!(part9&&part10))
+const part11=process.argv.includes('--part11')
+assert.ok([part9,part10,part11].filter(Boolean).length<=1)
 const fingerprints={}
 const tally=xs=>Object.fromEntries(Object.entries(Object.groupBy(xs,x=>x)).map(([k,v])=>[k,v.length]))
 const lines=path=>readFileSync(path,'utf8').trim().split(/\r?\n/).map(JSON.parse)
@@ -30,10 +32,12 @@ function load(name,streamLimit=1600) {
   assert.equal(config.release,release.version)
   assert.equal(config.mode,'live')
   assert.equal(config.index,'bge-f03589c')
-  assert.equal(config.caps.tokens,name.startsWith('p10-compare-')?3200:1600)
+  assert.equal(config.caps.tokens,name.startsWith('p10-compare-')||name.startsWith('p11-')?3200:1600)
   assert.equal(config.caps.streamTokens??1600,streamLimit)
   assert.equal(config.caps.model,'deepseek-flash')
-  assert.deepEqual(config.arms,{B:name.startsWith('p10-')
+  assert.deepEqual(config.arms,{B:name.startsWith('p11-')
+    ?['entity-recall','explain-selection','cross-book-compare','direct-stats','multi-stage','multi-query']
+    :name.startsWith('p10-')
     ?['entity-recall','explain-selection','cross-book-compare','direct-stats','multi-stage']
     :['explain-selection','cross-book-compare','direct-stats','entity-recall']})
   const reservations=lines(join(dir,'reservations.jsonl'))
@@ -85,21 +89,22 @@ function summarize(rows) {
 
 const p88=['p88-public','p88-public-rest','p88-holdout']
 const p95=['p95-public','p95-holdout']
-const before=part10?p95.flatMap(n=>load(n,4096)):(part9?p88:['p76-public','p76-holdout','p76-holdout-rest']).flatMap(n=>load(n))
-const current=part10?['p10-public','p10-holdout'].flatMap(n=>load(n,4096)):part9?p95.flatMap(n=>load(n,4096)):p88.flatMap(n=>load(n))
+const regression=prefix=>['public','holdout'].flatMap(n=>load(prefix+'-'+n,4096))
+const before=part11?regression('p10'):part10?p95.flatMap(n=>load(n,4096)):(part9?p88:['p76-public','p76-holdout','p76-holdout-rest']).flatMap(n=>load(n))
+const current=part11?regression('p11'):part10?regression('p10'):part9?p95.flatMap(n=>load(n,4096)):p88.flatMap(n=>load(n))
 for(const rows of [before,current]) assert.deepEqual(ids(rows),[...cases.keys()].sort())
 const prior=new Map(before.map(r=>[r.id,r]))
 const paired=current.filter(r=>[prior.get(r.id),r].every(t=>t.status==='DONE' && t.ttftMs!=null && t.calls>0))
 const changed=current.filter(r=>r.status!==prior.get(r.id).status)
 const screens=current.filter(r=>r.judge && prior.get(r.id).judge)
 const budgetTests=['entity-04','entity-08','explain-02','explain-07','explain-13','explain-18','spoiler-26']
-const budgets=part9||part10?undefined:[1600,3200,4096].map(limit=>{
+const budgets=part9||part10||part11?undefined:[1600,3200,4096].map(limit=>{
   const rows=limit===1600?current.filter(r=>budgetTests.includes(r.id)):load('p88-budget-'+limit,limit)
   assert.deepEqual(ids(rows),budgetTests)
   const {n,states,ttftMs,elapsedMs,ledgerCalls,tokens,knownUsd}=summarize(rows)
   return {limit,n,states,ttftMs,elapsedMs,ledgerCalls,tokens,knownUsd}
 })
-const blind=json(join(runs,part10?'p95-blind-v1':'p88-blind-v1','diagnostics.json')).summary
+const blind=json(join(runs,part11?'p10-blind-v1':part10?'p95-blind-v1':'p88-blind-v1','diagnostics.json')).summary
 const result={
   release:release.version,fingerprints,baseline:summarize(before),regression:summarize(current),
   paired:{n:paired.length,previous:quantiles(paired.map(r=>prior.get(r.id).ttftMs)),current:quantiles(paired.map(r=>r.ttftMs)),
@@ -265,5 +270,65 @@ if (part10) {
   result.totalIncludingReruns={n:result.total.n+retested.length+last.length,calls:sum(spend,s=>s.calls),
     tokens:result.total.tokens+cost.tokens,knownUsd:+(result.total.knownUsd+cost.knownUsd).toFixed(8)}
   assert.equal(result.totalIncludingReruns.calls,result.total.calls+cost.ledgerCalls)
+}
+if (part11) {
+  const diagnostic=rows=>({
+    retrieval:retrieval(rows.filter(r=>r.retrieval),cases),
+    coverage:coverage(rows,cases), ...routes(rows,cases),
+    slow:tally(rows.filter(r=>r.ttftMs>12000).map(r=>r.id.split('-')[0])),
+    facts:tally(rows.flatMap(r=>(r.raw.trace??[]).map(s=>s.node).filter(n=>n?.startsWith('fact:'))))
+  })
+  result.evidence={previous:diagnostic(before),current:diagnostic(current)}
+  result.spend=['public','holdout','replay-v1','blind-v1'].map(lane=>{
+    const dir=join(runs,'p11-'+lane)
+    const {config,hash}=json(join(dir,'config.json'))
+    const maxCalls=lane==='public'?660:180, maxUsd=lane==='public'?14:4
+    const charges=lines(join(dir,'reservations.jsonl'))
+    const extra=lane==='blind-v1'?json(join(dir+'-rest','config.json')):null
+    if (extra) {
+      const more=lines(join(dir+'-rest','reservations.jsonl'))
+      assert.equal(extra.config.release,config.release)
+      assert.equal(charges.length,1)
+      assert.equal(extra.config.caps.calls,179)
+      assert.equal(extra.config.caps.usd,3.98)
+      assert.ok(more.length<=179 && sum(more,c=>c.usd)<=3.98)
+      charges.push(...more)
+    }
+    const reservedUsd=sum(charges,c=>c.usd)
+    assert.equal(config.caps.calls,maxCalls)
+    assert.equal(config.caps.usd,maxUsd)
+    assert.ok(charges.length<=maxCalls && reservedUsd<=maxUsd && config.arms.B.includes('multi-query'))
+    if(lane.endsWith('-v1')) {
+      const {summary}=json(join(dir,'diagnostics.json'))
+      assert.equal(summary.hash,hash)
+      assert.equal(summary.model,'deepseek-flash')
+      assert.equal(summary.continuation,extra?.hash)
+      assert.ok(summary.all.n===40 && summary.calls===charges.length)
+      if (!summary.reconciled) {
+        assert.ok(extra && summary.preflightBlocks.length>0)
+        assert.deepEqual(summary.safetyStops,summary.preflightBlocks)
+        for (const id of config.ids) {
+          const attempts=[...records(join(dir,'B'),id),...records(join(dir+'-rest','B'),id)]
+          assert.equal(attempts.length,1)
+          assert.ok(attempts[0].accounted || summary.preflightBlocks.includes(id))
+        }
+      }
+      result[lane.startsWith('replay')?'replay':'fresh']=summary
+    }
+    return {lane,calls:charges.length,maxCalls,maxUsd,reservedUsd:+reservedUsd.toFixed(8)}
+  })
+  assert.equal(result.replay.seal,blind.seal)
+  assert.notEqual(result.fresh.seal,blind.seal)
+  const sets=[result.regression,result.replay,result.fresh]
+  result.total={n:300,calls:sum(result.spend,s=>s.calls),tokens:sum(sets,s=>s.tokens),
+    knownUsd:+sum(sets,s=>s.knownUsd).toFixed(8),unknownCost:sum(sets,s=>s.unknownCost)}
+  assert.equal(result.total.calls,sum(sets,s=>s.calls??s.ledgerCalls))
+  const audit=json(join(runs,'p11-blind-v1-overlap','diagnostics.json')).summary
+  assert.equal(audit.seal,result.fresh.seal)
+  const fresh=result.spend.find(s=>s.lane==='blind-v1')
+  assert.ok(audit.calls+fresh.calls<=fresh.maxCalls && audit.reservedUsd+fresh.reservedUsd<=fresh.maxUsd)
+  result.supplement=audit
+  result.totalIncludingReruns={n:300+audit.n,calls:result.total.calls+audit.calls,tokens:result.total.tokens+audit.tokens,
+    knownUsd:+(result.total.knownUsd+audit.knownUsd).toFixed(8)}
 }
 console.log(JSON.stringify(result,null,2))

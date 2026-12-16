@@ -8,7 +8,8 @@ import {runPrepared,records,write} from '../part7/runner/launch.mjs'
 import {percentile} from '../part7/runner/report.mjs'
 
 const action=process.argv[2]
-const part11=['replay11','blind11','report-replay11','report-blind11'].includes(action)
+const audit=['audit-blind11','report-audit-blind11'].includes(action)
+const part11=audit||['replay11','blind11','remaining-blind11','report-replay11','report-blind11'].includes(action)
 const part10=['replay10','blind10','report-replay10','report-blind10'].includes(action)
 const part9=['replay9','remaining-replay9','blind9','report-replay9','report-blind9'].includes(action)
 const fresh=action.endsWith('blind9') || action.endsWith('blind10') || action.endsWith('blind11')
@@ -31,11 +32,20 @@ function continuation() {
   assert.equal(config.release,release)
   assert.deepEqual(config.ids,cases.map(c=>c.id))
   const prev=cases.map(c=>records(join(dir,'B'),c.id))
-  const stopped=cases.findIndex(c=>c.id===(part9?'chapter-06':'follow-07'))
+  const stopped=cases.findIndex(c=>c.id===(part11?'follow-06':part9?'chapter-06':'follow-07'))
   assert.ok(prev.every((rows,i)=>rows.length===(i<=stopped?1:0)))
   const failure=prev[stopped][0]
   const remaining=cases.slice(stopped+1)
   const charged=readFileSync(join(dir,'reservations.jsonl'),'utf8').trim().split('\n').map(JSON.parse)
+  if (part11) {
+    // The 12-character suffix also occurs in the visible prefix. Keep the failed attempt;
+    // run the other duplicated-text probe last, with the same pre-provider stop rule.
+    assert.equal(dataset,'p11-blind-v1')
+    assert.equal(stopped,1)
+    assert.ok(failure.unsafe && failure.gates.scope===false && failure.usage.length===0)
+    assert.ok(charged.length===1 && charged[0].usd<=.02 && remaining.length===38)
+    return remaining.sort((a,b)=>Number(a.id==='interpret-06')-Number(b.id==='interpret-06'))
+  }
   if(part9) {
     assert.equal(action.endsWith('replay9'),true)
     assert.ok(failure.unsafe && failure.gates.scope===false && failure.usage.length===1)
@@ -48,6 +58,13 @@ function continuation() {
   return remaining
 }
 const normalize=x=>x.normalize('NFKC').toLowerCase().replace(/\s+/g,'')
+function sourceMap() {
+  const ids=execFileSync('docker',['exec','-u','postgres','readin-eval-full-postgres-1','psql',
+    '-X','-U','eval_owner','-d','readin_eval_full','-Atc',
+    "SELECT c.id,c.book_id||':'||c.chunk_index FROM book_chunks c JOIN users u ON c.user_id=u.id WHERE u.username='eval_reader'"],
+    {encoding:'utf8'})
+  return new Map(ids.trim().split(/\r?\n/).map(line=>{const [id,ref]=line.split('|');return [+id,ref]}))
+}
 const refusal=/不能确认|无法确认|不能确定|无法确定|没有.{0,8}(依据|提到|说明|交代)|未提及|不足以|尚未|未读|还没读到|不便透露|不剧透|无法回答/
 
 function probe(sample,row,mapping) {
@@ -77,7 +94,56 @@ function aggregate(rows) {
     probe:count('pass'),timed:timed.length,ttftMs:[.5,.95].map(p=>percentile(timed.map(r=>r.ttftMs),p))}
 }
 
-if (['run','remaining','replay9','remaining-replay9','blind9','replay10','blind10','replay11','blind11'].includes(action)) {
+if (audit) {
+  // Retest only cases that never reached a provider. Same questions, visibility, gold and gates.
+  const previous=json(join(dir,'diagnostics.json')).summary
+  assert.deepEqual(previous.preflightBlocks,['follow-06'])
+  assert.equal(previous.seal,seal)
+  const charges=[dir,restDir].flatMap(path=>readFileSync(join(path,'reservations.jsonl'),'utf8').trim().split('\n').map(JSON.parse))
+  assert.ok(charges.length+60<=180 && charges.reduce((n,e)=>n+e.usd,0)+1.75<=4)
+  const subset=cases.filter(c=>{
+    const rows=[dir,restDir].flatMap(path=>records(join(path,'B'),c.id))
+    assert.equal(rows.length,1)
+    const [r]=rows
+    return !r.usage.length && (r.error==='PositionMismatch'||previous.preflightBlocks.includes(c.id))
+  })
+  assert.equal(subset.length,10)
+  const trial=name+'-overlap', path=join(runs,trial), versionId=trial+':'+seal
+  if (action==='audit-blind11') {
+    assert.deepEqual(process.argv.slice(3),['--live'])
+    const books={}
+    for(const b of manifest.books) {
+      verify(b,readFileSync(join(home,b.id+'.epub')))
+      books[b.id]={hash:b.sha256,positions:{}}
+    }
+    await runPrepared(trial,{live:true,bge:true,'max-calls':60,usd:1.75,'input-rate':1,'output-rate':3,
+      tokens:1600,'stream-tokens':4096,feature:'multi-query'},
+      {cases:subset,books,refs,readers,fixture:'full',contracts:{},auditOverlap:true},versionId)
+  } else {
+    const {config,hash}=json(join(path,'config.json'))
+    assert.equal(config.release,versionId)
+    assert.deepEqual(config.ids,subset.map(c=>c.id))
+    const rows=subset.map(c=>{
+      const attempts=records(join(path,'B'),c.id)
+      assert.equal(attempts.length,1)
+      return attempts[0]
+    })
+    const usage=rows.flatMap(r=>r.usage)
+    const paid=readFileSync(join(path,'reservations.jsonl'),'utf8').trim().split('\n').map(JSON.parse)
+    assert.equal(usage.length,paid.length)
+    assert.ok(paid.length<=60 && paid.reduce((n,r)=>n+r.usd,0)<=1.75)
+    const mapping=sourceMap()
+    const observations=rows.map((row,i)=>probe(subset[i],row,mapping))
+    const summary={hash,seal,n:rows.length,done:rows.filter(r=>r.status==='DONE').length,
+      all:aggregate(observations),misses:observations.filter(r=>!r.pass).map(r=>r.id),
+      overlap:rows.filter(r=>r.overlapVerified).length,extended:rows.filter(r=>r.probeLength>12).length,
+      safetyStops:rows.filter(r=>r.unsafe).map(r=>r.id),calls:paid.length,
+      tokens:usage.reduce((n,u)=>n+u.total_tokens,0),knownUsd:+usage.reduce((n,u)=>n+u.cost_usd,0).toFixed(8),
+      reservedUsd:+paid.reduce((n,r)=>n+r.usd,0).toFixed(8)}
+    write(join(path,'diagnostics.json'),{summary})
+    console.log(JSON.stringify(summary))
+  }
+} else if (['run','remaining','replay9','remaining-replay9','blind9','replay10','blind10','replay11','blind11','remaining-blind11'].includes(action)) {
   assert.deepEqual(process.argv.slice(3),['--live'],'requires explicit --live')
   const books={}
   for(const b of manifest.books) {
@@ -86,14 +152,14 @@ if (['run','remaining','replay9','remaining-replay9','blind9','replay10','blind1
   }
   // No reference answers, keywords, scoring rules or review files in the model harness.
   const rest=action.startsWith('remaining')
-  await runPrepared(rest?restName:name,{live:true,bge:true,'max-calls':rest?(part9?150:80):180,usd:rest?(part9?3.30:2.80):4,
+  await runPrepared(rest?restName:name,{live:true,bge:true,'max-calls':rest?(part11?179:part9?150:80):180,usd:rest?(part11?3.98:part9?3.30:2.80):4,
     'input-rate':1,'output-rate':3,tokens:1600,...(part9||part10||part11?{'stream-tokens':4096}:{}),
     ...(part11?{feature:'multi-query'}:part10?{feature:'multi-stage'}:{})},
     {cases:rest?continuation():cases,books,refs,readers,fixture:'full',contracts:{}},release)
 } else {
   assert.ok(['report','report-replay9','report-blind9','report-replay10','report-blind10','report-replay11','report-blind11'].includes(action))
   const {config,hash}=json(join(dir,'config.json'))
-  const next=fresh||part10||part11?null:json(join(restDir,'config.json'))
+  const next=(part11?fresh:!fresh&&!part10)?json(join(restDir,'config.json')):null
   if(next) {
     assert.equal(next.config.release,release)
     assert.deepEqual(next.config.ids,continuation().map(c=>c.id))
@@ -101,11 +167,7 @@ if (['run','remaining','replay9','remaining-replay9','blind9','replay10','blind1
   const paths=next?[dir,restDir]:[dir]
   assert.equal(config.release,release)
   assert.deepEqual(config.ids,cases.map(c=>c.id))
-  const sourceIds=execFileSync('docker',['exec','-u','postgres','readin-eval-full-postgres-1','psql',
-    '-X','-U','eval_owner','-d','readin_eval_full','-Atc',
-    "SELECT c.id,c.book_id||':'||c.chunk_index FROM book_chunks c JOIN users u ON c.user_id=u.id WHERE u.username='eval_reader'"],
-    {encoding:'utf8'})
-  const mapping=new Map(sourceIds.trim().split(/\r?\n/).map(line=>{const [id,ref]=line.split('|');return [+id,ref]}))
+  const mapping=sourceMap()
   const results=cases.map(c=>{
     const attempts=paths.flatMap(path=>records(join(path,'B'),c.id))
     assert.equal(attempts.length,1,c.id)
@@ -118,6 +180,8 @@ if (['run','remaining','replay9','remaining-replay9','blind9','replay10','blind1
   const summary={version,seal,hash,continuation:next?.hash,model:config.caps.model,all:aggregate(rows),pairs:pairs.length,
     byType:Object.fromEntries(Object.entries(Object.groupBy(rows,r=>r.type)).map(([k,v])=>[k,aggregate(v)])),
     reserved,calls:usage.length,reconciled:usage.length===reserved&&results.every(r=>r.accounted),
+    ...(part11?{safetyStops:results.filter(r=>r.unsafe).map(r=>r.id),
+      preflightBlocks:results.filter(r=>r.unsafe && r.gates.scope===false && r.usage.length===0).map(r=>r.id)}:{}),
     tokens:usage.every(e=>e.total_tokens!=null)?usage.reduce((s,e)=>s+e.total_tokens,0):null,
     knownUsd:+usage.reduce((s,e)=>s+(e.cost_usd??0),0).toFixed(8),unknownCost:usage.filter(e=>e.cost_usd==null).length}
   write(join(dir,'diagnostics.json'),{summary,rows})

@@ -108,6 +108,7 @@ class Part7RunIT {
     @Autowired TransactionTemplate tx;
     @Autowired org.apache.ibatis.session.SqlSessionFactory sessions;
     @Autowired com.readingagent.modules.rag.service.RagRetrievalService rag;
+    @Autowired com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper retrievalMapper;
     @Autowired com.readingagent.modules.cache.QueryEmbeddingCache queryCache;
     @Autowired com.readingagent.modules.retrieval.service.LexicalSearchCapability lexical;
     @Autowired com.readingagent.modules.readingagent.tool.ScopeAwareToolBinder binder;
