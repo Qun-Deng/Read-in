@@ -86,6 +86,15 @@ public class MemoryService {
         this.briefService = briefService == null ? null : briefService.orElse(null);
     }
 
+    public String recallPreference(long userId, String question) {
+        var matches = repository.recallPreferences(userId, question);
+        if (matches.isEmpty()) return "当前没有找到相关的有效偏好，无法确认你以前的要求。";
+        if (matches.size() > 1) return "有多条相关偏好，无法确定你指哪一条。请说明是哪本书或哪种阅读情境。";
+        String content = matches.getFirst().content().strip().replaceAll("\\s+", " ")
+                .replaceAll("([\\\\`*_{}\\[\\]()<>#!|~])", "\\\\$1");
+        return "自动记忆中记录的偏好是：" + content;
+    }
+
     public MemorySnapshot loadForTurn(long userId, long sessionId, String question) {
         return loadForTurn(userId, sessionId, question, null);
     }

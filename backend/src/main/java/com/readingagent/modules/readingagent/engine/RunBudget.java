@@ -17,7 +17,7 @@ final class RunBudget {
         this.cancelled = cancelled;
         this.deadline = deadline;
         remainingTools = switch (task) {
-            case EXPLAIN_SELECTION, HISTORY_UNAVAILABLE -> 0;
+            case EXPLAIN_SELECTION, HISTORY_UNAVAILABLE, MEMORY_RECALL -> 0;
             case DIRECT_STATS -> 1;
             case ENTITY_RECALL, RESUME_READING -> Math.min(2, tools);
             case CROSS_BOOK_COMPARE -> Math.min(6, tools);
@@ -25,7 +25,7 @@ final class RunBudget {
             case LEGACY -> tools;
         };
         remainingChat = switch (task) {
-            case DIRECT_STATS, HISTORY_UNAVAILABLE -> 0;
+            case DIRECT_STATS, HISTORY_UNAVAILABLE, MEMORY_RECALL -> 0;
             case EXPLAIN_SELECTION, RESUME_READING -> 1;
             case ENTITY_RECALL, LINKED_READING -> Math.min(2, decisions);
             case CROSS_BOOK_COMPARE -> Math.min(2, decisions) + 1;

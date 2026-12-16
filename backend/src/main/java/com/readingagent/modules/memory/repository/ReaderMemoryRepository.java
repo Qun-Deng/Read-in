@@ -69,6 +69,19 @@ public class ReaderMemoryRepository {
                 """, (rs, i) -> mapMemory(rs), userId, bounded);
     }
 
+    private List<ReaderMemoryVO> activePreferences(long userId) {
+        return jdbc.query("""
+                SELECT id, memory_type, content, source_session_id, book_ids, salience, last_accessed_at, created_at
+                FROM reader_memories WHERE user_id=? AND status='ACTIVE' AND valid_until IS NULL
+                AND memory_type='PREFERENCE_HINT' ORDER BY updated_at DESC, id DESC LIMIT 100
+                """, (rs, i) -> mapMemory(rs), userId);
+    }
+
+    public List<ReaderMemoryVO> recallPreferences(long userId, String question) {
+        var topic = PreferenceRecall.topic(question);
+        return topic == null ? List.of() : topic.current(activePreferences(userId));
+    }
+
     public List<ReaderMemoryVO> recall(long userId, String query, String embeddingLiteral, int limit) {
         return recall(userId, query, embeddingLiteral, null, limit);
     }
@@ -78,11 +91,7 @@ public class ReaderMemoryRepository {
         List<ReaderMemoryVO> recalled = searchActive(userId, query, embeddingLiteral, activeBookId, limit);
         var topic = PreferenceRecall.topic(query);
         if (topic != null) {
-            var preferences = jdbc.query("""
-                    SELECT id, memory_type, content, source_session_id, book_ids, salience, last_accessed_at, created_at
-                    FROM reader_memories WHERE user_id=? AND status='ACTIVE' AND valid_until IS NULL
-                    AND memory_type='PREFERENCE_HINT' ORDER BY updated_at DESC, id DESC LIMIT 100
-                    """, (rs, i) -> mapMemory(rs), userId);
+            var preferences = activePreferences(userId);
             recalled = topic.merge(query, activeBookId, preferences, recalled, Math.max(1, Math.min(limit, 10)));
         }
         if (!recalled.isEmpty()) {

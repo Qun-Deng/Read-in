@@ -280,7 +280,7 @@ public class ReadingAgentStreamService {
             store.complete(userId, turn, filtered.text(), filtered.cited(), actions, turnUsage, execution.pending());
             finishTrace(runId, userId, execution, "COMPLETED", elapsedMs(runStart), null);
             log.info("Agent usage runId={} task={} costStatus={}", runId, execution.task(),
-                    execution.task() == TaskRouter.Task.DIRECT_STATS ? "ZERO_CALLS"
+                    execution.task() == TaskRouter.Task.DIRECT_STATS || execution.task() == TaskRouter.Task.MEMORY_RECALL ? "ZERO_CALLS"
                             : turnUsage == null || turnUsage.costUsd() == null ? "UNKNOWN" : "PRICED");
 
             stream.done(new ReadingAgentResponseVO(
@@ -300,6 +300,7 @@ public class ReadingAgentStreamService {
         // Background job submission cannot undo a committed answer.
         try {
             if (execution.task() == TaskRouter.Task.DIRECT_STATS || execution.task() == TaskRouter.Task.HISTORY_UNAVAILABLE
+                    || execution.task() == TaskRouter.Task.MEMORY_RECALL
                     || execution.task() == TaskRouter.Task.ENTITY_RECALL
                     || execution.task() == TaskRouter.Task.RESUME_READING
                     || execution.task() == TaskRouter.Task.LINKED_READING) return;
@@ -332,9 +333,10 @@ public class ReadingAgentStreamService {
 
     private ReadingAgentResponseVO.TurnUsage resolveTurnUsage(
             long userId, Long runId, TaskRouter.Task task, long durationMs) {
-        if (task == TaskRouter.Task.DIRECT_STATS) {
+        if (task == TaskRouter.Task.DIRECT_STATS || task == TaskRouter.Task.MEMORY_RECALL) {
             return new ReadingAgentResponseVO.TurnUsage(
-                    runId, "direct-stats", 0, 0, 0, BigDecimal.ZERO, durationMs, false);
+                    runId, task == TaskRouter.Task.MEMORY_RECALL ? "memory-recall" : "direct-stats",
+                    0, 0, 0, BigDecimal.ZERO, durationMs, false);
         }
         if (runId == null || usageLedger.isEmpty()) {
             return null;

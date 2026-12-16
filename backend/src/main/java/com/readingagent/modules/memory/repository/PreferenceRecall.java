@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /** Index explicit, current preferences by reading task at recall time. Never infer a preference value. */
-enum PreferenceRecall {
+public enum PreferenceRecall {
     HINT("提示|谜底|剧透|卡住"),
     RELATIONS("人物关系|角色关系|人物关联"),
     CHARACTERS("人名|人物|称谓|身世|称呼|本名"),
@@ -21,6 +21,25 @@ enum PreferenceRecall {
 
     private static final Pattern PERSONAL = Pattern.compile("我|习惯|之前|上次|以前|希望|偏好|提醒过|怎么讲|按.*设定");
     private final Pattern words;
+    private static final Pattern RECALL = Pattern.compile(
+            "喜欢|偏好|习惯|提醒过|希望|我要求|我当时|之前设定|以前定过|怎么讲|哪个排前面|我设定|我曾说|我设置");
+    private static final Pattern MIXED = Pattern.compile(
+            "《|笔记|批注|划线|札记|原文|书中|帮我|请用|给我|记住|修改|改成|更改|忘掉|停用|删除|联网|推荐|并且|顺便|再帮");
+
+    public static boolean explicitQuestion(String question) {
+        return question != null && question.length() <= 80 && topic(question) != null
+                && RECALL.matcher(question).find() && !MIXED.matcher(question).find()
+                && question.matches("[^？?。；;]+(?:[？?]|吗|呢|怎样|什么|如何|怎么|哪种|哪些|多少|谁先)[。]?");
+    }
+
+    List<ReaderMemoryVO> current(List<ReaderMemoryVO> active) {
+        var distinct = new java.util.LinkedHashMap<String,ReaderMemoryVO>();
+        for (var item : active) {
+            if (matches(item)) distinct.putIfAbsent(item.content().strip(),item);
+            if (distinct.size() == 3) break;
+        }
+        return List.copyOf(distinct.values());
+    }
 
     PreferenceRecall(String terms) {
         this.words = Pattern.compile(terms);

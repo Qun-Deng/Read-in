@@ -301,6 +301,16 @@ public class ReadingAgentEngine {
             return result(run, envelope, Flux.just("在当前阅读范围内，我看不到之前的对话，无法确认上次聊到哪里。"
                     + "你可以提示我一个关键词，或者让我回顾已读原文。"));
         }
+        if (task == Task.MEMORY_RECALL) {
+            long start = System.nanoTime();
+            String text = memoryService.map(service -> service.recallPreference(scope.userId(), request.question()))
+                    .orElse("自动记忆暂不可用。");
+            run.step(NODE_RESOLVE_SCOPE, "核对当前有效的阅读偏好", elapsedMs(start));
+            var envelope = contextAssembler.assemble(scope, request.question(), null, List.of(), run.registry,
+                    null, null, List.of());
+            run.budget.checkActive();
+            return result(run, envelope, Flux.just(text));
+        }
         if (task == Task.DIRECT_STATS) {
             return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()),
                     () -> executeDirectStats(run, request));
@@ -311,7 +321,7 @@ public class ReadingAgentEngine {
             case CROSS_BOOK_COMPARE -> executeComparison(run, effective, model, questionId, reply);
             case LEGACY -> executeLegacy(run, sessionId, request, visibleHistory, model);
             case ENTITY_RECALL, EXPLAIN_SELECTION -> executeReadingTask(run, request, decision.subject(), model);
-            case DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING, LINKED_READING -> throw new IllegalStateException("Task already handled");
+            case DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING, LINKED_READING, MEMORY_RECALL -> throw new IllegalStateException("Task already handled");
         });
     }
 

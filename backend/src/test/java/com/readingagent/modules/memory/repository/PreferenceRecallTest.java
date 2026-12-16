@@ -7,6 +7,16 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class PreferenceRecallTest {
+    @Test void simpleQuestionsOnlyAndNeverResolveConflictsByRecency() {
+        assertThat(PreferenceRecall.explicitQuestion("我喜欢怎么整理人物关系？")).isTrue();
+        for (String q : List.of("人物关系是什么？","按我偏好帮我分析人物关系？","我希望修改人物偏好？","我之前的批注提过人物吗？")) {
+            assertThat(PreferenceRecall.explicitQuestion(q)).isFalse();
+        }
+        var first = preference(1,7,false);
+        var other = new ReaderMemoryVO(2L,MemoryType.PREFERENCE_HINT,"不要给提示",null,null,null,null,null);
+        assertThat(PreferenceRecall.HINT.current(List.of(preference(3,7,true),first,first,other)))
+                .containsExactly(first,other);
+    }
     @Test
     void bookTitlesAndAdjacentTopicsCannotSuppressTheRequestedPreference() {
         var clue = new ReaderMemoryVO(1L,MemoryType.PREFERENCE_HINT,"按案件归类线索",null,null,null,null,null);

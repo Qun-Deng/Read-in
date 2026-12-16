@@ -194,6 +194,11 @@ class Part7RunIT {
             active.recalled = json.valueToTree(result);
             return result;
         }).when(memoryRepo).recall(anyLong(),anyString(),any(),any(),anyInt());
+        doAnswer(inv -> {
+            var result = (List<?>) inv.callRealMethod();
+            active.recalled = json.valueToTree(result);
+            return result;
+        }).when(memoryRepo).recallPreferences(anyLong(),anyString());
         var reset = new Part7Reset(db);
         for (var test : plan.required("cases")) {
             String id = test.required("id").asText();

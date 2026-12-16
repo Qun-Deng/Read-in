@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 /** High-confidence shortcuts only. A hint never changes the server-resolved scope. */
 @Component
 public class TaskRouter {
-    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL, CROSS_BOOK_COMPARE, DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING, LINKED_READING }
+    public enum Task { LEGACY, EXPLAIN_SELECTION, ENTITY_RECALL, CROSS_BOOK_COMPARE, DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING, LINKED_READING, MEMORY_RECALL }
 
     public record Decision(Task task, String subject) {
         Decision(Task task) { this(task, null); }
@@ -69,6 +69,12 @@ public class TaskRouter {
                 throw new BusinessException(400, "续读回顾仅支持本书已读范围");
             }
             return new Decision(Task.RESUME_READING);
+        }
+        if (scope.level() == ScopeLevel.LIBRARY && scope.bookId() == null && !scope.spoilerGuard()
+                && scope.graphAnchor() == null && scope.selection() == null && !scope.allowExternalKnowledge()
+                && hint.isEmpty() && !hasHistory
+                && com.readingagent.modules.memory.repository.PreferenceRecall.explicitQuestion(question)) {
+            return new Decision(Task.MEMORY_RECALL);
         }
         if (directStats && scope.level() == ScopeLevel.LIBRARY && scope.bookId() == null
                 && scope.graphAnchor() == null && scope.selection() == null
