@@ -1,4 +1,8 @@
-# 历史评测索引
+# 评测索引
+
+[Part 7.6 首轮实测](part7-live-v1.md) · [分组指标](part7-live-v1.json)
+
+## 历史评测
 
 以下结果只说明当时版本和语料的表现，不是 [Part 7](../part7/README.md) 的成绩。
 
