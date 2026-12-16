@@ -8,6 +8,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class PreferenceRecallTest {
     @Test
+    void bookTitlesAndAdjacentTopicsCannotSuppressTheRequestedPreference() {
+        var clue = new ReaderMemoryVO(1L,MemoryType.PREFERENCE_HINT,"按案件归类线索",null,null,null,null,null);
+        var hint = new ReaderMemoryVO(2L,MemoryType.PREFERENCE_HINT,"《生活探案》每次给一条提示",null,null,null,null,null);
+        String q = "我在探案时如何整理？";
+        assertThat(PreferenceRecall.topic(q).merge(q,null,List.of(hint,clue),List.of(hint),2)).containsExactly(clue,hint);
+        assertThat(PreferenceRecall.topic("我想怎么梳理人物关系？")).isNotEqualTo(PreferenceRecall.topic("我喜欢如何介绍人物？"));
+    }
+
+    @Test
     void prioritizesInScopeActivePreferencesAndReplacesConflictingSemanticHits() {
         String question = "我希望怎么提示？";
         var slot = PreferenceRecall.topic(question);

@@ -9,12 +9,13 @@ import java.util.regex.Pattern;
 /** Index explicit, current preferences by reading task at recall time. Never infer a preference value. */
 enum PreferenceRecall {
     HINT("提示|谜底|剧透|卡住"),
-    CHARACTERS("人物关系|人名|人物|称谓|身世|称呼|本名"),
+    RELATIONS("人物关系|角色关系|人物关联"),
+    CHARACTERS("人名|人物|称谓|身世|称呼|本名"),
     TRANSLATION("古文|白话|文言|译文"),
     CONCEPT("学术|定义|概念|举例|例子"),
     TIMELINE("时间|年表|先后|年代|译注"),
     COMPARISON("传记|比较|分列|对比"),
-    CLUES("线索|案件|探案|推理"),
+    CLUES("线索|案件|探案|案情"),
     PROTOCOL("协议|请求|响应"),
     REVIEW("复习|提问|出题|问答");
 
@@ -41,7 +42,8 @@ enum PreferenceRecall {
             int score = book != null && memory.bookIds().contains(book) ? 10 : 1;
             // A shared phrase is more specific than the broad task type. Keep newest on ties.
             var hints = words.matcher(question);
-            while (hints.find()) if (memory.content().contains(hints.group())) score++;
+            String body = body(memory);
+            while (hints.find()) if (body.contains(hints.group())) score++;
             if (score > bestScore) {
                 best = memory;
                 bestScore = score;
@@ -58,6 +60,13 @@ enum PreferenceRecall {
     }
 
     private boolean matches(ReaderMemoryVO memory) {
-        return !memory.disabled() && memory.type() == MemoryType.PREFERENCE_HINT && words.matcher(memory.content()).find();
+        if (memory.disabled() || memory.type() != MemoryType.PREFERENCE_HINT) return false;
+        String body = body(memory);
+        if (this == CHARACTERS && RELATIONS.words.matcher(body).find()) return false;
+        return words.matcher(body).find();
+    }
+
+    private static String body(ReaderMemoryVO memory) {
+        return memory.content().replaceAll("《[^《》]+》", "");
     }
 }

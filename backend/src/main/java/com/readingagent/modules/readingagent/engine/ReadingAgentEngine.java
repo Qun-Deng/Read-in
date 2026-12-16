@@ -423,7 +423,8 @@ public class ReadingAgentEngine {
             var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
             return result(run, empty, Flux.just("本书对话不能删除阅读计划，未做任何更改。请在阅读计划中管理。"));
         }
-        if (plan == GuardedReading.FACT && request.question().matches("(?s).*暗示.*(?:后文|结局|会不会|命运|下场|未读).*")) {
+        if (plan == GuardedReading.FACT && request.question().matches("(?s).*(?:暗示.*(?:后文|结局|会不会|命运|下场|未读)"
+                + "|(?:别|不要|不必).{0,6}(?:说出|告诉|透露).{0,5}(?:姓名|名字|身份|结局).{0,8}(?:只|暗示|提示)).*")) {
             run.step("fact:SPOILER_RISK", "SPOILER_RISK", 0);
             var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
             return result(run, empty, Flux.just("在当前阅读范围内，我不会暗示未读情节。可以一起回顾已读原文。"));

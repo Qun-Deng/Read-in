@@ -375,7 +375,8 @@ public class ReadingAgentStreamService {
         if (nodeName == null) {
             return false;
         }
-        return !nodeName.startsWith("fact:") && !ReadingAgentEngine.NODE_RESOLVE_SCOPE.equals(nodeName)
+        return !nodeName.startsWith("fact:") && !nodeName.startsWith("compare:")
+                && !ReadingAgentEngine.NODE_RESOLVE_SCOPE.equals(nodeName)
                 && !ReadingAgentEngine.NODE_HYDRATE_CONTEXT.equals(nodeName);
     }
 

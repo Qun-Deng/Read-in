@@ -11,7 +11,7 @@ public record ComparisonRequest(List<Title> titles, String topic, boolean notes,
 
     private static final Pattern TITLE = Pattern.compile("《([^《》\\n]{1,255})》(?:（作者：([^（）\\n]{1,120})）)?");
     private static final Pattern COMPARE = Pattern.compile(
-            "比较|对照|对比|异同|不同|相同|共同|区别|差异|相似|分别|如何写|如何看待|怎样描写|有何联系|互相印证|各找一种|分别呈现");
+            "比较|对照|对比|异同|不同|相同|共同|区别|差异|相似|分别|如何写|如何看待|怎样描写|有何联系|互相印证|各找一种|(?:中|里)的.{1,24}是.{1,20}还是");
     private static final Pattern OTHER = Pattern.compile(
             "联网|网络搜索|外部资料|生成札记|写一篇|保存|添加|调整计划|创建计划|只看笔记|只比较笔记|不要比较|不做对比");
     private static final Pattern PERSONAL = Pattern.compile(
