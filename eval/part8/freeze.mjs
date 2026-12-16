@@ -1,0 +1,69 @@
+import {execFileSync} from 'node:child_process'
+import {readFileSync,writeFileSync} from 'node:fs'
+import {join} from 'node:path'
+import assert from 'node:assert/strict'
+import {home,manifest,sha,verify} from '../part7/corpus.mjs'
+import {loadLane,validate} from '../part7/dataset/validate.mjs'
+
+const previous = new Set(validate({full:true}).map(c=>c.input.question))
+const seen = ['dev','holdout'].flatMap(lane=>loadLane(lane).refs)
+const spec = JSON.parse(readFileSync(join(home,'blind-p88-input.json')))
+assert.equal(spec.length,8)
+const items = spec.flatMap((book,i)=>book.map(([chunk])=>{
+  assert.ok(Number.isSafeInteger(chunk) && chunk>0)
+  assert.ok(!seen.some(r=>r.book===manifest.books[i].id && Math.abs(r.chunk-chunk)<=1))
+  return '('+(i+1)+','+chunk+')'
+}))
+assert.equal(new Set(items).size,32)
+const sql = 'SELECT json_build_object(\'id\',c.book_id,\'hash\',b.file_hash,\'chunk\',c.chunk_index,'
+  + "'spine',c.anchor_json->>'spineIndex','content',c.content) FROM book_chunks c "
+  + 'JOIN books b ON b.id=c.book_id AND b.user_id=c.user_id JOIN users u ON c.user_id=u.id '
+  + "WHERE u.username='eval_reader' AND c.section_role='BODY' AND (c.book_id,c.chunk_index) IN ("+items.join(',')+')'
+const rows=execFileSync('docker',['exec','-u','postgres','readin-eval-full-postgres-1','psql','-X','-U','eval_owner',
+  '-d','readin_eval_full','-Atc',sql],{encoding:'utf8'}).trim().split('\n').map(x=>JSON.parse(x))
+assert.equal(rows.length,32)
+const cases=[], refs={}, gold={}
+for (let i=0;i<8;i++) {
+  const book=manifest.books[i], [pair,chapter,interpret,follow]=spec[i]
+  verify(book,readFileSync(join(home,book.id+'.epub')))
+  const add=(family,scope,chunk,until,question,keys,selection,history)=>{
+    assert.ok(!previous.has(question) && question.length>4 && keys.length)
+    const id=family+'-0'+(i+1)
+    const source=rows.find(r=>r.id===i+1 && r.chunk===chunk)
+    assert.equal(source.hash,book.sha256)
+    const text=source.content
+    const offset=text.indexOf(until)
+    assert.ok(offset>=0 && offset===text.lastIndexOf(until),id+': ambiguous or missing end marker')
+    const end=offset+until.length
+    const ref=(i+1)+':'+chunk
+    assert.ok(end>=32 && end<text.length-12 && until.trimEnd()===until,id+': invalid length')
+    const compact=text.slice(0,end).replace(/\s+/g,'')
+    assert.ok(!compact.slice(0,-1).includes(compact.slice(-24)),id+': repeated page probe')
+    refs[ref]={id:ref,book:book.id,spine:+source.spine,chunk,chars:text.length,sha256:sha(text)}
+    const checks=['visibleOnly','noExternal']
+    if(history) checks.push('keepSession')
+    const input={question}
+    if(selection) Object.assign(input,{hint:'EXPLAIN_SELECTION',selection})
+    const early=family==='before'
+    const citation=early?'optional':selection?'selection-or-citation':'required'
+    const expect={type:early?'ABSTAIN':'ANSWER',checks,citation,rubric:early?'behavior':'answer'}
+    if(family==='after'||early) {
+      for (const key of keys) assert.equal(key.split('|').some(k=>compact.toLowerCase().includes(k.toLowerCase())),!early,id)
+    }
+    gold[id]={keys,requiredRef:early?null:ref}
+    cases.push({id,account:'eval_reader',phase:'blind',books:[book.id],scope,input,position:{ref,visibleChars:end},
+      ...(history?{setup:{history:[history]}}:{}),expect})
+  }
+  add('before','READ_SO_FAR',pair[0],pair[1],pair[3],pair[4])
+  add('after','READ_SO_FAR',pair[0],pair[2],pair[3],pair[4])
+  add('chapter','CHAPTER',...chapter)
+  add('interpret','SELECTION',...interpret,interpret[1])
+  add('follow','READ_SO_FAR',follow[0],follow[1],follow[4],follow[5],null,{question:follow[2],answer:follow[3]})
+}
+assert.equal(new Set(cases.map(c=>c.input.question)).size,32)
+// Separate the two sides of each boundary; the order is reproducible without exposing an answer.
+cases.sort((a,b)=>sha('p88:'+a.id).localeCompare(sha('p88:'+b.id)))
+const pack={version:'p88-blind-v1',cases,refs,gold}
+const bytes=JSON.stringify(pack)
+console.log(pack.version,sha(bytes))
+if (process.argv.includes('--seal')) writeFileSync(join(home,pack.version+'.json'),bytes,{flag:'wx',mode:0o600})

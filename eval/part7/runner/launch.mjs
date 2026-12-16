@@ -85,8 +85,15 @@ async function launch(batch, out, arm, cfg, proxy) {
 }
 
 export async function run(name, options) {
-  const dir=join(runs,safeName(name))
   const batch=await plan(options)
+  return runPrepared(name,options,batch,release.version)
+}
+
+// Independent sealed sets reuse exactly the same sandbox, provider and stop conditions.
+export async function runPrepared(name, options, batch, version) {
+  const dir=join(runs,safeName(name))
+  assert.ok(version && batch.cases.length && batch.cases.every(c=>/^[a-z]+-[0-9]{2}$/.test(c.id)))
+  assert.equal(new Set(batch.cases.map(c=>c.id)).size,batch.cases.length)
   const live=options.live ? policy(options) : null
   const arms=options.arms ?? 'B'
   assert.ok(['A','B','AB'].includes(arms))
@@ -94,7 +101,7 @@ export async function run(name, options) {
   assert.ok(tasks.includes(feature))
   if (feature==='hybrid-bigrams') assert.ok(options.bge && !options.ablate,'hybrid-bigrams requires --bge without --ablate')
   const base=tasks.filter(t=>t!==feature && !t.endsWith('-bigrams'))
-  const config={release:release.version,mode:live?'live':'offline',caps:live?.caps ?? null,fixture:batch.fixture,feature,
+  const config={release:version,mode:live?'live':'offline',caps:live?.caps ?? null,fixture:batch.fixture,feature,
     index:options.bge?'bge-f03589c':'lexical-only',ablate:!!options.ablate,
     arms:Object.fromEntries([...arms].map(arm=>[arm,arm==='B'?[...base,feature]:base])),
     ids:batch.cases.map(c=>c.id)}
