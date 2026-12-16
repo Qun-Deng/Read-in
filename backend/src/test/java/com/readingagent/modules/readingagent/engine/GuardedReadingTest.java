@@ -18,6 +18,27 @@ class GuardedReadingTest {
             null, null, ZoneOffset.UTC, UUID.randomUUID());
 
     @Test
+    void keepsBothNamesAsUntrustedSearchHintsForFollowUps() {
+        var history = List.of(new HistoryMessage("USER", "阿宁是谁？"), new HistoryMessage("ASSISTANT", "是张宁。"));
+        var follow = FollowUpQuery.resolve(book, "她去了哪里？", history);
+        assertThat(follow.names()).containsExactly("张宁","阿宁");
+        assertThat(follow.query()).contains("张宁", "阿宁", "去了哪里");
+    }
+
+    @Test
+    void sentenceIdsAreBoundToVisiblePassagesAndUntrustedClaimsAreNotEmitted() {
+        var registry = new EvidenceRegistry();
+        registry.registerPassage(7L,3L,"海港","一","雾散了。管理员在东门。",1,3,"BODY");
+        var result = FactAnswer.verify("""
+                {"status":"SUPPORTED","items":[{"id":"C1:S2","answer":"西门"},{"id":"C1:S3","answer":"未来"}]}
+                """,registry.allEvidence());
+        assertThat(result.reason()).isEqualTo(FactAnswer.Reason.UNKNOWN_ID);
+        assertThat(result.status()).isEqualTo(FactAnswer.Status.PARTIAL);
+        assertThat(result.text()).contains("管理员在东门。","[C1]").doesNotContain("西门","未来","雾散");
+        assertThat(FactAnswer.verify("{broken",registry.allEvidence()).reason()).isEqualTo(FactAnswer.Reason.INVALID_OUTPUT);
+    }
+
+    @Test
     void resolvesAnExplicitSubjectBeforeSearchAndAsksWhenTwoArePlausible() {
         var prior = new HistoryMessage("USER", "谁负责登记？");
         var single = List.of(prior, new HistoryMessage("ASSISTANT", "是林舟。[C1]"));

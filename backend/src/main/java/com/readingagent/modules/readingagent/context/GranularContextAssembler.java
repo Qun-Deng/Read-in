@@ -143,6 +143,42 @@ public class GranularContextAssembler {
                 .toList();
     }
 
+    public PromptEnvelope assembleFacts(ResolvedScope scope, String question, String hint,
+            List<HistoryMessage> history, EvidenceRegistry registry, List<String> names) {
+        int budget = scope.level() == ScopeLevel.SELECTION ? BUDGET_SELECTION : BUDGET_CHAPTER_OR_READ;
+        var user = new StringBuilder();
+        appendScopeHeader(user, scope, hint);
+        if (!scope.chapterOnly()) appendHistory(user, limitHistory(history, 4));
+        if (!names.isEmpty()) user.append("<search_hints trust=\"untrusted\">")
+                .append(escape(toJson(names))).append("</search_hints>\n");
+        var candidates = visibleRegistered(scope, registry).stream()
+                .filter(e -> e.item().type() == EvidenceType.PASSAGE).toList();
+        var ordered = rank(scope, question + (names.isEmpty() ? "" : " " + String.join(" ", names)), candidates);
+        if (names.size() > 1) {
+            // Prioritize joint mentions, without crowding out other relevant material.
+            ordered = ordered.stream().sorted(Comparator.comparingLong((RegisteredEvidence entry) ->
+                    names.stream().allMatch(n -> entry.item().text().contains(n)) ? 1 : 0).reversed()).toList();
+        }
+        var selected = new ArrayList<EvidenceItem>();
+        var sentences = new LinkedHashMap<String,String>();
+        int used = 0;
+        for (var entry : ordered) {
+            var group = new LinkedHashMap<String,String>();
+            for (var s : EvidenceSentence.split(entry.item())) group.put(s.id(), s.text());
+            if (group.isEmpty()) continue;
+            int cost = tokenEstimator.estimate(escape(toJson(group)));
+            if (cost + used > budget) continue;
+            selected.add(entry.item());
+            sentences.putAll(group);
+            used += cost;
+        }
+        user.append("<sentences trust=\"untrusted\">").append(escape(toJson(sentences))).append("</sentences>\n");
+        appendReadingFocus(user, scope.selection());
+        appendQuestion(user, question);
+        return new PromptEnvelope(buildStaticPrefix(scope.level(), null), user.toString(), List.copyOf(selected),
+                used, scope.level().name());
+    }
+
     private PromptEnvelope assembleSelection(
             ResolvedScope scope,
             String staticPrefix,

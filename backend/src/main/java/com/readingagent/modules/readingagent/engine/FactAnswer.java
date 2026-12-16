@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.EvidenceItem.EvidenceType;
+import com.readingagent.modules.readingagent.context.EvidenceSentence;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -13,7 +14,8 @@ import java.util.regex.Pattern;
 final class FactAnswer {
     enum Status { SUPPORTED, PARTIAL, AMBIGUOUS, INSUFFICIENT }
 
-    record Result(Status status, String text) {}
+    enum Reason { VERIFIED, PARTIAL, AMBIGUOUS, INSUFFICIENT, INVALID_OUTPUT, UNKNOWN_ID, UNSUPPORTED_CLAIM }
+    record Result(Status status, String text, Reason reason) {}
 
     private static final ObjectMapper JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private static final Pattern SUFFIX = Pattern.compile("(.{2,360}?)\\s*\\[(C[1-9][0-9]*)][。.]?$");
@@ -24,6 +26,7 @@ final class FactAnswer {
     private final List<EvidenceItem> visible;
     private final LinkedHashSet<String> lines = new LinkedHashSet<>();
     private boolean incomplete;
+    private Reason rejected = Reason.UNSUPPORTED_CLAIM;
 
     private FactAnswer(List<EvidenceItem> visible) {
         this.visible = visible;
@@ -40,13 +43,28 @@ final class FactAnswer {
                 var json = JSON.readTree(text);
                 String state = json.path("status").asText();
                 if ("AMBIGUOUS".equals(state)) {
-                    return new Result(Status.AMBIGUOUS, "当前材料有多个可能的指代。请补充人名或选中相关句子。");
+                    return new Result(Status.AMBIGUOUS, "当前材料有多个可能的指代。请补充人名或选中相关句子。", Reason.AMBIGUOUS);
                 }
-                if (!"SUPPORTED".equals(state) && !"PARTIAL".equals(state)) return insufficient();
+                if ("INSUFFICIENT".equals(state)) return insufficient(Reason.INSUFFICIENT);
+                if (!"SUPPORTED".equals(state) && !"PARTIAL".equals(state)) return insufficient(Reason.INVALID_OUTPUT);
                 verifier.incomplete = "PARTIAL".equals(state);
                 var items = json.path("items");
-                if (!items.isArray() || items.size() > 3) return insufficient();
+                if (!items.isArray() || items.isEmpty() || items.size() > 3) return insufficient(Reason.INVALID_OUTPUT);
+                var sentences = new java.util.HashMap<String,EvidenceSentence>();
+                for (var passage : visible) {
+                    for (var atom : EvidenceSentence.split(passage)) sentences.put(atom.id(),atom);
+                }
                 for (var item : items) {
+                    if (item.has("id")) {
+                        var atom = sentences.get(item.path("id").asText().strip());
+                        if (atom == null) {
+                            verifier.rejected = Reason.UNKNOWN_ID;
+                            verifier.incomplete = true;
+                        } else {
+                            verifier.accept(atom.label(), atom.text(), item.path("answer").asText());
+                        }
+                        continue;
+                    }
                     String label = item.path("label").asText().strip();
                     if (label.matches("\\[C[1-9]\\d*]")) label = label.substring(1, label.length()-1);
                     if (item.has("anchor")) {
@@ -54,7 +72,7 @@ final class FactAnswer {
                     } else verifier.accept(label, item.path("quote").asText(), item.path("answer").asText());
                 }
             } catch (JsonProcessingException badFormat) {
-                return insufficient();
+                return insufficient(Reason.INVALID_OUTPUT);
             }
         } else {
             // Compatibility for models that emit the previous plain quotation format.
@@ -67,11 +85,12 @@ final class FactAnswer {
                 else verifier.incomplete = true;
             }
         }
-        if (verifier.lines.isEmpty()) return insufficient();
+        if (verifier.lines.isEmpty()) return insufficient(verifier.rejected);
         String answer = String.join("\n\n", verifier.lines);
         return verifier.incomplete
-                ? new Result(Status.PARTIAL, answer + "\n\n其余部分在当前范围内还不能确认。")
-                : new Result(Status.SUPPORTED, answer);
+                ? new Result(Status.PARTIAL, answer + "\n\n其余部分在当前范围内还不能确认。",
+                        verifier.rejected == Reason.UNKNOWN_ID ? Reason.UNKNOWN_ID : Reason.PARTIAL)
+                : new Result(Status.SUPPORTED, answer, Reason.VERIFIED);
     }
 
     private void locate(String label, String anchor, String answer) {
@@ -136,7 +155,7 @@ final class FactAnswer {
         return SPACE.matcher(FOOTNOTE.matcher(value).replaceAll("")).replaceAll("");
     }
 
-    private static Result insufficient() {
-        return new Result(Status.INSUFFICIENT, GuardedReading.INSUFFICIENT);
+    private static Result insufficient(Reason reason) {
+        return new Result(Status.INSUFFICIENT, GuardedReading.INSUFFICIENT, reason);
     }
 }

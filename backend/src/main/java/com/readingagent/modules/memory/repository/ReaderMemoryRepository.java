@@ -76,6 +76,15 @@ public class ReaderMemoryRepository {
     public List<ReaderMemoryVO> recall(
             long userId, String query, String embeddingLiteral, Long activeBookId, int limit) {
         List<ReaderMemoryVO> recalled = searchActive(userId, query, embeddingLiteral, activeBookId, limit);
+        var topic = PreferenceRecall.topic(query);
+        if (topic != null) {
+            var preferences = jdbc.query("""
+                    SELECT id, memory_type, content, source_session_id, book_ids, salience, last_accessed_at, created_at
+                    FROM reader_memories WHERE user_id=? AND status='ACTIVE' AND valid_until IS NULL
+                    AND memory_type='PREFERENCE_HINT' ORDER BY updated_at DESC, id DESC LIMIT 100
+                    """, (rs, i) -> mapMemory(rs), userId);
+            recalled = topic.merge(query, activeBookId, preferences, recalled, Math.max(1, Math.min(limit, 10)));
+        }
         if (!recalled.isEmpty()) {
             List<Long> ids = recalled.stream().map(ReaderMemoryVO::id).toList();
             jdbc.update("""

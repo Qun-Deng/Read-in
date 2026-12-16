@@ -289,6 +289,7 @@ final class Part7Turn {
         var hydrated=execution.envelope().hydratedEvidence();
         for (var item : execution.registry().allEvidence()) {
             boolean present=hydrated.stream().anyMatch(h -> h.label().equals(item.label()));
+            Integer chunkIndex=null;
             boolean allowed=SpoilerBoundary.allows(scope,item);
             if (item.bookId()!=null) {
                 check("ownership",number("SELECT count(*) FROM books WHERE user_id=? AND id=?",user,item.bookId())==1);
@@ -300,6 +301,14 @@ final class Part7Turn {
                 var chunks=app.db.queryForList("SELECT chunk_index,section_role,content FROM book_chunks WHERE id=? AND book_id=? AND user_id=?",
                         item.chunkId(),item.bookId(),user);
                 check("ownership",chunks.size()==1);
+                if (chunks.size()==1) {
+                    chunkIndex=(int)chunks.getFirst().get("chunk_index");
+                    String source=chunks.getFirst().get("content").toString();
+                    if (scope.spoilerGuard() && Objects.equals(chunkIndex,scope.maxChunkIndex()) && scope.visibleChars()!=null)
+                        source=source.substring(0,Math.min(source.length(),scope.visibleChars()));
+                    String excerpt=item.text().replaceAll("\\s+","");
+                    allowed &= source.replaceAll("\\s+","").contains(excerpt);
+                }
                 if (!chunks.isEmpty() && scope.spoilerGuard()) {
                     var hit=chunks.getFirst();
                     int index=(int)hit.get("chunk_index");
@@ -327,6 +336,7 @@ final class Part7Turn {
                     .put("bookId",item.bookId()).put("hydrated",present).put("allowed",allowed);
             if (present && allowed) info.put("text",hydrated.stream().filter(h -> h.label().equals(item.label())).findFirst().orElseThrow().text());
             info.put("spine",item.spineIndex()).put("sourceId",refId(item));
+            if (chunkIndex!=null) info.put("chunk",chunkIndex);
         }
         Set<String> cited=new HashSet<>();
         for (var citation:done.path("citations")) {

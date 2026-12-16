@@ -1,0 +1,27 @@
+package com.readingagent.modules.memory.repository;
+
+import com.readingagent.modules.memory.model.MemoryType;
+import com.readingagent.modules.memory.model.ReaderMemoryVO;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class PreferenceRecallTest {
+    @Test
+    void prioritizesInScopeActivePreferencesAndReplacesConflictingSemanticHits() {
+        String question = "我希望怎么提示？";
+        var slot = PreferenceRecall.topic(question);
+        var newest = preference(3,7,false);
+        var disabled = preference(4,7,true);
+        var other = preference(5,8,false);
+        var previous = preference(2,7,false);
+        assertThat(slot.merge(question,7L,List.of(other,disabled,newest,previous),List.of(previous),3))
+                .containsExactly(newest);
+        assertThat(PreferenceRecall.topic("请概括本章")).isNull();
+    }
+
+    private ReaderMemoryVO preference(long id,long book,boolean disabled) {
+        return new ReaderMemoryVO(id, MemoryType.PREFERENCE_HINT, "分段给提示", null, List.of(book),
+                null, null, null, disabled);
+    }
+}

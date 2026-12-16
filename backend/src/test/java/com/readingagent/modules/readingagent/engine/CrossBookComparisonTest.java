@@ -90,6 +90,18 @@ class CrossBookComparisonTest {
     }
 
     @Test
+    void splitsPerBookQuestionsWithoutForcingSeparateTopicsForASharedConcept() {
+        String explicit = "比较《甲》里的城市交通与《乙》中的城乡迁徙。";
+        assertThat(ComparisonRequest.parse(explicit).orElseThrow().searchTopics(explicit))
+                .containsExactly("城市交通", "城乡迁徙");
+        String paired = "《甲》和《乙》里，故乡和异乡分别怎么写？";
+        assertThat(ComparisonRequest.parse(paired).orElseThrow().searchTopics(paired))
+                .containsExactly("故乡", "异乡");
+        assertThat(ComparisonRequest.parse(QUESTION).orElseThrow().searchTopics(QUESTION))
+                .containsExactly("离别", "离别");
+    }
+
+    @Test
     void routesOnlyExplicitTwoTitleComparisonsAndDoesNotInferPermissionToReadNotes() {
         var router = new TaskRouter(false, false, true);
         var request = new ReadingAgentRequest(null, UUID.randomUUID(), QUESTION, null, null);

@@ -138,10 +138,11 @@ final class CrossBookComparison {
             return new Plan(books, request, unavailable, "两处书名指向同一本书，请指定两本不同的书。");
         }
         var titles = books.stream().map(Book::title).toList();
+        var topics = request.searchTopics(question);
         var searches = new ArrayList<Search>();
         for (Need need : Need.values()) {
             if (need.personal && !request.notes()) continue;
-            searches.add(new Search(need, books.get(need.book), need.personal ? "" : request.topic()));
+            searches.add(new Search(need, books.get(need.book), need.personal ? "" : topics.get(need.book)));
         }
         var verified = new EnumMap<Need, EvidenceItem>(Need.class);
         var first = search(run, searches, unavailable, false);
@@ -155,7 +156,7 @@ final class CrossBookComparison {
                     Need need = entry.getKey();
                     if (need.personal && !request.notesForEach()
                             && (verified.containsKey(Need.A_NOTE) || verified.containsKey(Need.B_NOTE))) continue;
-                    if (!need.personal && entry.getValue().equalsIgnoreCase(request.topic())) continue;
+                    if (!need.personal && entry.getValue().equalsIgnoreCase(topics.get(need.book))) continue;
                     retries.add(new Search(need, books.get(need.book), entry.getValue()));
                 }
                 if (!retries.isEmpty()) {
@@ -230,7 +231,8 @@ final class CrossBookComparison {
                 }
             }
         } else {
-            for (var chunk : rag.retrieve(book.id, search.query, retry ? 6 : 4, null)) {
+            var candidates = rag.retrieve(book.id, search.query, retry ? 6 : 4, null);
+            for (var chunk : com.readingagent.modules.rag.rerank.PassageRanker.order(search.query, candidates)) {
                 if (!Long.valueOf(book.id).equals(chunk.bookId()) || !"BODY".equals(chunk.sectionRole())) continue;
                 var anchor = chunk.anchor();
                 items.add(window(new EvidenceItem(null, EvidenceType.PASSAGE, null, null, chunk.chunkId(),

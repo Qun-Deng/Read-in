@@ -18,9 +18,9 @@ enum GuardedReading {
     static final String EXTRACT = """
             防剧透事实核对：历史只用于理解指代，不可用作证据。先核对问题主体，再逐项检查已读原文。
             只输出一个 JSON 对象，不加代码围栏。格式：
-            {"status":"SUPPORTED","items":[{"label":"C1","anchor":"一段能定位答案的连续原文","answer":"答案"}]}
-            每个条目必须有原文标签和一句中的连续定位词（建议6至24字），不必抄写整句。保留原字形，系统会从该条原文中恢复完整依据。
-            最多三项。直接回答问题的短语必须在同句原文里。不要引用无关片段或预测后文。
+            {"status":"SUPPORTED","items":[{"id":"C1:S2","answer":"短答"}]}
+            id 必须是本轮 sentences 中的句子编号，不能使用历史编号。系统会从该句恢复完整依据，不必复述原文。
+            最多三项。直接回答问题的短语必须在该句原文里。勿为凑数选择仅提到人名的无关句。用户只要提示时，不选暴露结果的句子。
             answer 只能摘录引文中直接回答问题的短语，不能漏掉否定、条件或猜测语气，不适合摘录时留空。
             全部有据用 SUPPORTED；仅部分有据用 PARTIAL 并保留可确认的部分；指代不明用 AMBIGUOUS；
             无直接依据时用 INSUFFICIENT。后两者 items 为空。禁止暗示未来，也不要用通识补齐缺项。
@@ -38,6 +38,7 @@ enum GuardedReading {
         if (RISK.matcher(q).find()) return FACT;
         if (PERSONAL_QUERY.matcher(q).find() || "DRAFT_REFLECTION".equals(request.intentHint())) return PERSONAL;
         if (scope.allowExternalKnowledge() && EXTERNAL.matcher(q).find()) return BACKGROUND;
+        if (q.matches("(?s).*(?:叫什么|是什么|比作什么|哪位|哪个|何人|多少|哪里人)[？?。]?$")) return FACT;
         return SYNTHESIS.matcher(q).find() ? INTERPRET : FACT;
     }
 
@@ -58,9 +59,22 @@ enum GuardedReading {
 
     /** Nothing from an unverified token (including split citations) may reach SSE or replay storage. */
     static Flux<String> verified(Flux<String> tokens, List<EvidenceItem> visible) {
+        return verified(tokens, visible, null);
+    }
+
+    static Flux<String> verified(Flux<String> tokens, List<EvidenceItem> visible, RunState run) {
         return tokens.collect(StringBuilder::new, (out, part) -> {
             if (out.length() < 8193) out.append(part, 0, Math.min(part.length(), 8193 - out.length()));
-        }).filter(out -> !out.isEmpty()).map(out -> out.length() > 8192
-                ? INSUFFICIENT : FactAnswer.verify(out.toString(), visible).text()).flux();
+        }).filter(out -> !out.isEmpty()).publishOn(reactor.core.scheduler.Schedulers.boundedElastic()).map(out -> {
+            long start = System.nanoTime();
+            var result = out.length() > 8192
+                    ? new FactAnswer.Result(FactAnswer.Status.INSUFFICIENT, INSUFFICIENT, FactAnswer.Reason.INVALID_OUTPUT)
+                    : FactAnswer.verify(out.toString(), visible);
+            if (run != null) {
+                run.budget.checkActive();
+                run.step("fact:" + result.reason(), result.status().name(), (System.nanoTime()-start)/1_000_000);
+            }
+            return result.text();
+        }).flux();
     }
 }
