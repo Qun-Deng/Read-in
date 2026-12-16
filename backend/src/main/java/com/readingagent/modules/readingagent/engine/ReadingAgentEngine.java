@@ -477,7 +477,10 @@ public class ReadingAgentEngine {
                 .build();
 
         String directAnswer = null;
-        boolean prefetched = (plan.prefetch(scope, request.question(), !history.isEmpty())
+        var needs = com.readingagent.modules.rag.rerank.EvidencePlan.parse(request.question()).needs();
+        boolean compound = plan == GuardedReading.FACT && !needs.isEmpty()
+                && scope.level() == ScopeLevel.READ_SO_FAR && !scope.hasNoVerifiedText() && scope.selection() == null;
+        boolean prefetched = (compound || plan.prefetch(scope, request.question(), !history.isEmpty())
                 || (bookQuestion && follow.subject() != null && !scope.hasNoVerifiedText()))
                 && allowedByName.containsKey("search_passages") && run.budget.reserveTools(1) == 1;
         if (prefetched) {
@@ -500,7 +503,26 @@ public class ReadingAgentEngine {
                     + registry.allRegistered().stream().limit(6).map(EvidenceRegistry::toCompactIndexCard)
                             .collect(Collectors.joining("\n"))));
         }
-        int roundLimit = plan == GuardedReading.FACT ? (prefetched ? 1 : 2)
+        if (prefetched && compound) {
+            var missing = needs.stream().filter(need -> {
+                var relevance = new com.readingagent.modules.readingagent.context.PassageRelevance(need);
+                return registry.allEvidence().stream().noneMatch(e -> e.chunkId() != null && relevance.score(e.text()) >= 2);
+            }).toList();
+            int slots = missing.isEmpty() ? 0 : run.budget.reserveTools(missing.size());
+            run.step("plan:coverage", "分项检索命中 %d/%d".formatted(needs.size()-missing.size(), needs.size()), 0);
+            if (slots > 0) {
+                var queries = new ArrayList<ToolCall>();
+                for (String need : missing.subList(0, slots)) {
+                    String args = TOOL_ARG_MAPPER.createObjectNode().put("query", need).put("limit", 3).toString();
+                    queries.add(new ToolCall("need-" + queries.size(), "function", "search_passages", args));
+                }
+                long start = System.nanoTime();
+                executeToolRoundParallel(scope.userId(), queries, allowedByName, toolContext);
+                run.toolCalls += slots;
+                for (int i = 0; i < slots; i++) run.step("tool:search_passages", "补查分项依据", elapsedMs(start));
+            }
+        }
+        int roundLimit = compound && prefetched ? 0 : plan == GuardedReading.FACT ? (prefetched ? 1 : 2)
                 : plan == GuardedReading.INTERPRET ? Math.min(2, maxDecisionRounds) : maxDecisionRounds;
         while (run.budget.canDecide() && run.decisions < roundLimit
                 && !plan.enoughToRead(request.question(), registry.allEvidence(), follow.subject())) {

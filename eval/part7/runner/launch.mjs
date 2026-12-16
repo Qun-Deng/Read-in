@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { home } from '../corpus.mjs'
 import { release } from '../dataset/validate.mjs'
-import { safeName, runs, plan, fingerprint, tasks, root, json } from './plan.mjs'
+import { safeName, runs, plan, fingerprint, tasks, ranking, root, json } from './plan.mjs'
 import { policy, Allowance, bridge } from './provider.mjs'
 
 export function write(path, data) {
@@ -100,8 +100,12 @@ export async function runPrepared(name, options, batch, version) {
   const feature=options.feature ?? 'entity-recall'
   assert.ok(tasks.includes(feature))
   if (feature==='hybrid-bigrams') assert.ok(options.bge && !options.ablate,'hybrid-bigrams requires --bge without --ablate')
-  if(feature==='multi-stage') assert.ok(options.bge && !options.ablate,'multi-stage requires --bge without --ablate')
-  const base=tasks.filter(t=>t!==feature && !t.endsWith('-bigrams') && t!=='multi-stage')
+  if(ranking.includes(feature)) assert.ok(options.bge && !options.ablate,'ranking requires --bge without --ablate')
+  if(feature.endsWith('-encoder')) assert.ok(!live && options.family==='retrieval','local retrieval only')
+  const base=tasks.filter(t=>t!==feature && !t.endsWith('-bigrams') && !ranking.includes(t))
+  if (ranking.includes(feature) && feature!=='multi-stage') base.push('multi-stage')
+  if (['child-windows','cross-encoder','child-encoder'].includes(feature)) base.push('multi-query')
+  if (feature==='child-encoder') base.push('child-windows')
   const config={release:version,mode:live?'live':'offline',caps:live?.caps ?? null,fixture:batch.fixture,feature,
     index:options.bge?'bge-f03589c':'lexical-only',ablate:!!options.ablate,
     arms:Object.fromEntries([...arms].map(arm=>[arm,arm==='B'?[...base,feature]:base])),

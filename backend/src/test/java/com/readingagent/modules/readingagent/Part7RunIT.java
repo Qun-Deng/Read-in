@@ -84,6 +84,15 @@ class Part7RunIT {
         p.add("retrieval.passage-bigrams",() -> enabled.contains("passage-bigrams"));
         p.add("retrieval.hybrid-bigrams",() -> enabled.contains("hybrid-bigrams"));
         p.add("retrieval.multi-stage",() -> enabled.contains("multi-stage"));
+        p.add("retrieval.multi-query",() -> enabled.contains("multi-query"));
+        p.add("retrieval.child-windows",() -> enabled.contains("child-windows"));
+        if (enabled.stream().anyMatch(f -> f.endsWith("-encoder"))) {
+            if (LIVE || !BGE || ABLATE) throw new IllegalArgumentException("offline retrieval only");
+            p.add("rag.rerank.base-url", () -> "http://127.0.0.1:15439");
+            p.add("rag.rerank.model", () -> "BAAI/bge-reranker-base");
+            p.add("rag.rerank.timeout-ms", () -> "30000");
+            p.add("rag.rerank.strict", () -> "true");
+        }
         for (String route : List.of("direct-stats","entity-recall","explain-selection","cross-book-compare")) {
             p.add("readingagent.routes."+route, () -> enabled.contains(route));
         }

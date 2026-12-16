@@ -14,6 +14,37 @@ public final class PassageRanker {
             "请问|告诉我|能否|什么|怎么|如何|为什么|哪些|哪个|多少|这里|本书|文中|时候|原文|书中|这段|请用|里面|有何");
     private PassageRanker() {}
 
+    public static List<RetrievedChunk> merge(List<RetrievedChunk> full, List<List<RetrievedChunk>> groups, int limit) {
+        var result = new java.util.LinkedHashMap<Long,RetrievedChunk>();
+        for (var group : groups) {
+            if (!group.isEmpty()) result.putIfAbsent(group.getFirst().chunkId(), group.getFirst());
+        }
+        for (var hit : full) result.putIfAbsent(hit.chunkId(), hit);
+        for (var group : groups) for (var hit : group) result.putIfAbsent(hit.chunkId(), hit);
+        return result.values().stream().limit(limit).toList();
+    }
+
+    // Score short overlapping children but always return the already clipped parent, once.
+    public static List<RetrievedChunk> rankWindows(String query, List<RetrievedChunk> parents, int limit,
+                                           ChunkReranker reranker) {
+        var byId = new java.util.LinkedHashMap<Long,RetrievedChunk>();
+        var children = new java.util.ArrayList<RetrievedChunk>();
+        for (var parent : parents) {
+            byId.put(parent.chunkId(), parent);
+            String text = parent.content();
+            for (int offset = 0; offset < text.length() && offset < 1536; offset += 256) {
+                int start = offset > 0 && Character.isLowSurrogate(text.charAt(offset)) ? offset-1 : offset;
+                int end = Math.min(text.length(), start+320);
+                if (Character.isHighSurrogate(text.charAt(end-1))) end--;
+                children.add(new RetrievedChunk(parent.chunkId(), parent.bookId(), text.substring(start,end),
+                        parent.anchor(), parent.sectionRole()));
+                if (end == text.length()) break;
+            }
+        }
+        return reranker.rerank(query, order(query, children), children.size()).stream()
+                .map(child -> byId.get(child.chunkId())).distinct().limit(limit).toList();
+    }
+
     public static List<RetrievedChunk> order(String query, List<RetrievedChunk> candidates) {
         if (candidates.size() < 2) return candidates;
         String contentQuery = FILLER.matcher(query.toLowerCase(Locale.ROOT)).replaceAll(" ");

@@ -29,6 +29,8 @@ public class HttpChunkReranker implements ChunkReranker {
 
     private final RestClient restClient;
     private final String model;
+    @Value("${rag.rerank.strict:false}")
+    private boolean strict;
 
     public HttpChunkReranker(
             @Value("${rag.rerank.base-url}") String baseUrl,
@@ -71,6 +73,7 @@ public class HttpChunkReranker implements ChunkReranker {
                     .retrieve()
                     .body(RerankResponse.class);
             if (response == null || response.results() == null || response.results().isEmpty()) {
+                if (strict) throw new IllegalStateException("Empty rerank result");
                 return List.copyOf(candidates.subList(0, limit));
             }
             List<RetrievedChunk> ordered = new ArrayList<>(limit);
@@ -83,8 +86,10 @@ public class HttpChunkReranker implements ChunkReranker {
                     }
                 }
             }
+            if (strict && ordered.size() != limit) throw new IllegalStateException("Incomplete rerank result");
             return ordered.isEmpty() ? List.copyOf(candidates.subList(0, limit)) : List.copyOf(ordered);
         } catch (RuntimeException exception) {
+            if (strict) throw exception;
             log.warn("Reranker call failed; falling back to hybrid RRF order: {}", exception.getMessage());
             return List.copyOf(candidates.subList(0, limit));
         }

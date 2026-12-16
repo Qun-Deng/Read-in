@@ -159,6 +159,8 @@ public class GranularContextAssembler {
             ordered = ordered.stream().sorted(Comparator.comparingLong((RegisteredEvidence entry) ->
                     names.stream().allMatch(n -> entry.item().text().contains(n)) ? 1 : 0).reversed()).toList();
         }
+        var plan = com.readingagent.modules.rag.rerank.EvidencePlan.parse(question);
+        ordered = plan.reserve(ordered, (need, entry) -> new PassageRelevance(need).score(entry.item().text()));
         var selected = new ArrayList<EvidenceItem>();
         var sentences = new LinkedHashMap<String,String>();
         int used = 0;

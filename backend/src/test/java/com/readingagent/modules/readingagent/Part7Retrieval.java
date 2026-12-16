@@ -45,7 +45,16 @@ final class Part7Retrieval {
                 throw new IllegalStateException("Multi-stage requires BGE + PGroonga without --ablate");
             args.put("pgroongaQuery", PgroongaQuerySanitizer.expandedPassageQuery(question));
             args.put("limit",20);
-            var pool=matches(app,"retrievePgroonga",args);
+            var pool=new HashSet<>(matches(app,"retrievePgroonga",args));
+            if (app.rag.multiQueryEnabled()) {
+                for (String need : com.readingagent.modules.rag.rerank.EvidencePlan.parse(question).needs()) {
+                    var sub = new HashMap<>(args);
+                    sub.put("query", need);
+                    sub.put("rawQuery", need);
+                    sub.put("pgroongaQuery", PgroongaQuerySanitizer.expandedPassageQuery(need));
+                    pool.addAll(matches(app,"retrievePgroonga",sub));
+                }
+            }
             if (!pool.containsAll(expanded) || expanded.size()>5)
                 throw new IllegalStateException("Invalid direct hit list");
             ranks=expanded;

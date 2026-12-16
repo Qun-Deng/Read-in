@@ -20,6 +20,7 @@ import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.rag.rerank.ChunkReranker;
 import com.readingagent.modules.rag.rerank.PassageRanker;
+import com.readingagent.modules.rag.rerank.EvidencePlan;
 import com.readingagent.modules.retrieval.service.PgroongaQuerySanitizer;
 import com.readingagent.modules.rag.rerank.NoOpChunkReranker;
 import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
@@ -49,6 +50,12 @@ public class RagRetrievalService {
     private final ChapterChunkCache chapterChunkCache;
     @org.springframework.beans.factory.annotation.Value("${retrieval.multi-stage:false}")
     private boolean multiStage;
+    @org.springframework.beans.factory.annotation.Value("${retrieval.multi-query:false}")
+    private boolean multiQuery;
+    @org.springframework.beans.factory.annotation.Value("${retrieval.child-windows:false}")
+    private boolean childWindows;
+
+    public boolean multiQueryEnabled() { return multiQuery; }
 
     public boolean multiStageEnabled() {
         return multiStage;
@@ -235,15 +242,22 @@ public class RagRetrievalService {
         }
         String pgroongaQuery = usePgroonga ? lexicalCapability.hybridPassageQuery(normalizedQuery) : "";
         if (multiStage && !pgroongaQuery.isEmpty()) {
-            var candidates = chunkMapper.retrievePgroonga(userId, bookId, normalizedQuery,
-                    PgroongaQuerySanitizer.expandedPassageQuery(normalizedQuery), vectorJson, model,
-                    Math.min(MAX_MATCHES, limit * 4), maxChunkIndex).stream()
-                    .filter(c -> c.getDirectRank() != null)
-                    .sorted(java.util.Comparator.comparingInt(BookChunk::getDirectRank))
-                    .map(this::toRetrievedChunk).map(visible).filter(java.util.Objects::nonNull).toList();
+            int pool = Math.min(MAX_MATCHES, limit * 4);
+            var candidates = direct(userId, bookId, normalizedQuery, vectorJson, model, pool, maxChunkIndex, visible);
             if (candidates.isEmpty()) return List.of();
             var ordered = PassageRanker.order(normalizedQuery, candidates);
-            return reranker.rerank(normalizedQuery, ordered, Math.min(limit, ordered.size())).stream().limit(limit).toList();
+            if (multiQuery && limit >= 2) {
+                var groups = new java.util.ArrayList<List<RetrievedChunk>>();
+                for (var need : EvidencePlan.parse(normalizedQuery).needs()) {
+                    // Same semantic anchor, independent lexical queries. No extra remote embedding calls.
+                    var hits = direct(userId, bookId, need, vectorJson, model, pool, maxChunkIndex, visible);
+                    groups.add(rank(need, PassageRanker.order(need, hits), limit));
+                }
+                if (!groups.isEmpty()) {
+                    return PassageRanker.merge(rank(normalizedQuery, ordered, limit), groups, limit);
+                }
+            }
+            return rank(normalizedQuery, ordered, limit);
         }
         List<BookChunk> rawChunks = usePgroonga && !pgroongaQuery.isEmpty()
                 ? chunkMapper.retrievePgroonga(
@@ -251,6 +265,22 @@ public class RagRetrievalService {
                 : chunkMapper.retrieve(
                         userId, bookId, normalizedQuery, vectorJson, model, limit, maxChunkIndex);
         return rankVisible(normalizedQuery, rawChunks, visible);
+    }
+
+    private List<RetrievedChunk> direct(long user, long book, String query, String vector, String model, int pool,
+                                         Integer max, UnaryOperator<RetrievedChunk> visible) {
+        String terms = PgroongaQuerySanitizer.expandedPassageQuery(query);
+        if (terms.isBlank()) return List.of();
+        return chunkMapper.retrievePgroonga(user, book, query, terms, vector, model, pool, max).stream()
+                .filter(c -> c.getDirectRank() != null)
+                .sorted(java.util.Comparator.comparingInt(BookChunk::getDirectRank))
+                .map(this::toRetrievedChunk).map(visible).filter(java.util.Objects::nonNull).toList();
+    }
+
+    private List<RetrievedChunk> rank(String query, List<RetrievedChunk> ordered, int limit) {
+        if (ordered.isEmpty()) return List.of();
+        if (childWindows) return PassageRanker.rankWindows(query, ordered, limit, reranker);
+        return reranker.rerank(query, ordered, Math.min(limit, ordered.size())).stream().limit(limit).toList();
     }
 
     private List<RetrievedChunk> rankVisible(String normalizedQuery, List<BookChunk> rawChunks,
