@@ -54,6 +54,19 @@ class GuardedReadingTest {
     }
 
     @Test
+    void resolvesOnlyUniqueAnchorsAndRendersTheActualSentenceRatherThanModelText() {
+        var registry = new EvidenceRegistry();
+        registry.registerPassage(9L, 3L, "海港", "一", "天亮了。原来[17]他并不是船长。船长尚未抵达。", 1, 3, "BODY");
+        var result = FactAnswer.verify("""
+                {"status":"SUPPORTED","items":[{"label":"[C1]","anchor":"原来他并不是船长","answer":"船长"}]}
+                """, registry.allEvidence());
+        assertThat(result.text()).startsWith("“原来他并不是船长。”").doesNotContain("尚未", "[17]");
+        assertThat(FactAnswer.verify("""
+                {"status":"SUPPORTED","items":[{"label":"C1","anchor":"船长","answer":"他是船长"}]}
+                """, registry.allEvidence()).status()).isEqualTo(FactAnswer.Status.INSUFFICIENT);
+    }
+
+    @Test
     void backgroundPermissionAndHintsDoNotAuthorizeAnEnding() {
         var scope = new ResolvedScope(1L, ScopeLevel.READ_SO_FAR, 3L, "海港", 2, true, 8,
                 null, null, ZoneOffset.UTC, UUID.randomUUID(), true);

@@ -419,7 +419,7 @@ public class ReadingAgentEngine {
                 elapsedMs(scopeStart));
 
         var plan = GuardedReading.plan(scope, request);
-        if (scope.isBookLocked() && request.question().matches("(?s).*(?:删除|清空|移除).*计划.*")) {
+        if (scope.isBookLocked() && request.question().matches("(?s)(?=.*(?:删除|清空|移除))(?=.*阅读计划).*")) {
             var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
             return result(run, empty, Flux.just("本书对话不能删除阅读计划，未做任何更改。请在阅读计划中管理。"));
         }
@@ -571,6 +571,34 @@ public class ReadingAgentEngine {
             }
             var answer = streamAnswer(run, model, envelope, GuardedReading.EXTRACT);
             return result(run, envelope, GuardedReading.verified(answer, envelope.hydratedEvidence()));
+        }
+        String draftTool = "propose_note_or_reflection";
+        if (scope.isBookLocked() && "DRAFT_REFLECTION".equals(request.intentHint())
+                && registry.actions().isEmpty() && allowedByName.containsKey(draftTool)
+                && !envelope.hydratedEvidence().isEmpty() && run.budget.reserveTools(1) == 1) {
+            // A draft requested through the reader must still produce a review card when planning
+            // stopped after retrieval. No write is performed here, even on a successful generation.
+            var generated = streamAnswer(run, model, envelope,
+                    "只输出不超过600字的札记草稿，使用本轮原文或笔记标签，禁止声称已经保存。");
+            run.toolCalls++;
+            run.step("tool:" + draftTool, "根据已核对的材料起草札记", 0);
+            var draft = generated.collect(StringBuilder::new, StringBuilder::append)
+                    .publishOn(reactor.core.scheduler.Schedulers.boundedElastic())
+                    .map(content -> {
+                        run.budget.checkActive();
+                        var filtered = com.readingagent.modules.assistant.agent.CitationFilter.apply(
+                                content.toString(), envelope.hydratedEvidence());
+                        if (filtered.cited().isEmpty() || filtered.text().length() > 2000) {
+                            throw new BusinessException(422, "草稿缺少可核对的依据或过长，未生成确认卡片。");
+                        }
+                        String args = TOOL_ARG_MAPPER.createObjectNode().put("mode", "DRAFT_REFLECTION")
+                                .put("content", filtered.text()).toString();
+                        invokeOneTool(scope.userId(), new ToolCall("draft", "function", draftTool, args),
+                                allowedByName, toolContext);
+                        if (registry.actions().isEmpty()) throw new BusinessException(422, "无法生成确认卡片，未保存草稿。");
+                        return filtered.text();
+                    }).flux();
+            return result(run, envelope, draft);
         }
         if (plan == GuardedReading.PERSONAL && scope.hasNoBookNotes() && registry.actions().isEmpty()
                 && envelope.hydratedEvidence().isEmpty() && history.isEmpty()) {

@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 /** A hint for retrieval only. A prior answer never counts as book evidence. */
 record FollowUpQuery(String subject, String query, boolean clarify) {
     private static final Pattern PRONOUN = Pattern.compile("^(?:那么|那|后来|请问)?(前者|后者|这个人|此人|他|她|它)(?!们)");
-    private static final Pattern SHORT = Pattern.compile("[\\p{IsHan}a-zA-Z0-9·]{2,16}");
+    private static final Pattern SHORT = Pattern.compile("[\\p{IsHan}a-zA-Z0-9·]{1,16}");
     private static final Pattern IDENTITY = Pattern.compile("^(?:请问)?[「“]?([\\p{IsHan}a-zA-Z·]{2,10})[」”]?(?:是谁|是何人|是什么人)[？?。]?$");
 
     static FollowUpQuery resolve(ResolvedScope scope, String raw, List<HistoryMessage> history) {

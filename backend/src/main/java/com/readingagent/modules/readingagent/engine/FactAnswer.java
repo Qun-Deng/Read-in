@@ -46,7 +46,11 @@ final class FactAnswer {
                 var items = json.path("items");
                 if (!items.isArray() || items.size() > 3) return insufficient();
                 for (var item : items) {
-                    verifier.accept(item.path("label").asText(), item.path("quote").asText(), item.path("answer").asText());
+                    String label = item.path("label").asText().strip();
+                    if (label.matches("\\[C[1-9]\\d*]")) label = label.substring(1, label.length()-1);
+                    if (item.has("anchor")) {
+                        verifier.locate(label, item.path("anchor").asText(), item.path("answer").asText());
+                    } else verifier.accept(label, item.path("quote").asText(), item.path("answer").asText());
                 }
             } catch (JsonProcessingException badFormat) {
                 return insufficient();
@@ -67,6 +71,42 @@ final class FactAnswer {
         return verifier.incomplete
                 ? new Result(Status.PARTIAL, answer + "\n\n其余部分在当前范围内还不能确认。")
                 : new Result(Status.SUPPORTED, answer);
+    }
+
+    private void locate(String label, String anchor, String answer) {
+        // Model offsets and rewritten quotes are not authoritative. A unique match within a
+        // single *visible* passage lets the server render the source, including negations.
+        String key = compact(anchor);
+        if (key.length() >= 2 && key.length() <= 120) {
+            for (var e : visible) {
+                if (e.type() != EvidenceType.PASSAGE || !e.label().equals(label)) continue;
+                String source = FOOTNOTE.matcher(e.text()).replaceAll("");
+                StringBuilder flat = new StringBuilder();
+                int[] offsets = new int[source.length()];
+                for (int i = 0; i < source.length(); i++) {
+                    char ch = source.charAt(i);
+                    if (Character.isSpaceChar(ch) || Character.isWhitespace(ch)) continue;
+                    offsets[flat.length()] = i;
+                    flat.append(ch);
+                }
+                int at = flat.indexOf(key);
+                if (at < 0 || at != flat.lastIndexOf(key)) break;
+                int start = offsets[at], end = offsets[at + key.length()-1]+1;
+                while (start>0 && !boundary(source.charAt(start-1))) start--;
+                if (!boundary(source.charAt(end-1))) {
+                    while (end<source.length() && !boundary(source.charAt(end++))) { }
+                }
+                String sentence = source.substring(start, end).strip();
+                if (sentence.length() > 240) break;
+                accept(label, sentence, answer);
+                return;
+            }
+        }
+        incomplete = true;
+    }
+
+    private static boolean boundary(char ch) {
+        return "。！？；\n".indexOf(ch) >= 0;
     }
 
     private void accept(String label, String quote, String answer) {
