@@ -8,7 +8,7 @@ import { report } from './report.mjs'
 import { exportReviews, human, judge, importScreens } from './judge.mjs'
 
 const flags=['live','resume','retry-failed','bge','ablate']
-const strings=['ids','phase','arms','feature','family','limit','max-calls','usd','tokens','input-rate','output-rate','unlock-holdout','file']
+const strings=['ids','phase','arms','feature','family','limit','max-calls','usd','tokens','stream-tokens','input-rate','output-rate','unlock-holdout','file']
 const { values, positionals }=parseArgs({allowPositionals:true, options:Object.fromEntries([
   ...strings.map(k=>[k,{type:'string'}]),...flags.map(k=>[k,{type:'boolean'}])
 ])})

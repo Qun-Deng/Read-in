@@ -1,11 +1,22 @@
 package com.readingagent.modules.retrieval;
 
 import com.readingagent.modules.retrieval.service.PgroongaQuerySanitizer;
+import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class PgroongaQuerySanitizerTest {
+    @Test
+    void lexicalAndHybridExperimentsDoNotEnableEachOther() {
+        var lexical = new LexicalSearchCapability(null, true);
+        var hybrid = new LexicalSearchCapability(null, false, true);
+        String q = "哪本书里写到夜间图书馆？";
+        assertThat(lexical.hybridPassageQuery(q)).isEqualTo(PgroongaQuerySanitizer.toQuery(q));
+        assertThat(hybrid.lexicalPassageQuery(q)).isEqualTo(PgroongaQuerySanitizer.toQuery(q));
+        assertThat(hybrid.hybridPassageQuery(q)).isEqualTo(lexical.lexicalPassageQuery(q)).contains(" OR 夜间");
+    }
+
     @Test
     void expandsLongQuestionsOnlyWithBoundedDistinctHanPairs() {
         String query = PgroongaQuerySanitizer.expandedPassageQuery("哪本书里写到夜间图书馆？");

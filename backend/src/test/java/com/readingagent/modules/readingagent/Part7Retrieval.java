@@ -29,7 +29,7 @@ final class Part7Retrieval {
         if (Part7RunIT.BGE) {
             args.put("model",Part7RunIT.MODEL);
             args.put("embedding",app.queryCache.embedQueryVectorJson(app.embeddings,question));
-            args.put("pgroongaQuery",PgroongaQuerySanitizer.toQuery(question));
+            args.put("pgroongaQuery",app.lexical.hybridPassageQuery(question));
             method=app.lexical.isPgroongaAvailable() && !args.get("pgroongaQuery").equals("") ? "retrievePgroonga" : "retrieve";
             ranks=matches(app,method,args);
         } else {

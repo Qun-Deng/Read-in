@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { validate, release } from '../dataset/validate.mjs'
@@ -74,6 +74,25 @@ test('loopback bridge authenticates, bounds generation and never forwards arbitr
   assert.equal((await call(proxy.token)).status,402)
   assert.equal(proxy.exhausted(),true)
   assert.equal(stub.mock.callCount(),1)
+})
+
+test('stream budget and diagnostics count but never retain reasoning or response text',async t=>{
+  const caps={url:'https://fake.invalid',model:'test',inputRate:1,outputRate:1,tokens:64,streamTokens:3200,calls:1,usd:1}
+  const send=globalThis.fetch, allowance=new Allowance(temp(t),caps)
+  const wire='data: {"choices":[{"delta":{"reasoning_content":"secret","content":"你好"}}]}\n\n'
+    +'data: {"choices":[{"finish_reason":"length"}],"usage":{"completion_tokens":3200,"completion_tokens_details":{"reasoning_tokens":3198}}}\n\n'
+  t.mock.method(globalThis,'fetch',async (_,req)=>{
+    assert.equal(JSON.parse(req.body).max_tokens,3200)
+    return new Response(wire,{headers:{'Content-Type':'text/event-stream'}})
+  })
+  const proxy=await bridge({key:'synthetic',caps},allowance)
+  t.after(()=>proxy.close())
+  const res=await send(proxy.url+'/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+proxy.token},
+    body:JSON.stringify({model:'test',stream:true})})
+  assert.equal(await res.text(),wire)
+  assert.equal(allowance.entries[0].tokens,3200)
+  assert.deepEqual(JSON.parse(readFileSync(allowance.diagnostics,'utf8')),
+    {seq:1,finishReason:'length',completionTokens:3200,reasoningTokens:3198,visibleChars:2})
 })
 
 test('a single missing arm is reported pending rather than silently excluded',t=>{

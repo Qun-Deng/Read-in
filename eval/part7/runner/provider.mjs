@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { Readable } from 'node:stream'
+import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 export function policy(options, prefix = 'READIN_EVAL') {
@@ -20,37 +20,79 @@ export function policy(options, prefix = 'READIN_EVAL') {
   for (const x of [caps.calls,caps.usd,caps.inputRate,caps.outputRate,caps.tokens]) assert.ok(Number.isFinite(x) && x>0,
     'live runs require positive --max-calls, --usd, --input-rate and --output-rate')
   assert.ok(Number.isSafeInteger(caps.calls) && Number.isSafeInteger(caps.tokens) && caps.tokens <= 8192)
+  if (options['stream-tokens'] != null) {
+    caps.streamTokens = Number(options['stream-tokens'])
+    assert.ok(Number.isSafeInteger(caps.streamTokens) && caps.streamTokens > 0 && caps.streamTokens <= 8192)
+  }
   return { key, caps }
 }
 
 // Persist a conservative reservation BEFORE sending. A lost response cannot free credit on resume.
 export class Allowance {
   constructor(dir, caps) {
+    this.diagnostics = join(dir, 'generation.jsonl')
     this.file = join(dir, 'reservations.jsonl')
     this.caps = caps
     this.entries = existsSync(this.file) ? readFileSync(this.file,'utf8').trim().split('\n').map(l=>JSON.parse(l)) : []
   }
-  reserve(bytes) {
+  reserve(bytes, tokens = this.caps.tokens) {
     const c = this.caps
-    const usd = ((bytes + 2048) * c.inputRate + c.tokens * c.outputRate) / 1e6
+    assert.ok(tokens === c.tokens || (c.streamTokens && tokens === c.streamTokens))
+    const usd = ((bytes + 2048) * c.inputRate + tokens * c.outputRate) / 1e6
     if (this.entries.length >= c.calls || this.entries.reduce((n,r)=>n+r.usd,0)+usd > c.usd) {
       throw new Error('EVAL_BUDGET')
     }
-    const row = { seq:this.entries.length+1, usd, bytes, at:new Date().toISOString() }
+    const row = { seq:this.entries.length+1, usd, bytes, tokens, at:new Date().toISOString() }
     appendFileSync(this.file, JSON.stringify(row)+'\n', { mode:0o600, flush:true })
     this.entries.push(row)
+    return row.seq
   }
 }
 
-export async function completion(config, allowance, payload, signal) {
+export async function completion(config, allowance, payload, signal, onReserve) {
   const { key, caps } = config
   assert.equal(payload.model, caps.model)
-  payload.max_tokens = caps.tokens
+  payload.max_tokens = payload.stream === true ? (caps.streamTokens ?? caps.tokens) : caps.tokens
   delete payload.max_completion_tokens
   const body = JSON.stringify(payload)
-  allowance.reserve(Buffer.byteLength(body))
+  const seq = allowance.reserve(Buffer.byteLength(body),payload.max_tokens)
+  onReserve?.(seq)
   return fetch(caps.url, { method:'POST', signal, redirect:'error', body,
     headers:{ Authorization:'Bearer '+key, 'Content-Type':'application/json' } })
+}
+
+// Observe provider counters without storing model text, reasoning content or any request fields.
+function observeStream(file, seq) {
+  const decoder = new TextDecoder()
+  const row = { seq, finishReason:null, completionTokens:null, reasoningTokens:null, visibleChars:0 }
+  let tail = ''
+  function parse(line) {
+    if (!line.startsWith('data:')) return
+    let event
+    try { event = JSON.parse(line.slice(5)) } catch { return }
+    const choice = event?.choices?.[0]
+    if (typeof choice?.delta?.content === 'string') row.visibleChars += choice.delta.content.length
+    if (['stop','length','tool_calls','content_filter'].includes(choice?.finish_reason))
+      row.finishReason = choice.finish_reason
+    const usage = event?.usage
+    if (Number.isSafeInteger(usage?.completion_tokens)) row.completionTokens = usage.completion_tokens
+    const reasoning = usage?.completion_tokens_details?.reasoning_tokens
+    if (Number.isSafeInteger(reasoning)) row.reasoningTokens = reasoning
+  }
+  return new Transform({
+    transform(chunk, _, next) {
+      const lines = (tail + decoder.decode(chunk,{stream:true})).split('\n')
+      tail = lines.pop()
+      if (tail.length > 512_000) tail = ''
+      lines.forEach(parse)
+      next(null,chunk)
+    },
+    flush(next) {
+      parse(tail + decoder.decode())
+      try { appendFileSync(file,JSON.stringify(row)+'\n',{mode:0o600}); next() }
+      catch (error) { next(error) }
+    },
+  })
 }
 
 // Spring sees only a short-lived loopback bearer. Never forward arbitrary paths or caller headers.
@@ -70,11 +112,15 @@ export async function bridge(config, allowance) {
         assert.ok(length <= 512_000)
         parts.push(chunk)
       }
+      let seq
       const upstream = await completion(config, allowance, JSON.parse(Buffer.concat(parts)),
-        AbortSignal.any([controller.signal,AbortSignal.timeout(90_000)]))
+        AbortSignal.any([controller.signal,AbortSignal.timeout(90_000)]), id => { seq = id })
       if (!upstream.ok) return res.writeHead(upstream.status).end()
       res.writeHead(200, { 'Content-Type':upstream.headers.get('content-type') ?? 'application/json' })
-      await pipeline(Readable.fromWeb(upstream.body),res)
+      const source = Readable.fromWeb(upstream.body)
+      if (upstream.headers.get('content-type')?.includes('text/event-stream'))
+        await pipeline(source,observeStream(allowance.diagnostics, seq),res)
+      else await pipeline(source,res)
     } catch (error) {
       if (error.message === 'EVAL_BUDGET') exhausted = true
       if (!res.headersSent) res.writeHead(exhausted ? 402 : 502).end()

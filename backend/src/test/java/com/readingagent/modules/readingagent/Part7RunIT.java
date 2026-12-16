@@ -82,6 +82,7 @@ class Part7RunIT {
         p.add("spring.ai.openai.chat.options.model", () -> System.getenv("P7_MODEL"));
         var enabled = Arrays.asList(System.getenv("P7_FLAGS").split(","));
         p.add("retrieval.passage-bigrams",() -> enabled.contains("passage-bigrams"));
+        p.add("retrieval.hybrid-bigrams",() -> enabled.contains("hybrid-bigrams"));
         for (String route : List.of("direct-stats","entity-recall","explain-selection","cross-book-compare")) {
             p.add("readingagent.routes."+route, () -> enabled.contains(route));
         }

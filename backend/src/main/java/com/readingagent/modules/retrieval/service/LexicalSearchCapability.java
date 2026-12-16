@@ -19,13 +19,20 @@ public class LexicalSearchCapability {
 
     private final JdbcTemplate jdbc;
     private final boolean expandPassages;
+    private final boolean expandHybrid;
     private final AtomicReference<Boolean> pgroongaAvailable = new AtomicReference<>();
+
+    public LexicalSearchCapability(JdbcTemplate jdbc, boolean expandPassages) {
+        this(jdbc, expandPassages, false);
+    }
 
     @Autowired
     public LexicalSearchCapability(JdbcTemplate jdbc,
-                                   @Value("${retrieval.passage-bigrams:false}") boolean expandPassages) {
+                                   @Value("${retrieval.passage-bigrams:false}") boolean expandPassages,
+                                   @Value("${retrieval.hybrid-bigrams:false}") boolean expandHybrid) {
         this.jdbc = jdbc;
         this.expandPassages = expandPassages;
+        this.expandHybrid = expandHybrid;
     }
 
     public static LexicalSearchCapability fixed(boolean pgroongaAvailable) {
@@ -37,6 +44,11 @@ public class LexicalSearchCapability {
     /** Expanded terms improve lexical fallback but can displace vector hits under RRF. */
     public String lexicalPassageQuery(String raw) {
         return expandPassages ? PgroongaQuerySanitizer.expandedPassageQuery(raw)
+                : PgroongaQuerySanitizer.toQuery(raw);
+    }
+
+    public String hybridPassageQuery(String raw) {
+        return expandHybrid ? PgroongaQuerySanitizer.expandedPassageQuery(raw)
                 : PgroongaQuerySanitizer.toQuery(raw);
     }
 

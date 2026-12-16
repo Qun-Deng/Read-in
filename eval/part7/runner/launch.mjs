@@ -92,7 +92,8 @@ export async function run(name, options) {
   assert.ok(['A','B','AB'].includes(arms))
   const feature=options.feature ?? 'entity-recall'
   assert.ok(tasks.includes(feature))
-  const base=tasks.filter(t=>t!==feature && t!=='passage-bigrams')
+  if (feature==='hybrid-bigrams') assert.ok(options.bge && !options.ablate,'hybrid-bigrams requires --bge without --ablate')
+  const base=tasks.filter(t=>t!==feature && !t.endsWith('-bigrams'))
   const config={release:release.version,mode:live?'live':'offline',caps:live?.caps ?? null,fixture:batch.fixture,feature,
     index:options.bge?'bge-f03589c':'lexical-only',ablate:!!options.ablate,
     arms:Object.fromEntries([...arms].map(arm=>[arm,arm==='B'?[...base,feature]:base])),

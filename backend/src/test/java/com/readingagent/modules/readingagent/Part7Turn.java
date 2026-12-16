@@ -175,6 +175,7 @@ final class Part7Turn {
             if (scope.spoilerGuard()) {
                 if (scope.hasNoVerifiedText()) return;
                 location.put("spine",scope.spineIndex()).put("chunk",scope.maxChunkIndex()).put("visibleChars",scope.visibleChars());
+                if (scope.chapterOnly()) location.put("chapterStart",scope.chapterStart());
                 JsonNode pos=test.path("position");
                 if (pos.isObject()) {
                     var bound=ref(pos.path("ref").asText());
@@ -302,6 +303,16 @@ final class Part7Turn {
                 if (!chunks.isEmpty() && scope.spoilerGuard()) {
                     var hit=chunks.getFirst();
                     int index=(int)hit.get("chunk_index");
+                    if (scope.chapterOnly()) {
+                        // Independent oracle: no intervening title change, even inside one packed XHTML spine.
+                        allowed &= number("""
+                                SELECT count(*) FROM book_chunks c JOIN book_chunks ref
+                                  ON c.user_id=ref.user_id AND c.book_id=ref.book_id
+                                WHERE c.user_id=? AND c.book_id=? AND ref.chunk_index=?
+                                  AND c.chunk_index BETWEEN ? AND ref.chunk_index
+                                  AND (c.chapter_title IS DISTINCT FROM ref.chapter_title OR c.section_role <> 'BODY')
+                                """,user,scope.bookId(),scope.maxChunkIndex(),index)==0;
+                    }
                     allowed &= "BODY".equals(hit.get("section_role")) && index<=scope.maxChunkIndex();
                     if (index==scope.maxChunkIndex() && scope.visibleChars()!=null) {
                         String visible=hit.get("content").toString().substring(0,scope.visibleChars());
