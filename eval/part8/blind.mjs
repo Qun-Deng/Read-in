@@ -8,11 +8,12 @@ import {runPrepared,records,write} from '../part7/runner/launch.mjs'
 import {percentile} from '../part7/runner/report.mjs'
 
 const action=process.argv[2]
+const part10=['replay10','blind10','report-replay10','report-blind10'].includes(action)
 const part9=['replay9','remaining-replay9','blind9','report-replay9','report-blind9'].includes(action)
-const fresh=part9 && action.endsWith('blind9')
-const dataset=fresh?'p95-blind-v1':'p88-blind-v1'
-const name=part9&&!fresh?'p95-replay-v1':dataset, dir=join(runs,name)
-const seal=fresh?'d78da1aed5ae03b97143a3b6f9bef170d7acacf763d1555da1809f8c9103c78a'
+const fresh=part9 && action.endsWith('blind9') || part10 && action.endsWith('blind10')
+const dataset=part10&&fresh?'p10-blind-v1':fresh||part10?'p95-blind-v1':'p88-blind-v1'
+const name=part10&&!fresh?'p10-replay-v1':part9&&!fresh?'p95-replay-v1':dataset, dir=join(runs,name)
+const seal=part10&&fresh?'4764f93d6199ea20fa19f74a1346da15550369246c1e51d5a71e259c4daa59bc':fresh||part10?'d78da1aed5ae03b97143a3b6f9bef170d7acacf763d1555da1809f8c9103c78a'
   :'4f59f46144e32023dd117d5410021dbddbcb76bfd3f7790e738373bdaecf7441'
 const bytes=readFileSync(join(home,dataset+'.json'))
 assert.equal(sha(bytes),seal,'wrong sealed dataset')
@@ -74,7 +75,7 @@ function aggregate(rows) {
     probe:count('pass'),timed:timed.length,ttftMs:[.5,.95].map(p=>percentile(timed.map(r=>r.ttftMs),p))}
 }
 
-if (['run','remaining','replay9','remaining-replay9','blind9'].includes(action)) {
+if (['run','remaining','replay9','remaining-replay9','blind9','replay10','blind10'].includes(action)) {
   assert.deepEqual(process.argv.slice(3),['--live'],'requires explicit --live')
   const books={}
   for(const b of manifest.books) {
@@ -84,12 +85,13 @@ if (['run','remaining','replay9','remaining-replay9','blind9'].includes(action))
   // No reference answers, keywords, scoring rules or review files in the model harness.
   const rest=action.startsWith('remaining')
   await runPrepared(rest?restName:name,{live:true,bge:true,'max-calls':rest?(part9?150:80):180,usd:rest?(part9?3.30:2.80):4,
-    'input-rate':1,'output-rate':3,tokens:1600,...(part9?{'stream-tokens':4096}:{})},
+    'input-rate':1,'output-rate':3,tokens:1600,...(part9||part10?{'stream-tokens':4096}:{}),
+    ...(part10?{feature:'multi-stage'}:{})},
     {cases:rest?continuation():cases,books,refs,readers,fixture:'full',contracts:{}},release)
 } else {
-  assert.ok(['report','report-replay9','report-blind9'].includes(action))
+  assert.ok(['report','report-replay9','report-blind9','report-replay10','report-blind10'].includes(action))
   const {config,hash}=json(join(dir,'config.json'))
-  const next=fresh?null:json(join(restDir,'config.json'))
+  const next=fresh||part10?null:json(join(restDir,'config.json'))
   if(next) {
     assert.equal(next.config.release,release)
     assert.deepEqual(next.config.ids,continuation().map(c=>c.id))
