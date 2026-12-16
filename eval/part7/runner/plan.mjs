@@ -9,7 +9,7 @@ import { loadLane, release, validate } from '../dataset/validate.mjs'
 export const root = fileURLToPath(new URL('../../../', import.meta.url))
 export const runs = join(home, 'runs')
 export const json = path => JSON.parse(readFileSync(path))
-export const tasks = ['entity-recall', 'explain-selection', 'cross-book-compare', 'direct-stats','passage-bigrams','hybrid-bigrams']
+export const tasks = ['entity-recall', 'explain-selection', 'cross-book-compare', 'direct-stats','passage-bigrams','hybrid-bigrams','multi-stage']
 export function safeName(name) {
   assert.match(name ?? '', /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}$/)
   return name

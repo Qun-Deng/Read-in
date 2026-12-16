@@ -321,7 +321,8 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
                 ) AS match_rank
                 FROM candidates
             )
-            SELECT n.id, n.book_id, n.chunk_index, n.chapter_title, n.section_role, n.anchor_json, n.content
+            SELECT n.id, n.book_id, n.chunk_index, n.chapter_title, n.section_role, n.anchor_json, n.content,
+                   min(m.match_rank) FILTER (WHERE n.id = m.id) AS direct_rank
             FROM book_chunks n
             JOIN matches m ON n.chunk_index BETWEEN m.chunk_index - 1 AND m.chunk_index + 1
                           AND n.anchor_json ->> 'spineIndex' = m.spine_index

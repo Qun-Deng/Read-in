@@ -16,6 +16,8 @@ public class BookChunk {
     private Long userId;
     private Long bookId;
     private Integer chunkIndex;
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private Integer directRank;
     private String chapterTitle;
     private String sectionRole;
     private String anchorJson;

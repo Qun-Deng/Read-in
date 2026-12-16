@@ -83,6 +83,7 @@ class Part7RunIT {
         var enabled = Arrays.asList(System.getenv("P7_FLAGS").split(","));
         p.add("retrieval.passage-bigrams",() -> enabled.contains("passage-bigrams"));
         p.add("retrieval.hybrid-bigrams",() -> enabled.contains("hybrid-bigrams"));
+        p.add("retrieval.multi-stage",() -> enabled.contains("multi-stage"));
         for (String route : List.of("direct-stats","entity-recall","explain-selection","cross-book-compare")) {
             p.add("readingagent.routes."+route, () -> enabled.contains(route));
         }

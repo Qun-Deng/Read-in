@@ -100,7 +100,8 @@ export async function runPrepared(name, options, batch, version) {
   const feature=options.feature ?? 'entity-recall'
   assert.ok(tasks.includes(feature))
   if (feature==='hybrid-bigrams') assert.ok(options.bge && !options.ablate,'hybrid-bigrams requires --bge without --ablate')
-  const base=tasks.filter(t=>t!==feature && !t.endsWith('-bigrams'))
+  if(feature==='multi-stage') assert.ok(options.bge && !options.ablate,'multi-stage requires --bge without --ablate')
+  const base=tasks.filter(t=>t!==feature && !t.endsWith('-bigrams') && t!=='multi-stage')
   const config={release:version,mode:live?'live':'offline',caps:live?.caps ?? null,fixture:batch.fixture,feature,
     index:options.bge?'bge-f03589c':'lexical-only',ablate:!!options.ablate,
     arms:Object.fromEntries([...arms].map(arm=>[arm,arm==='B'?[...base,feature]:base])),

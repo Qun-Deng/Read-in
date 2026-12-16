@@ -19,6 +19,8 @@ import com.readingagent.modules.pipeline.job.model.ParseJobStatus;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.rag.rerank.ChunkReranker;
+import com.readingagent.modules.rag.rerank.PassageRanker;
+import com.readingagent.modules.retrieval.service.PgroongaQuerySanitizer;
 import com.readingagent.modules.rag.rerank.NoOpChunkReranker;
 import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
 import java.util.List;
@@ -45,6 +47,12 @@ public class RagRetrievalService {
     private final LexicalSearchCapability lexicalCapability;
     private final QueryEmbeddingCache queryEmbeddingCache;
     private final ChapterChunkCache chapterChunkCache;
+    @org.springframework.beans.factory.annotation.Value("${retrieval.multi-stage:false}")
+    private boolean multiStage;
+
+    public boolean multiStageEnabled() {
+        return multiStage;
+    }
 
     public RagRetrievalService(BookMapper bookMapper, ParseJobMapper jobMapper,
                                BookChunkMapper chunkMapper, Optional<EmbeddingClient> embeddingClient,
@@ -226,6 +234,17 @@ public class RagRetrievalService {
             return rankVisible(normalizedQuery, lexicalChunks, visible);
         }
         String pgroongaQuery = usePgroonga ? lexicalCapability.hybridPassageQuery(normalizedQuery) : "";
+        if (multiStage && !pgroongaQuery.isEmpty()) {
+            var candidates = chunkMapper.retrievePgroonga(userId, bookId, normalizedQuery,
+                    PgroongaQuerySanitizer.expandedPassageQuery(normalizedQuery), vectorJson, model,
+                    Math.min(MAX_MATCHES, limit * 4), maxChunkIndex).stream()
+                    .filter(c -> c.getDirectRank() != null)
+                    .sorted(java.util.Comparator.comparingInt(BookChunk::getDirectRank))
+                    .map(this::toRetrievedChunk).map(visible).filter(java.util.Objects::nonNull).toList();
+            if (candidates.isEmpty()) return List.of();
+            var ordered = PassageRanker.order(normalizedQuery, candidates);
+            return reranker.rerank(normalizedQuery, ordered, Math.min(limit, ordered.size())).stream().limit(limit).toList();
+        }
         List<BookChunk> rawChunks = usePgroonga && !pgroongaQuery.isEmpty()
                 ? chunkMapper.retrievePgroonga(
                         userId, bookId, normalizedQuery, pgroongaQuery, vectorJson, model, limit, maxChunkIndex)

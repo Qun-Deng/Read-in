@@ -40,6 +40,17 @@ final class Part7Retrieval {
         var hits = UserContext.callAs(t.user, () -> app.rag.retrieve(scope.bookId(), question, 5,
                 scope.maxChunkIndex(), hit -> SpoilerBoundary.visiblePassage(scope, hit)));
         var expanded = hits.stream().map(h -> h.anchor().chunkIndex()).toList();
+        if (app.rag.multiStageEnabled()) {
+            if (!Part7RunIT.BGE || !app.lexical.isPgroongaAvailable() || Part7RunIT.ABLATE)
+                throw new IllegalStateException("Multi-stage requires BGE + PGroonga without --ablate");
+            args.put("pgroongaQuery", PgroongaQuerySanitizer.expandedPassageQuery(question));
+            args.put("limit",20);
+            var pool=matches(app,"retrievePgroonga",args);
+            if (!pool.containsAll(expanded) || expanded.size()>5)
+                throw new IllegalStateException("Invalid direct hit list");
+            ranks=expanded;
+            method="multi-stage";
+        }
         // Expansion is a second statement with its own plan and tie breaking. It must
         // not grant or remove a ranked hit. Apply the same visibility mask to each arm.
         var allowed=new HashSet<>(app.db.queryForList("""
