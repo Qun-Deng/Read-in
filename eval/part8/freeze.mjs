@@ -7,9 +7,17 @@ import {loadLane,validate} from '../part7/dataset/validate.mjs'
 
 const previous = new Set(validate({full:true}).map(c=>c.input.question))
 const seen = ['dev','holdout'].flatMap(lane=>loadLane(lane).refs)
-const part10=process.argv.includes('--part10')
+const part11=process.argv.includes('--part11')
+const part10=part11||process.argv.includes('--part10')
 const next=part10||process.argv.includes('--part9')
-const lane=part10?'p10':next?'p95':'p88'
+const lane=part11?'p11':part10?'p10':next?'p95':'p88'
+if (part11) {
+  const old=readFileSync(join(home,'p10-blind-v1.json'))
+  assert.equal(sha(old),'4764f93d6199ea20fa19f74a1346da15550369246c1e51d5a71e259c4daa59bc')
+  const pack=JSON.parse(old)
+  seen.push(...Object.values(pack.refs))
+  for(const c of pack.cases) previous.add(c.input.question)
+}
 if (part10) {
   const old=readFileSync(join(home,'p95-blind-v1.json'))
   assert.equal(sha(old),'d78da1aed5ae03b97143a3b6f9bef170d7acacf763d1555da1809f8c9103c78a')
