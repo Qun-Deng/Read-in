@@ -151,8 +151,7 @@ public class GranularContextAssembler {
             List<HistoryMessage> history,
             EvidenceRegistry registry) {
         // SELECTION suppresses library-wide facts and unrelated cross-book episodic memories.
-        List<RegisteredEvidence> ordered = sortNarrativeOrder(visibleRegistered(scope, registry));
-        HydrationResult hydrated = hydrateWithinBudget(ordered, BUDGET_SELECTION, Integer.MAX_VALUE);
+        HydrationResult hydrated = hydrateReading(scope, registry, question, BUDGET_SELECTION);
 
         StringBuilder user = new StringBuilder();
         appendScopeHeader(user, scope, intentHint);
@@ -186,8 +185,7 @@ public class GranularContextAssembler {
                 : appendDigests(user, registry.chapterDigests(), Math.min(1800, remainingBudget / 3));
         remainingBudget = Math.max(800, remainingBudget - digestTokens);
 
-        List<RegisteredEvidence> ordered = sortNarrativeOrder(visibleRegistered(scope, registry));
-        HydrationResult hydrated = hydrateWithinBudget(ordered, remainingBudget, Integer.MAX_VALUE);
+        HydrationResult hydrated = hydrateReading(scope, registry, question, remainingBudget);
 
         if (!scope.chapterOnly()) appendFacts(user, registry.facts());
         if (!hydrated.items().isEmpty()) {
@@ -224,10 +222,9 @@ public class GranularContextAssembler {
         List<RegisteredEvidence> notesAndReflections = sortNarrativeOrder(visible.stream()
                 .filter(e -> e.item().type() != EvidenceType.PASSAGE)
                 .toList());
-        List<RegisteredEvidence> passages = sortNarrativeOrder(visible.stream()
+        List<RegisteredEvidence> passages = rank(scope, question, visible.stream()
                 .filter(e -> e.item().type() == EvidenceType.PASSAGE)
-                .limit(WHOLE_BOOK_MAX_PASSAGES)
-                .toList());
+                .toList()).stream().limit(WHOLE_BOOK_MAX_PASSAGES).toList();
 
         List<RegisteredEvidence> combined = new ArrayList<>(notesAndReflections.size() + passages.size());
         combined.addAll(notesAndReflections);
@@ -322,6 +319,32 @@ public class GranularContextAssembler {
     private record HydrationResult(List<EvidenceItem> items, int tokens) {
     }
 
+    private HydrationResult hydrateReading(ResolvedScope scope, EvidenceRegistry registry, String question, int budget) {
+        var ranked = rank(scope, question, visibleRegistered(scope, registry));
+        var selected = hydrateWithinBudget(ranked, budget, Integer.MAX_VALUE);
+        return new HydrationResult(sortEvidenceItemsNarrative(selected.items(), registry), selected.tokens());
+    }
+
+    private static List<RegisteredEvidence> rank(ResolvedScope scope, String question, List<RegisteredEvidence> entries) {
+        var query = new PassageRelevance(question);
+        String quote = scope.selection() == null ? null : scope.selection().quote();
+        var scores = new LinkedHashMap<String, Integer>();
+        for (var entry : entries) {
+            var item = entry.item();
+            int score = query.score(item.text());
+            if (item.type() == EvidenceType.PASSAGE) {
+                if (quote != null && !quote.isBlank() && item.text().contains(quote)) score += 120;
+                if (entry.chunkIndex() != null && entry.chunkIndex().equals(scope.maxChunkIndex())) {
+                    score += scope.level() == ScopeLevel.SELECTION ? 110 : 1;
+                }
+            }
+            scores.put(item.label(), score);
+        }
+        // Stable ties preserve retrieval order. Do not merge notes or identical quotes from different locations.
+        return entries.stream().sorted(Comparator.comparingInt(
+                (RegisteredEvidence e) -> scores.get(e.item().label())).reversed()).toList();
+    }
+
     private HydrationResult hydrateWithinBudget(
             List<RegisteredEvidence> candidates, int tokenBudget, int maxItems) {
         List<EvidenceItem> selected = new ArrayList<>();
@@ -335,9 +358,17 @@ public class GranularContextAssembler {
             if (usedTokens + cost > tokenBudget) {
                 if (selected.isEmpty() && tokenBudget >= 120) {
                     // Always include at least one truncated item if budget allows.
-                    EvidenceItem trimmed = truncateItem(item, Math.max(80, tokenBudget * 2));
-                    selected.add(trimmed);
-                    usedTokens += tokenEstimator.estimate(formatForEstimate(trimmed));
+                    int length = Math.min(item.text().length(), tokenBudget * 2);
+                    while (length > 0) {
+                        var trimmed = truncateItem(item, length);
+                        int trimmedCost = tokenEstimator.estimate(formatForEstimate(trimmed));
+                        if (trimmedCost <= tokenBudget) {
+                            selected.add(trimmed);
+                            usedTokens += trimmedCost;
+                            break;
+                        }
+                        length = length * 3 / 4;
+                    }
                 }
                 continue;
             }

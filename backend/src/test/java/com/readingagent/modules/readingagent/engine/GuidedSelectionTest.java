@@ -54,6 +54,17 @@ class GuidedSelectionTest {
     }
 
     @Test
+    void honorsNaturalSelectionExplanationsButDoesNotLetHintsBypassLookup() {
+        var selected = scope("山重水复疑无路", 8);
+        assertThat(router.route(selected, request("为何诗人感到迷茫？", "EXPLAIN_SELECTION"), false).task())
+                .isEqualTo(Task.EXPLAIN_SELECTION);
+        for (var question : List.of("解释一下后文结局", "为何我的笔记里提到这句？", "这句是谁写的？")) {
+            assertThat(router.route(selected, request(question, "EXPLAIN_SELECTION"), false).task())
+                    .isEqualTo(Task.LEGACY);
+        }
+    }
+
+    @Test
     void matchesReaderButtonsButRejectsConflictsAndHonoursIndependentFlags() {
         var scope = scope("林舟", 8);
         var who = request("「林舟」是谁（或指什么）？请结合上下文解释。", "WHO_IS_THIS");

@@ -96,6 +96,21 @@ class EvidenceRegistryAndAssemblerTest {
     }
 
     @Test
+    void lateRelevantPassagesSurviveBudgetBeforeNarrativeOrdering() {
+        var scope = new ResolvedScope(1L, ScopeLevel.READ_SO_FAR, 10L, "书", 3, true, 40,
+                null, null, ZoneId.of("UTC"), UUID.randomUUID());
+        var registry = new EvidenceRegistry();
+        for (int i = 0; i < 20; i++) {
+            registry.registerPassage((long)i, 10L, "书", "开头", "远处的风景".repeat(200), 1, i, "BODY");
+        }
+        registry.registerPassage(31L, 10L, "书", "新章", "老师把蓝色信封交给林舟。", 3, 31, "BODY");
+        registry.registerPassage(30L, 10L, "书", "新章", "信封是蓝色的。", 3, 30, "BODY");
+        var envelope = assembler.assemble(scope, "蓝色信封交给谁？", null, List.of(), registry, null, null, List.of());
+        assertThat(envelope.hydratedEvidence()).extracting(EvidenceItem::chunkId).endsWith(30L, 31L);
+        assertThat(envelope.estimatedEvidenceTokens()).isLessThanOrEqualTo(GranularContextAssembler.BUDGET_CHAPTER_OR_READ);
+    }
+
+    @Test
     void selectionTopologyPlacesReadingFocusAdjacentToQuestionAndSuppressesLibraryNoise() {
         SelectionAnchor selection = new SelectionAnchor("萨拉玛诺", "cfi", "前文三百字语境", "后文两百字语境");
         ResolvedScope scope = new ResolvedScope(

@@ -362,6 +362,8 @@ public class ReadingAgentEngine {
                 throw new BusinessException(403, "Passage lookup not allowed");
             }
             outcome = entityRecall.gather(run, subject, model);
+        } else {
+            registerSelectionContext(run);
         }
         long start = System.nanoTime();
         PromptEnvelope envelope = contextAssembler.assemble(run.scope, request.question(), request.intentHint(),
@@ -377,7 +379,29 @@ public class ReadingAgentEngine {
                     run.task, null, outcome.name(), null, List.copyOf(run.steps));
         }
         return result(run, envelope, streamAnswer(run, model, envelope,
-                "仅解释眼前选句，用两三句话说清字面意思与可能的含义。不要猜测全章作用或后续内容。"));
+                "结合选句和已核实的邻近原文回应具体问题。区分字面意思和推断，不猜测全章作用或后续内容。"));
+    }
+
+    // No model planning or embedding call: use only the indexed prefix ending at the selected text.
+    private void registerSelectionContext(RunState run) {
+        var scope = run.scope;
+        if (scope.hasNoVerifiedText() || scope.visibleChars() == null || scope.selection() == null) return;
+        var quote = scope.selection().quote();
+        if (quote == null || quote.isBlank()) return;
+        jdbc.query("""
+                SELECT c.id, c.chapter_title, c.content FROM book_chunks c
+                JOIN parse_jobs j ON j.user_id=c.user_id AND j.book_id=c.book_id
+                WHERE c.user_id=? AND c.book_id=? AND c.chunk_index=? AND c.section_role='BODY'
+                  AND c.anchor_json ->> 'spineIndex'=CAST(? AS text)
+                  AND j.status='READY' AND c.embedding_model=j.embedding_model
+                """, (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+            String text = rs.getString("content");
+            String prefix = text.substring(0, Math.min(text.length(), scope.visibleChars()));
+            if (prefix.stripTrailing().endsWith(quote.strip())) {
+                run.registry.registerPassage(rs.getLong("id"), scope.bookId(), scope.bookTitle(),
+                        rs.getString("chapter_title"), prefix, scope.spineIndex(), scope.maxChunkIndex(), "BODY");
+            }
+        }, scope.userId(), scope.bookId(), scope.maxChunkIndex(), scope.spineIndex());
     }
 
     private ExecutionResult executeLegacy(RunState run, long sessionId, ReadingAgentRequest request,

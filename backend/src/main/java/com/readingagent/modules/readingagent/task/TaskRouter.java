@@ -30,6 +30,10 @@ public class TaskRouter {
     private static final Pattern HISTORY = Pattern.compile(
             "(?:我们)?(?:刚才|刚刚|上次|之前)(?:我们)?(?:聊到哪(?:里|儿)?了|说到哪(?:里|儿)?了|聊了什么|说了什么)[。？?]?");
     private static final Pattern FREE_NAME = Pattern.compile("[\\p{IsHan}]{2,5}|[\\p{IsLatin}]+(?:[ '-][\\p{IsLatin}]+){0,2}");
+    private static final Pattern LOCAL_READING = Pattern.compile(
+            "为什么|为何|何以|解释|意思|理解|比喻|含义|论证|怎么|怎样|如何|作者想|本段|这段|此处|这里|自己的话|简述|概括");
+    private static final Pattern NEEDS_LOOKUP = Pattern.compile(
+            "笔记|批注|划线|札记|联网|背景|上次|刚才|跨书|另一本|查找|首次|谁|哪一章|结局|后文|后续|后来|未来|接下来|下一|剧透|暗示|预言|命运|姓什么|叫什么");
     private static final Pattern MIXED = Pattern.compile("和|与|及|还有|笔记|批注|作者|书中|里面|主角|第.章|的|这个|那个|谁|关系|解释|根据|结合|查查|分析|前面|刚才|之前|上次");
     private final boolean explain;
     private final boolean recall;
@@ -91,6 +95,8 @@ public class TaskRouter {
             String label = quote.length() > 24 ? quote.substring(0, 24) + "…" : quote;
             if (explain && (plain || "EXPLAIN_SELECTION".equals(hint))
                     && (EXPLANATION.matcher(question).matches()
+                    || ("EXPLAIN_SELECTION".equals(hint) && LOCAL_READING.matcher(question).find()
+                            && !NEEDS_LOOKUP.matcher(question).find())
                     || question.equals("请解释「" + label + "」这段话的含义。")
                     || question.equals("请结合前后文，解释「" + label + "」这段话的含义及其在当前章节中的作用。"))) {
                 return new Decision(Task.EXPLAIN_SELECTION);
