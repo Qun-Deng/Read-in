@@ -10,7 +10,8 @@ import java.util.regex.Pattern;
 record FollowUpQuery(String subject, List<String> names, String query, boolean clarify) {
     private static final Pattern PRONOUN = Pattern.compile("^(?:那么|那|后来|请问|接着|然后|再问一下)?[，, ]*(前者|后者|这个人|这位|此人|他|她|它)(?!们)");
     private static final Pattern SHORT = Pattern.compile("[\\p{IsHan}a-zA-Z0-9·]{1,16}");
-    private static final Pattern IDENTITY = Pattern.compile("^(?:请问)?[「“]?([\\p{IsHan}a-zA-Z·]{2,10})[」”]?(?:是谁|是何人|是什么人)[？?。]?$");
+    private static final Pattern IDENTITY = Pattern.compile("^(?:请问)?[「“]?([\\p{IsHan}a-zA-Z·]{2,10})[」”]?(?:是谁|是何人|是什么人|叫什么(?:名字)?|全名是什么)[？?。]?$");
+    private static final Pattern CONTINUATION=Pattern.compile("那份|这个|这件|上一|前面|接着|第二项|最后一项|下一次|后面|把它|跟刚才");
     private static final Pattern CHANGE_TOPIC=Pattern.compile("^(?:换个话题|另外|顺便|接着问另|关于|再说说|至于)");
 
     static FollowUpQuery resolve(ResolvedScope scope, String raw, List<HistoryMessage> history) {
@@ -20,7 +21,16 @@ record FollowUpQuery(String subject, List<String> names, String query, boolean c
         String question = raw.strip();
         if (CHANGE_TOPIC.matcher(question).find()) return none;
         var pronoun = PRONOUN.matcher(question);
-        if (!pronoun.find()) return none;
+        if (!pronoun.find()) {
+            if (history.size()>=2 && CONTINUATION.matcher(question).find()) {
+                var prior=history.get(history.size()-2);
+                if ("USER".equals(prior.role()) && prior.content().length()<=60 && !CHANGE_TOPIC.matcher(prior.content()).find()) {
+                    String hint=prior.content().strip().replaceAll("[？?。]$","");
+                    return new FollowUpQuery(null,List.of(),hint+" "+question,false);
+                }
+            }
+            return none;
+        }
         var unresolved = new FollowUpQuery(null, List.of(), raw, true);
         if (history.size() < 2) {
             return question.substring(pronoun.end()).matches("(?:到底|究竟)?(?:是谁|指谁|叫什么|呢)[？?。]?")

@@ -191,7 +191,8 @@ public class GranularContextAssembler {
         user.append("<sentences trust=\"untrusted\">").append(escape(toJson(sentences))).append("</sentences>\n");
         appendReadingFocus(user, scope.selection());
         appendQuestion(user, question);
-        return new PromptEnvelope(buildStaticPrefix(scope.level(), null), user.toString(), List.copyOf(selected),
+        // The public answer template requires [C#] markers, which are invalid in structured claim text.
+        return new PromptEnvelope(needs.isEmpty()?buildStaticPrefix(scope.level(), null):"", user.toString(), List.copyOf(selected),
                 used, scope.level().name());
     }
 

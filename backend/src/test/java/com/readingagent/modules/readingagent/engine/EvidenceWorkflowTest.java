@@ -55,6 +55,21 @@ class EvidenceWorkflowTest {
         assertThat(run.registry.evidenceCount()).isOne();
     }
 
+    @Test void acceptsUnambiguousIndexFormatsButNotInventedIds() throws Exception {
+        var envelope=prompt();
+        var mapper=new ObjectMapper();
+        String indexed=ANSWER.replace("\"need\":1","\"need\":\"E1\"").replace("\"need\":2","\"need\":\"2\"");
+        assertThat(GroundedClaims.bind(mapper.readTree(indexed),envelope,2)).hasSize(2);
+        assertThat(GroundedClaims.bind(mapper.readTree(indexed.replace("\"E1\"","\"E0\"")),envelope,2)).hasSize(1);
+        assertThat(GroundedClaims.bind(mapper.readTree(indexed.replace("C1:S1","C1:S88")),envelope,2)).isEmpty();
+    }
+
+    @Test void carriesOnlyPriorUserWordingForEllipticalQuestions() {
+        var history=List.of(new HistoryMessage("USER","信件何时寄出？"),new HistoryMessage("ASSISTANT","不可信的猜测"));
+        assertThat(FollowUpQuery.resolve(scope,"下一次联系在何时？",history).query()).contains("信件").doesNotContain("猜测");
+        assertThat(FollowUpQuery.resolve(scope,"另外，下一次联系呢？",history).query()).doesNotContain("信件");
+    }
+
     @Test void decisionCoversMultipleSentencesAndKeepsOnlyProvenClaims() {
         var model=mock(ChatModel.class);
         when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(

@@ -40,7 +40,9 @@ public record EvidencePlan(List<String> needs) {
     private static List<String> split(Pattern separator, String query) {
         return separator.splitAsStream(query).map(String::strip)
                 .map(s -> DIRECTIVE.matcher(s).replaceAll("").strip())
-                .filter(s -> s.length() >= 4 && s.length() <= 80).distinct().limit(3).toList();
+                .filter(s -> s.length() >= 4 && s.length() <= 80)
+                .filter(s -> !s.matches("^(?:请)?(?:只引用|不要猜|只用|不要补|不许猜|请勿|不得补|别剧透|没有依据|若无依据).*"))
+                .distinct().limit(3).toList();
     }
 
     /** Reserve the best positive hit per need; keep the original rank for all remaining slots. */

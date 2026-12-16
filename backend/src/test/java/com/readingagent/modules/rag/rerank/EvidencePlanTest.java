@@ -10,6 +10,7 @@ class EvidencePlanTest {
         var plan = EvidencePlan.parse("分别定位上山的缘由与下山的经过。");
         assertThat(plan.needs()).containsExactly("上山的缘由", "下山的经过。");
         assertThat(EvidencePlan.parse("张三和李四是什么关系？").needs()).isEmpty();
+        assertThat(EvidencePlan.parse("去哪里了？只引用已经确认的材料。").needs()).isEmpty();
         assertThat(EvidencePlan.parse("他从哪里来？他要去哪里？").needs()).hasSize(2);
         assertThat(plan.reserve(List.of("上山甲","上山乙","下山丙"), (q,s) -> s.startsWith(q.substring(0,2)) ? 1 : 0))
                 .containsExactly("上山甲","下山丙","上山乙");
