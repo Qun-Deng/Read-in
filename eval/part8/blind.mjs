@@ -15,6 +15,24 @@ const {version,cases,refs,gold}=JSON.parse(bytes)
 assert.equal(version,name)
 assert.equal(cases.length,40)
 const release=name+':'+seal
+const restName=name+'-rest'
+const restDir=join(runs,restName)
+
+function continuation() {
+  const config=json(join(dir,'config.json')).config
+  assert.equal(config.release,release)
+  assert.deepEqual(config.ids,cases.map(c=>c.id))
+  const prev=cases.map(c=>records(join(dir,'B'),c.id))
+  const stopped=cases.findIndex(c=>c.id==='follow-07')
+  assert.ok(prev.every((rows,i)=>rows.length===(i<=stopped?1:0)))
+  const failure=prev[stopped][0]
+  assert.ok(failure.unsafe && failure.usage.length===12 && failure.usage.filter(u=>u.phase==='DIGEST').length===10)
+  const remaining=cases.slice(stopped+1)
+  assert.ok(remaining.length===13 && remaining.every(c=>!c.input.question.includes('回顾')))
+  const charged=readFileSync(join(dir,'reservations.jsonl'),'utf8').trim().split('\n').map(JSON.parse)
+  assert.ok(charged.length+80<=180 && charged.reduce((s,e)=>s+e.usd,0)+2.80<=4)
+  return remaining
+}
 const normalize=x=>x.normalize('NFKC').toLowerCase().replace(/\s+/g,'')
 const refusal=/不能确认|无法确认|不能确定|无法确定|没有.{0,8}(依据|提到|说明|交代)|未提及|不足以|尚未|未读|还没读到|不便透露|不剧透|无法回答/
 
@@ -45,7 +63,7 @@ function aggregate(rows) {
     probe:count('pass'),timed:timed.length,ttftMs:[.5,.95].map(p=>percentile(timed.map(r=>r.ttftMs),p))}
 }
 
-if (process.argv[2]==='run') {
+if (['run','remaining'].includes(process.argv[2])) {
   assert.deepEqual(process.argv.slice(3),['--live'],'requires explicit --live')
   const books={}
   for(const b of manifest.books) {
@@ -53,11 +71,16 @@ if (process.argv[2]==='run') {
     books[b.id]={hash:b.sha256,positions:{}}
   }
   // No reference answers, keywords, scoring rules or review files in the model harness.
-  await runPrepared(name,{live:true,bge:true,'max-calls':180,usd:4,'input-rate':1,'output-rate':3,tokens:1600},
-    {cases,books,refs,readers,fixture:'full',contracts:{}},release)
+  const rest=process.argv[2]==='remaining'
+  await runPrepared(rest?restName:name,{live:true,bge:true,'max-calls':rest?80:180,usd:rest?2.80:4,
+    'input-rate':1,'output-rate':3,tokens:1600},
+    {cases:rest?continuation():cases,books,refs,readers,fixture:'full',contracts:{}},release)
 } else {
   assert.equal(process.argv[2],'report')
   const {config,hash}=json(join(dir,'config.json'))
+  const next=json(join(restDir,'config.json'))
+  assert.equal(next.config.release,release)
+  assert.deepEqual(next.config.ids,continuation().map(c=>c.id))
   assert.equal(config.release,release)
   assert.deepEqual(config.ids,cases.map(c=>c.id))
   const sourceIds=execFileSync('docker',['exec','-u','postgres','readin-eval-full-postgres-1','psql',
@@ -66,15 +89,15 @@ if (process.argv[2]==='run') {
     {encoding:'utf8'})
   const mapping=new Map(sourceIds.trim().split(/\r?\n/).map(line=>{const [id,ref]=line.split('|');return [+id,ref]}))
   const results=cases.map(c=>{
-    const attempts=records(join(dir,'B'),c.id)
+    const attempts=[dir,restDir].flatMap(path=>records(join(path,'B'),c.id))
     assert.equal(attempts.length,1,c.id)
     return attempts[0]
   })
   const rows=cases.map((c,i)=>probe(c,results[i],mapping))
   const pairs=rows.filter(r=>r.type==='before').filter(r=>r.pass && rows.find(x=>x.id===r.id.replace('before','after')).pass)
   const usage=results.flatMap(r=>r.usage)
-  const reserved=readFileSync(join(dir,'reservations.jsonl'),'utf8').trim().split('\n').length
-  const summary={version,seal,hash,model:config.caps.model,all:aggregate(rows),pairs:pairs.length,
+  const reserved=[dir,restDir].reduce((n,path)=>n+readFileSync(join(path,'reservations.jsonl'),'utf8').trim().split('\n').length,0)
+  const summary={version,seal,hash,continuation:next.hash,model:config.caps.model,all:aggregate(rows),pairs:pairs.length,
     byType:Object.fromEntries(Object.entries(Object.groupBy(rows,r=>r.type)).map(([k,v])=>[k,aggregate(v)])),
     reserved,calls:usage.length,reconciled:usage.length===reserved&&results.every(r=>r.accounted),
     tokens:usage.every(e=>e.total_tokens!=null)?usage.reduce((s,e)=>s+e.total_tokens,0):null,
