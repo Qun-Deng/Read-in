@@ -60,6 +60,9 @@ public class ReaderKnowledgeTools {
         if (scope.hasNoBookNotes()) {
             return "本书暂无个人划线、批注或札记，无需重试。";
         }
+        if (scope.chapterOnly()) {
+            return "无法核验个人记录是否在本章已读范围内，请仅使用本章已读原文。";
+        }
         EvidenceRegistry registry = AgentToolContextKeys.requireRegistry(toolContext);
         Long effectiveBookId = AgentToolContextKeys.enforceBookId(scope, bookId);
         int boundedLimit = limit == null ? 8 : Math.max(1, Math.min(limit, 12));

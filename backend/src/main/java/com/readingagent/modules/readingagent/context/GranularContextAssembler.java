@@ -50,7 +50,7 @@ public class GranularContextAssembler {
               2. 个人笔记、图谱与阅读进度：仅在读者问及个人划线、笔记、跨书关联、进度或复盘时引用；一般性知识或剧情问题不必硬扯个人笔记。
               3. 历史背景、作者生平、概念渊源与时代语境：可直接结合通识知识与外部参考资料自然回答，不必用「书中未记载」「资料不足」等免责句敷衍；若防剧透开启，仅讲背景，绝不借机泄露本书未读剧情与结局。
               4. 简单致谢或寒暄（如「谢谢」「明白了」「你好」）：用 1-2 句自然温和的话简短回应即可。
-            - 回答依据必须可辨认：有书内原文/笔记证据时用 [C]/[N]/[R] 标注；解释读者提供的选句时直接依据选句，不添加检索免责声明。没有任何证据支撑时，必须在开头明确说明「以下为通识或推断，本书中没有找到直接依据」，绝不把模型常识写成书中事实。
+            - 回答依据必须可辨认：有书内原文/笔记证据时用 [C]/[N]/[R] 标注；解释读者提供的选句时直接依据选句，不添加检索免责声明。证据不足时只回答可确认的部分，禁止用通识或推断补全书内事实；免责声明不能作为例外。
             - 严守防剧透策略：当 spoilerGuard="true" 时，绝不泄露当前阅读进度之后的剧情或人物命运；当 spoilerGuard="false"（如整本书模式）时，允许且应当结合全书含后续章节与结局完整作答，不受历史对话中先前防剧透态度的限制。
             - 仅在工具实际生成了待确认提案卡片时，提醒读者在回答下方审阅确认；切勿声称已自动写入数据库，也切勿承诺超出当前工具能力的操作（如无生效计划时不可声称能直接创建新计划）。
             """;
@@ -151,7 +151,7 @@ public class GranularContextAssembler {
             List<HistoryMessage> history,
             EvidenceRegistry registry) {
         // SELECTION suppresses library-wide facts and unrelated cross-book episodic memories.
-        HydrationResult hydrated = hydrateReading(scope, registry, question, BUDGET_SELECTION);
+        HydrationResult hydrated = hydrateReading(scope, registry, question, history, BUDGET_SELECTION);
 
         StringBuilder user = new StringBuilder();
         appendScopeHeader(user, scope, intentHint);
@@ -185,7 +185,7 @@ public class GranularContextAssembler {
                 : appendDigests(user, registry.chapterDigests(), Math.min(1800, remainingBudget / 3));
         remainingBudget = Math.max(800, remainingBudget - digestTokens);
 
-        HydrationResult hydrated = hydrateReading(scope, registry, question, remainingBudget);
+        HydrationResult hydrated = hydrateReading(scope, registry, question, history, remainingBudget);
 
         if (!scope.chapterOnly()) appendFacts(user, registry.facts());
         if (!hydrated.items().isEmpty()) {
@@ -319,8 +319,15 @@ public class GranularContextAssembler {
     private record HydrationResult(List<EvidenceItem> items, int tokens) {
     }
 
-    private HydrationResult hydrateReading(ResolvedScope scope, EvidenceRegistry registry, String question, int budget) {
-        var ranked = rank(scope, question, visibleRegistered(scope, registry));
+    private HydrationResult hydrateReading(ResolvedScope scope, EvidenceRegistry registry, String question,
+                                           List<HistoryMessage> history, int budget) {
+        String query = question;
+        // Resolve short follow-up references using only history already admitted by the current scope.
+        if (!scope.chapterOnly() && history != null && !history.isEmpty() && question != null
+                && question.strip().matches("(?s)^(他|她|它|这|那|其|此人|前者|后者|他们|上面).*")) {
+            query += " " + headChars(history.getLast().content(), 80);
+        }
+        var ranked = rank(scope, query, visibleRegistered(scope, registry));
         var selected = hydrateWithinBudget(ranked, budget, Integer.MAX_VALUE);
         return new HydrationResult(sortEvidenceItemsNarrative(selected.items(), registry), selected.tokens());
     }

@@ -55,6 +55,11 @@ public class ReaderActionProposalTools {
         String normalizedMode = mode != null && "SAVE_ANNOTATION".equalsIgnoreCase(mode.trim())
                 ? AgentActionProposal.SAVE_ANNOTATION
                 : AgentActionProposal.DRAFT_REFLECTION;
+        if (scope.chapterOnly() && (scope.hasNoVerifiedText() || noteId != null
+                || (spineIndex != null && !spineIndex.equals(scope.spineIndex()))
+                || AgentActionProposal.SAVE_ANNOTATION.equals(normalizedMode))) {
+            return "Proposal rejected: no verified target in this chapter.";
+        }
 
         Integer ownedBook = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM books WHERE id = ? AND user_id = ?", Integer.class, effectiveBookId, scope.userId());

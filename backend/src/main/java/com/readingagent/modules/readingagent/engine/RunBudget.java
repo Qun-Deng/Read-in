@@ -45,6 +45,10 @@ final class RunBudget {
         return remainingChat > 1 && remainingTools > 0;
     }
 
+    boolean canRecoverAnswer() {
+        return remainingChat > 0 && remainingNanos() > 5_000_000_000L;
+    }
+
     // An identity check renders a verified quote directly, without a separate generation.
     boolean canAssessMore() {
         checkActive();

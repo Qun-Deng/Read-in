@@ -271,7 +271,7 @@ public class ReadingAgentStreamService {
             stream.stage(Stage.VALIDATION);
             filtered = CitationFilter.apply(raw, allowedEvidence);
             if (filtered.text().isBlank()) {
-                throw new BusinessException(502, "The reading agent returned an empty answer");
+                throw new BusinessException(502, "模型没有返回可展示的内容，请缩小问题范围后重试。");
             }
             var actions = execution.registry().actions();
             long durationMs = elapsedMs(runStart);

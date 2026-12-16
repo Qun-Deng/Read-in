@@ -810,7 +810,7 @@ class ReadingAgentStreamIntegrationTest {
                 .thenReturn(new ChatResponse(List.of(new Generation(toolCallMsg))))
                 .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage("done")))));
         when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(
-                new ChatResponse(List.of(new Generation(new AssistantMessage("萨拉玛诺是同层邻居 [C1]")))),
+                new ChatResponse(List.of(new Generation(new AssistantMessage("萨拉玛诺老头住在同层 [C1]\n")))),
                 new ChatResponse(List.of(new Generation(new AssistantMessage("，绝无虚假引用 [C99]。"))))));
 
         UUID requestId = UUID.randomUUID();
@@ -866,7 +866,7 @@ class ReadingAgentStreamIntegrationTest {
         assertThat(performSse(token, retry)).contains("event:done");
         retry.put("scope", Map.of("level", "WHOLE_BOOK", "bookId", bookId));
         assertThat(performSse(token, retry)).contains("event:error", "409").doesNotContain("event:done");
-        verify(chatModel, times(2)).call(any(Prompt.class));
+        verify(chatModel, times(1)).call(any(Prompt.class));
         verify(chatModel, times(1)).stream(any(Prompt.class));
     }
 

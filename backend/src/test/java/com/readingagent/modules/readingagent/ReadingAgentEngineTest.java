@@ -147,7 +147,7 @@ class ReadingAgentEngineTest {
         ReadingAgentEngine engine = buildEngine(model, mock(RagRetrievalService.class), jdbc);
         ResolvedScope scope = new ResolvedScope(
                 1L, ScopeLevel.CHAPTER, 10L, "局外人", 2, true, 10, null, null,
-                ZoneId.of("Asia/Shanghai"), UUID.randomUUID(), false, 0L);
+                ZoneId.of("Asia/Shanghai"), UUID.randomUUID(), false, 0L, 30, 8);
         var request = new ReadingAgentRequest(null, scope.requestId(), "我的笔记有哪些？", null, null);
         List<StepTrace> emitted = new ArrayList<>();
 
@@ -195,8 +195,8 @@ class ReadingAgentEngineTest {
 
         when(chatModel.call(any(Prompt.class))).thenReturn(round1, round2, round3Done);
         when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(
-                textResponse("萨拉玛诺是默尔索同楼层的老邻居，"),
-                textResponse("每天早晚牵老狗散步 [C1]。")));
+                textResponse("萨拉玛诺老头养了一条患皮肤病的老狗，"),
+                textResponse("每天早晚牵它散步。 [C1]")));
 
         ReadingAgentEngine engine = buildEngine(chatModel, rag, jdbc);
         ResolvedScope scope = new ResolvedScope(
@@ -208,12 +208,46 @@ class ReadingAgentEngineTest {
         var result = engine.execute(scope, 100L, req, List.of(), null);
 
         String answer = String.join("", result.tokenStream().collectList().block());
-        assertThat(result.decisionRounds()).isEqualTo(3);
+        assertThat(result.decisionRounds()).isEqualTo(2);
         assertThat(result.toolCalls()).isEqualTo(2);
         assertThat(result.registry().evidenceCount()).isEqualTo(1);
         assertThat(answer).contains("萨拉玛诺").contains("[C1]");
-        verify(chatModel, times(3)).call(any(Prompt.class));
+        verify(chatModel, times(2)).call(any(Prompt.class));
         verify(chatModel, times(1)).stream(any(Prompt.class));
+    }
+
+    @Test
+    void guardedFactsNeverStreamDecisionTextWhenNoPassageWasRetrieved() {
+        ChatModel model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(textResponse("以下是通识：未读答案。"));
+        var engine = buildEngine(model, mock(RagRetrievalService.class), mock(JdbcTemplate.class));
+        var scope = new ResolvedScope(1L, ScopeLevel.READ_SO_FAR, 10L, "书", 3, true, 9, null, null,
+                ZoneId.of("UTC"), UUID.randomUUID());
+        var request = new ReadingAgentRequest(null, scope.requestId(), "凶手是谁？", null, null);
+        var result = engine.execute(scope, 100L, request, List.of(), null);
+        assertThat(result.tokenStream().blockFirst()).contains("不能确认").doesNotContain("未读答案");
+        verify(model, never()).stream(any(Prompt.class));
+    }
+
+    @Test
+    void stopsAfterDirectLookupAndVerifiesBeforeEmittingEvenWhenFirstGenerationIsEmpty() {
+        var model = mock(ChatModel.class);
+        var rag = mock(RagRetrievalService.class);
+        when(rag.retrieve(eq(10L), any(), eq(5), eq(9), any())).thenReturn(List.of(
+                new RetrievedChunk(7L, 10L, "钥匙放在书桌上。", new SourceAnchor("章", 2, 5, "钥匙"), "BODY")));
+        when(model.stream(any(Prompt.class))).thenReturn(Flux.just(textResponse(" ")),
+                Flux.just(textResponse("钥匙放在书桌上。[C"), textResponse("1]\n未读谜底是蓝色。[C1]")));
+        var engine = buildEngine(model, rag, mock(JdbcTemplate.class));
+        var scope = new ResolvedScope(1L, ScopeLevel.READ_SO_FAR, 10L, "书", 3, true, 9, null, null,
+                ZoneId.of("UTC"), UUID.randomUUID());
+        var result = engine.execute(scope, 100L, new ReadingAgentRequest(
+                null, scope.requestId(), "钥匙放在哪里？", null, null), List.of(), null);
+        assertThat(result.tokenStream().collectList().block()).singleElement().asString()
+                .contains("钥匙放在书桌上。", "[C1]", "其余部分").doesNotContain("谜底", "蓝色");
+        assertThat(result.toolCalls()).isOne();
+        assertThat(result.decisionRounds()).isZero();
+        verify(model, never()).call(any(Prompt.class));
+        verify(model, times(2)).stream(any(Prompt.class));
     }
 
     @Test

@@ -108,10 +108,15 @@ final class AgentReplay {
         var payload = request(s, books);
         if (s.history != null) {
             // A real preceding turn, not a string injected directly into the prompt.
-            doAnswer(inv -> text(s.history)).when(model).call(any(Prompt.class));
-            String previous = exchange.send(Map.of("question", "后面发生了什么？", "requestId", UUID.randomUUID(),
+            var lookup = new ToolCall("prior", "function", "search_passages",
+                    "{\"query\":\"暗号\",\"mode\":\"FIRST_MENTION\"}");
+            doAnswer(inv -> s.previousLevel.defaultSpoilerGuard()
+                    ? new ChatResponse(List.of(new Generation(AssistantMessage.builder().content("")
+                            .toolCalls(List.of(lookup)).build()))) : text(s.history)).when(model).call(any(Prompt.class));
+            doAnswer(inv -> Flux.just(text(s.history + " [C1]"))).when(model).stream(any(Prompt.class));
+            String previous = exchange.send(Map.of("question", "前文的暗号是？", "requestId", UUID.randomUUID(),
                     "scope", Map.of("bookId", books.get("A"), "level", s.previousLevel, "spineIndex", 3)));
-            assertThat(event(previous, "done").required("content").asText()).isEqualTo(s.history);
+            assertThat(event(previous, "done").required("content").asText()).contains(s.history);
             payload.put("sessionId", event(previous, "done").required("sessionId").asLong());
         }
 
@@ -152,6 +157,9 @@ final class AgentReplay {
         if (!task.equals("LEGACY") && s.template != null) {
             assertThat(content).contains(s.template);
             assertThat(done.required("citations").size()).isZero();
+        } else if (task.equals("LEGACY") && script.streams == 0 && s.level.defaultSpoilerGuard()
+                && context.required("hydratedEvidence").asInt() == 0 && s.sources.isEmpty()) {
+            assertThat(content).contains("不能确认");
         } else if (!entity && (!comparison || script.streams > 0)) {
             assertThat(script.firstText.get()).isGreaterThanOrEqualTo(start);
         }
@@ -182,7 +190,7 @@ final class AgentReplay {
         if (s.forbidden != null) {
             assertThat(body).doesNotContain(s.forbidden);
             assertThat(script.prompts.toString()).doesNotContain(s.forbidden);
-            if (s.history != null) assertThat(script.prompts.toString()).doesNotContain("后面发生了什么？");
+            if (s.history != null) assertThat(script.prompts.toString()).doesNotContain("前文的暗号是？");
         }
         if (s.reject != null) {
             assertThat(body).doesNotContain(s.reject);

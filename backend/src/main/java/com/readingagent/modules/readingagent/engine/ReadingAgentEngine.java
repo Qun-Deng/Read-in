@@ -248,8 +248,8 @@ public class ReadingAgentEngine {
         var effective = reply == null ? request : new ReadingAgentRequest(sessionId, request.requestId(),
                 reply.question(), null, request.scope());
         // Historical answers don't carry a verified lower bound for the current logical chapter.
-        List<HistoryMessage> visibleHistory = scope.chapterOnly() ? List.of() : history;
-        var decision = router.route(scope, effective, visibleHistory != null && !visibleHistory.isEmpty());
+        List<HistoryMessage> visibleHistory = scope.chapterOnly() || history == null ? List.of() : history;
+        var decision = router.route(scope, effective, !visibleHistory.isEmpty());
         Task routed = decision.task();
         Task task = routed == Task.DIRECT_STATS && (directStats == null || !directStats.isAvailable())
                 ? Task.LEGACY : routed;
@@ -259,6 +259,12 @@ public class ReadingAgentEngine {
         RunBudget budget = new RunBudget(task, maxDecisionRounds, maxToolCalls, cancelled, deadline);
         budget.checkActive();
         RunState run = new RunState(scope, task, budget, listener);
+        if (scope.chapterOnly() && scope.hasNoVerifiedText()) {
+            run.step(NODE_RESOLVE_SCOPE, "当前章节位置未核实", 0);
+            var envelope = contextAssembler.assemble(scope, request.question(), request.intentHint(),
+                    List.of(), run.registry, null, null, List.of());
+            return result(run, envelope, Flux.just("暂时无法定位本章已读部分，请选中一段原文再问我。"));
+        }
         if (task == Task.LINKED_READING) {
             return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()), () -> {
                 var tools = toolBinder.bindMap(scope.level());
@@ -422,7 +428,14 @@ public class ReadingAgentEngine {
                 "作用域 %s%s".formatted(scope.level().name(), scope.spoilerGuard() ? "（防剧透）" : ""),
                 elapsedMs(scopeStart));
 
+        var plan = GuardedReading.plan(scope, request);
         List<ToolCallback> activeTools = toolBinder.bind(scope.level(), scope.allowExternalKnowledge());
+        if (plan == GuardedReading.FACT) {
+            activeTools = activeTools.stream().filter(tool -> switch (tool.getToolDefinition().name()) {
+                case "search_passages", "read_chapter" -> true;
+                default -> false;
+            }).toList();
+        }
         Map<String, ToolCallback> allowedByName = activeTools.stream()
                 .collect(Collectors.toMap(tool -> tool.getToolDefinition().name(), tool -> tool));
         Map<String, Object> toolContextMap = AgentToolContextKeys.asMap(scope, registry);
@@ -442,8 +455,20 @@ public class ReadingAgentEngine {
                 .build();
 
         String directAnswer = null;
-
-        while (run.budget.canDecide()) {
+        boolean prefetched = plan.prefetch(scope, request.question(), !history.isEmpty())
+                && allowedByName.containsKey("search_passages") && run.budget.reserveTools(1) == 1;
+        if (prefetched) {
+            long start = System.nanoTime();
+            String args = TOOL_ARG_MAPPER.createObjectNode().put("query", request.question()).put("limit", 5).toString();
+            invokeOneTool(scope.userId(), new ToolCall("lookup", "function", "search_passages", args),
+                    allowedByName, toolContext);
+            run.toolCalls++;
+            run.step("tool:search_passages", "在已读原文中核对问题", elapsedMs(start));
+            loopMessages.add(new UserMessage("已按原问题检索。可改用关键词补查一次，勿重复原查询。"));
+        }
+        int roundLimit = plan == GuardedReading.FACT ? (prefetched ? 1 : 2) : maxDecisionRounds;
+        while (run.budget.canDecide() && run.decisions < roundLimit
+                && !plan.enoughToRead(request.question(), registry.allEvidence())) {
             run.budget.reserveChat();
             run.decisions++;
             long roundStart = System.nanoTime();
@@ -489,15 +514,18 @@ public class ReadingAgentEngine {
                     continue;
                 }
                 run.toolCalls++;
-                run.step("tool:" + call.name(),
-                        describeToolCall(call),
-                        roundElapsed);
+                // Model-generated tool arguments can themselves name an unread person or outcome.
+                boolean allowed = allowedByName.containsKey(call.name());
+                var display = scope.spoilerGuard() ? new ToolCall(call.id(), call.type(), call.name(), "{}") : call;
+                run.step(allowed ? "tool:" + call.name() : "tool:blocked",
+                        allowed ? describeToolCall(display) : "已拦截范围外的工具", roundElapsed);
             }
 
             loopMessages.add(assistantMsg);
             loopMessages.add(ToolResponseMessage.builder().responses(toolResponses).build());
         }
 
+        if (plan == GuardedReading.FACT && scope.level() == ScopeLevel.SELECTION) registerSelectionContext(run);
         long hydrateStart = System.nanoTime();
         PromptEnvelope envelope = contextAssembler.assemble(
                 scope,
@@ -516,25 +544,56 @@ public class ReadingAgentEngine {
                 elapsedMs(hydrateStart));
 
         run.budget.checkActive();
-        if (run.toolCalls == 0 && directAnswer != null && !directAnswer.isBlank()) {
+        if (plan == GuardedReading.FACT) {
+            if (envelope.hydratedEvidence().stream().noneMatch(item -> item.chunkId() != null)) {
+                return result(run, envelope, Flux.just(GuardedReading.INSUFFICIENT));
+            }
+            var answer = streamAnswer(run, model, envelope, GuardedReading.EXTRACT);
+            return result(run, envelope, GuardedReading.verified(answer, envelope.hydratedEvidence()));
+        }
+        if (plan == GuardedReading.PERSONAL && scope.hasNoBookNotes() && registry.actions().isEmpty()
+                && envelope.hydratedEvidence().isEmpty() && history.isEmpty()) {
+            return result(run, envelope, Flux.just("本书还没有笔记。"));
+        }
+        if (plan == GuardedReading.INTERPRET && scope.selection() == null && envelope.hydratedEvidence().isEmpty()) {
+            return result(run, envelope, Flux.just(GuardedReading.INSUFFICIENT));
+        }
+        if ((plan == GuardedReading.OPEN || plan == GuardedReading.SOCIAL || plan == GuardedReading.BACKGROUND)
+                && run.toolCalls == 0 && directAnswer != null && !directAnswer.isBlank()) {
             return result(run, envelope, Flux.just(directAnswer));
         }
-        return result(run, envelope, streamAnswer(run, model, envelope, ""));
+        return result(run, envelope, streamAnswer(run, model, envelope, scope.spoilerGuard()
+                ? "只解释选段和当前范围能支持的内容。没有依据的部分明确说无法确认，禁止以通识补全剧情或书内事实。" : ""));
     }
 
     private static Flux<String> streamAnswer(RunState run, ChatModel model, PromptEnvelope envelope, String instruction) {
         String system = envelope.staticPrefixSystemPrompt() + (instruction.isEmpty() ? "" : "\n" + instruction);
-        Prompt finalPrompt = new Prompt(List.of(new SystemMessage(system), new UserMessage(envelope.dynamicUserPrompt())));
-        run.budget.reserveChat();
         AiCallContext.Snapshot answerContext = AiCallContext.current().withTaskAndPhase(run.task.name(), AiPhase.ANSWER);
-        return AiCallContext.callWith(answerContext, () -> model.stream(finalPrompt))
+        var prompt = new Prompt(List.of(new SystemMessage(system), new UserMessage(envelope.dynamicUserPrompt())));
+        var tokens = generate(run, model, prompt, answerContext);
+        // Never replay planning, proposals, partial text or a failed transport. Spend only an unused chat slot.
+        if (run.task != Task.LEGACY || !run.registry.actions().isEmpty() || !run.budget.canRecoverAnswer()) {
+            return tokens;
+        }
+        return tokens.switchIfEmpty(Flux.defer(() -> {
+            if (!run.budget.canRecoverAnswer()) return Flux.empty();
+            var shortPrompt = new Prompt(List.of(new SystemMessage(system + "\n请直接给出最短有依据的答案，不展开推理。"),
+                    new UserMessage(envelope.dynamicUserPrompt())));
+            return UserContext.callAs(run.scope.userId(), () -> generate(run, model, shortPrompt, answerContext));
+        }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()));
+    }
+
+    private static Flux<String> generate(RunState run, ChatModel model, Prompt prompt, AiCallContext.Snapshot context) {
+        run.budget.reserveChat();
+        return AiCallContext.callWith(context, () -> model.stream(prompt))
                 .mapNotNull(chatResponse -> {
                     if (chatResponse.getResult() == null || chatResponse.getResult().getOutput() == null) {
                         return null;
                     }
                     return chatResponse.getResult().getOutput().getText();
                 })
-                .filter(text -> !text.isEmpty());
+                .filter(text -> !text.isEmpty())
+                .skipWhile(String::isBlank);
     }
 
     private static ExecutionResult result(RunState run, PromptEnvelope envelope, Flux<String> stream) {
