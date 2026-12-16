@@ -20,6 +20,7 @@ export function policy(options, prefix = 'READIN_EVAL') {
   for (const x of [caps.calls,caps.usd,caps.inputRate,caps.outputRate,caps.tokens]) assert.ok(Number.isFinite(x) && x>0,
     'live runs require positive --max-calls, --usd, --input-rate and --output-rate')
   assert.ok(Number.isSafeInteger(caps.calls) && Number.isSafeInteger(caps.tokens) && caps.tokens <= 8192)
+  if (options.part12) caps.respectRequested=true
   if (options['stream-tokens'] != null) {
     caps.streamTokens = Number(options['stream-tokens'])
     assert.ok(Number.isSafeInteger(caps.streamTokens) && caps.streamTokens > 0 && caps.streamTokens <= 8192)
@@ -55,7 +56,7 @@ export async function completion(config, allowance, payload, signal, onReserve) 
   const requested=payload.max_tokens ?? payload.max_completion_tokens
   payload.max_tokens = payload.stream === true && caps.streamTokens
     ? Math.min(caps.streamTokens,Number.isSafeInteger(requested) && requested>0 ? requested : caps.streamTokens)
-    : caps.tokens
+    : caps.respectRequested && Number.isSafeInteger(requested) && requested>0 ? Math.min(caps.tokens,requested) : caps.tokens
   delete payload.max_completion_tokens
   const body = JSON.stringify(payload)
   const seq = allowance.reserve(Buffer.byteLength(body),payload.max_tokens)

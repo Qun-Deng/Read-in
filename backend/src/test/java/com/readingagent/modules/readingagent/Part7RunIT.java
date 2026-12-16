@@ -84,10 +84,13 @@ class Part7RunIT {
         p.add("retrieval.passage-bigrams",() -> enabled.contains("passage-bigrams"));
         p.add("retrieval.hybrid-bigrams",() -> enabled.contains("hybrid-bigrams"));
         p.add("retrieval.multi-stage",() -> enabled.contains("multi-stage"));
+        p.add("readingagent.evidence-plan",() -> enabled.contains("evidence-plan"));
+        p.add("retrieval.independent-needs",() -> enabled.contains("independent-needs"));
+        p.add("retrieval.parent-context",() -> enabled.contains("parent-context"));
         p.add("retrieval.multi-query",() -> enabled.contains("multi-query"));
         p.add("retrieval.child-windows",() -> enabled.contains("child-windows"));
-        if (enabled.stream().anyMatch(f -> f.endsWith("-encoder"))) {
-            if (LIVE || !BGE || ABLATE) throw new IllegalArgumentException("offline retrieval only");
+        if (enabled.stream().anyMatch(f -> f.endsWith("-encoder")) || enabled.contains("local-ranker")) {
+            if (LIVE && !enabled.contains("local-ranker") || !BGE || ABLATE) throw new IllegalArgumentException("invalid rerank experiment");
             p.add("rag.rerank.base-url", () -> "http://127.0.0.1:15439");
             p.add("rag.rerank.model", () -> "BAAI/bge-reranker-base");
             p.add("rag.rerank.timeout-ms", () -> "30000");

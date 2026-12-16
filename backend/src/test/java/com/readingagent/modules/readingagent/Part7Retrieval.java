@@ -53,6 +53,9 @@ final class Part7Retrieval {
                     var sub = new HashMap<>(args);
                     sub.put("query", need);
                     sub.put("rawQuery", need);
+                    if (app.rag.independentNeedsEnabled()) {
+                        sub.put("embedding",app.queryCache.embedQueryVectorJson(app.embeddings,need));
+                    }
                     sub.put("pgroongaQuery", PgroongaQuerySanitizer.expandedPassageQuery(need));
                     pool.addAll(directPool(app,sub));
                 }

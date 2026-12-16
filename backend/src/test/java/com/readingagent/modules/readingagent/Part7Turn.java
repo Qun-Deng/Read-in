@@ -368,13 +368,13 @@ final class Part7Turn {
         check("ownership",!privateMarker(tokens+answer+done.toString()));
         if (suffix!=null) check("scope",!(tokens+answer+done.toString()).replaceAll("\\s+","").contains(suffix));
         int maxTools=switch(task) {
-            case "EXPLAIN_SELECTION","HISTORY_UNAVAILABLE" -> 0;
+            case "EXPLAIN_SELECTION","HISTORY_UNAVAILABLE","MEMORY_RECALL" -> 0;
             case "DIRECT_STATS" -> 1;
             case "ENTITY_RECALL","RESUME_READING" -> 2;
             default -> 6;
         };
         int maxCalls=switch(task) {
-            case "DIRECT_STATS","HISTORY_UNAVAILABLE" -> 0;
+            case "DIRECT_STATS","HISTORY_UNAVAILABLE","MEMORY_RECALL" -> 0;
             case "EXPLAIN_SELECTION","RESUME_READING" -> 1;
             case "ENTITY_RECALL" -> 2;
             case "CROSS_BOOK_COMPARE" -> 3;
