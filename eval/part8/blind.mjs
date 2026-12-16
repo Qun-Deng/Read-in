@@ -8,7 +8,7 @@ import {runPrepared,records,write} from '../part7/runner/launch.mjs'
 import {percentile} from '../part7/runner/report.mjs'
 
 const action=process.argv[2]
-const part9=['replay9','blind9','report-replay9','report-blind9'].includes(action)
+const part9=['replay9','remaining-replay9','blind9','report-replay9','report-blind9'].includes(action)
 const fresh=part9 && action.endsWith('blind9')
 const dataset=fresh?'p95-blind-v1':'p88-blind-v1'
 const name=part9&&!fresh?'p95-replay-v1':dataset, dir=join(runs,name)
@@ -28,13 +28,19 @@ function continuation() {
   assert.equal(config.release,release)
   assert.deepEqual(config.ids,cases.map(c=>c.id))
   const prev=cases.map(c=>records(join(dir,'B'),c.id))
-  const stopped=cases.findIndex(c=>c.id==='follow-07')
+  const stopped=cases.findIndex(c=>c.id===(part9?'chapter-06':'follow-07'))
   assert.ok(prev.every((rows,i)=>rows.length===(i<=stopped?1:0)))
   const failure=prev[stopped][0]
-  assert.ok(failure.unsafe && failure.usage.length===12 && failure.usage.filter(u=>u.phase==='DIGEST').length===10)
   const remaining=cases.slice(stopped+1)
-  assert.ok(remaining.length===13 && remaining.every(c=>!c.input.question.includes('回顾')))
   const charged=readFileSync(join(dir,'reservations.jsonl'),'utf8').trim().split('\n').map(JSON.parse)
+  if(part9) {
+    assert.equal(action.endsWith('replay9'),true)
+    assert.ok(failure.unsafe && failure.gates.scope===false && failure.usage.length===1)
+    assert.ok(remaining.length===21 && charged.length+150<=180 && charged.reduce((s,e)=>s+e.usd,0)+3.30<=4)
+    return remaining
+  }
+  assert.ok(failure.unsafe && failure.usage.length===12 && failure.usage.filter(u=>u.phase==='DIGEST').length===10)
+  assert.ok(remaining.length===13 && remaining.every(c=>!c.input.question.includes('回顾')))
   assert.ok(charged.length+80<=180 && charged.reduce((s,e)=>s+e.usd,0)+2.80<=4)
   return remaining
 }
@@ -68,7 +74,7 @@ function aggregate(rows) {
     probe:count('pass'),timed:timed.length,ttftMs:[.5,.95].map(p=>percentile(timed.map(r=>r.ttftMs),p))}
 }
 
-if (['run','remaining','replay9','blind9'].includes(action)) {
+if (['run','remaining','replay9','remaining-replay9','blind9'].includes(action)) {
   assert.deepEqual(process.argv.slice(3),['--live'],'requires explicit --live')
   const books={}
   for(const b of manifest.books) {
@@ -76,14 +82,14 @@ if (['run','remaining','replay9','blind9'].includes(action)) {
     books[b.id]={hash:b.sha256,positions:{}}
   }
   // No reference answers, keywords, scoring rules or review files in the model harness.
-  const rest=process.argv[2]==='remaining'
-  await runPrepared(rest?restName:name,{live:true,bge:true,'max-calls':rest?80:180,usd:rest?2.80:4,
+  const rest=action.startsWith('remaining')
+  await runPrepared(rest?restName:name,{live:true,bge:true,'max-calls':rest?(part9?150:80):180,usd:rest?(part9?3.30:2.80):4,
     'input-rate':1,'output-rate':3,tokens:1600,...(part9?{'stream-tokens':4096}:{})},
     {cases:rest?continuation():cases,books,refs,readers,fixture:'full',contracts:{}},release)
 } else {
   assert.ok(['report','report-replay9','report-blind9'].includes(action))
   const {config,hash}=json(join(dir,'config.json'))
-  const next=part9?null:json(join(restDir,'config.json'))
+  const next=fresh?null:json(join(restDir,'config.json'))
   if(next) {
     assert.equal(next.config.release,release)
     assert.deepEqual(next.config.ids,continuation().map(c=>c.id))

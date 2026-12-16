@@ -19,7 +19,7 @@ node eval/part7/runner/cli.mjs run flow-01 --ids cross-18,cross-19,permission-07
 - 默认 B、pilot 30 题、离线。未指定阶段且明确传 `--ids` 时可选全部公开题。阶段 pilot / dev / public 分别为试点 30 / 其余 150 / 两者合计 180。可加 `--family`、`--limit`。拼错 ID、重复 ID 或空集直接报错。
 - 留出题需要先 `verify full`，再同时指定 `--phase holdout --unlock-holdout readin-220-v1`。all 也要解锁。all 使用完整库，包括在 LIBRARY 可见的留出书，因此不要在 all 上调参；正式分开跑 public 和 holdout。没有授权时不运行整套 live。
 - A 关，B 开所选实验开关。可选 entity-recall（默认）、explain-selection、cross-book-compare、direct-stats、passage-bigrams、hybrid-bigrams。后两项分别仅影响词法降级、向量融合的 PGroonga 查询，互不联动。hybrid-bigrams 需要 `--bge`，不可与 `--ablate` 混用。其余业务专用路由保持开启。A 不是纯 RAG。场景明确依赖关闭路由的 A 记 CONTROL，不算路由失败。
-- Live 模式可固定 `--tokens 1600`，使用 `--stream-tokens 3200` 单独调整流式请求的上限。每次请求按实际设置的上限预留费用。运行目录 `generation.jsonl` 按预留序号记录正常结束的 SSE 的 finishReason、completionTokens、reasoningTokens 和可见字符数。未返回的计数保留 null；字符数不是 token 数。文件不保存正文或推理过程。异常中断可能只有预留记录。
+- Live 模式可固定 `--tokens 1600`，使用 `--stream-tokens 4096` 单独设置流式上限。Part 9 起，显式提供流式上限时取该值与任务请求值的较小者；未提供仍按原固定额度执行。每次请求按实际设置的上限预留费用。运行目录 `generation.jsonl` 按预留序号记录正常结束的 SSE 的 finishReason、completionTokens、reasoningTokens 和可见字符数。未返回的计数保留 null；字符数不是 token 数。文件不保存正文或推理过程。异常中断可能只有预留记录。
 - 同名运行须用相同参数追加 `--resume`（只补没有结果的题）或 `--retry-failed`（只重跑异常、阻断或已观察门槛失败）。不自动重新生成，不重试授权/范围事故；变更题集、代码、配置、模型或费用上限后使用新名称。重复运行使用新的业务请求号和新沙箱，绝非原请求自动重放。
 
 ## 隔离与数据流

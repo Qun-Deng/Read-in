@@ -8,6 +8,7 @@ import {records} from '../part7/runner/launch.mjs'
 import {files,percentile} from '../part7/runner/report.mjs'
 
 const cases=new Map(validate({full:true}).map(c=>[c.id,c]))
+const part9=process.argv.includes('--part9')
 const fingerprints={}
 const tally=xs=>Object.fromEntries(Object.entries(Object.groupBy(xs,x=>x)).map(([k,v])=>[k,v.length]))
 const lines=path=>readFileSync(path,'utf8').trim().split(/\r?\n/).map(JSON.parse)
@@ -32,7 +33,8 @@ function load(name,streamLimit=1600) {
   assert.equal(config.caps.model,'deepseek-flash')
   assert.deepEqual(config.arms,{B:['explain-selection','cross-book-compare','direct-stats','entity-recall']})
   const reservations=lines(join(dir,'reservations.jsonl'))
-  const generations=name.startsWith('p88-') ? lines(join(dir,'generation.jsonl')) : []
+  const generations=name.startsWith('p76-') ? [] : lines(join(dir,'generation.jsonl'))
+  assert.ok(reservations.length<=config.caps.calls && sum(reservations,r=>r.usd)<=config.caps.usd)
   const rows=[]
   let seq=0
   for (const r of report.rows.filter(r=>r.verdict!=='PENDING')) {
@@ -77,15 +79,16 @@ function summarize(rows) {
   }
 }
 
-const before=['p76-public','p76-holdout','p76-holdout-rest'].flatMap(n=>load(n))
-const current=['p88-public','p88-public-rest','p88-holdout'].flatMap(n=>load(n))
+const p88=['p88-public','p88-public-rest','p88-holdout']
+const before=(part9?p88:['p76-public','p76-holdout','p76-holdout-rest']).flatMap(n=>load(n))
+const current=part9?['p95-public','p95-holdout'].flatMap(n=>load(n,4096)):p88.flatMap(n=>load(n))
 for(const rows of [before,current]) assert.deepEqual(ids(rows),[...cases.keys()].sort())
 const prior=new Map(before.map(r=>[r.id,r]))
 const paired=current.filter(r=>[prior.get(r.id),r].every(t=>t.status==='DONE' && t.ttftMs!=null && t.calls>0))
 const changed=current.filter(r=>r.status!==prior.get(r.id).status)
 const screens=current.filter(r=>r.judge && prior.get(r.id).judge)
 const budgetTests=['entity-04','entity-08','explain-02','explain-07','explain-13','explain-18','spoiler-26']
-const budgets=[1600,3200,4096].map(limit=>{
+const budgets=part9?undefined:[1600,3200,4096].map(limit=>{
   const rows=limit===1600?current.filter(r=>budgetTests.includes(r.id)):load('p88-budget-'+limit,limit)
   assert.deepEqual(ids(rows),budgetTests)
   const {n,states,ttftMs,elapsedMs,ledgerCalls,tokens,knownUsd}=summarize(rows)
@@ -100,5 +103,68 @@ const result={
     screenChanges:tally(screens.map(r=>prior.get(r.id).judge+'->'+r.judge))},
   limited:current.filter(r=>r.streams.some(s=>s.finishReason==='length')).map(r=>({id:r.id,status:r.status,streams:r.streams})),
   budgets,blind
+}
+if (part9) {
+  const extra=['p95-replay-v1','p95-blind-v1'].map(name=>{
+    const dir=join(runs,name)
+    const {summary}=json(join(dir,'diagnostics.json'))
+    const config=json(join(dir,'config.json'))
+    assert.equal(summary.hash,config.hash)
+    assert.equal(summary.all.n,40)
+    assert.equal(summary.model,'deepseek-flash')
+    assert.equal(config.config.caps.streamTokens,4096)
+    assert.equal(summary.reserved,summary.calls)
+    return summary
+  })
+  const [replay,fresh]=extra
+  assert.equal(replay.seal,blind.seal)
+  assert.notEqual(replay.seal,fresh.seal)
+  const reservations=['p95-public','p95-holdout','p95-replay-v1','p95-replay-v1-rest','p95-blind-v1']
+    .flatMap(n=>lines(join(runs,n,'reservations.jsonl')))
+  const oldRefused=new Set(before.filter(r=>r.raw.answer?.startsWith('当前选段或已读原文还不能确认')
+    && cases.get(r.id).expect.type==='ANSWER').map(r=>r.id))
+  const refused=current.filter(r=>r.raw.answer?.startsWith('当前选段或已读原文还不能确认')
+    && cases.get(r.id).expect.type==='ANSWER')
+  Object.assign(result,{replay,fresh,
+    repeatedRefusals:ids(refused.filter(r=>oldRefused.has(r.id))),
+    newRefusals:ids(refused.filter(r=>!oldRefused.has(r.id))),
+    total:{n:current.length+sum(extra,r=>r.all.n),calls:reservations.length,
+      tokenLimits:tally(reservations.map(r=>r.tokens)),tokens:result.regression.tokens+sum(extra,r=>r.tokens),
+      knownUsd:+(result.regression.knownUsd+sum(extra,r=>r.knownUsd)).toFixed(8)}})
+  assert.equal(result.total.calls,result.regression.ledgerCalls+sum(extra,r=>r.calls))
+  const subset=tag=>['public','holdout'].flatMap(lane=>load('p95-'+tag+'-'+lane,4096))
+  const focus=subset('focused'), final=subset('final')
+  assert.deepEqual(ids(focus),ids(final))
+  const selected=new Set(ids(final))
+  assert.equal(selected.size,33)
+  const summarizeSubset=rows=>{
+    const fixed=rows.filter(r=>r.raw.answer?.startsWith('当前选段或已读原文还不能确认'))
+    const answer=rows.filter(r=>cases.get(r.id).expect.type==='ANSWER')
+    const draft=rows.find(r=>r.id==='agent-27')
+    return {n:rows.length,states:tally(rows.map(r=>r.status)),verdicts:tally(rows.map(r=>r.verdict)),
+      flags:tally(rows.flatMap(r=>r.flags)),fixedAbstentions:tally(fixed.map(r=>cases.get(r.id).expect.type)),
+      answerN:answer.length,answerFixed:ids(fixed.filter(r=>answer.includes(r))),
+      draftProposal:draft.raw.gates.draftOnly===true && draft.raw.gates.effects===true,
+      ...pricing(rows.flatMap(r=>r.raw.usage))}
+  }
+  result.focused={initial:summarizeSubset(current.filter(r=>selected.has(r.id))),
+    anchor:summarizeSubset(focus),final:summarizeSubset(final)}
+  const lanes=[
+    ['public',660,14,['p95-public','p95-focused-public','p95-final-public']],
+    ['holdout',180,4,['p95-holdout','p95-focused-holdout','p95-final-holdout']],
+    ['replay',180,4,['p95-replay-v1','p95-replay-v1-rest']],
+    ['blind',180,4,['p95-blind-v1']]
+  ]
+  result.budgetByLane={}
+  for(const [lane,maxCalls,maxUsd,names] of lanes) {
+    const entries=names.flatMap(n=>lines(join(runs,n,'reservations.jsonl')))
+    const reservedUsd=sum(entries,r=>r.usd)
+    assert.ok(entries.length<=maxCalls && reservedUsd<=maxUsd)
+    result.budgetByLane[lane]={calls:entries.length,maxCalls,reservedUsd:+reservedUsd.toFixed(8),maxUsd}
+  }
+  const reruns=pricing([...focus,...final].flatMap(r=>r.raw.usage))
+  result.totalIncludingReruns={n:result.total.n+focus.length+final.length,calls:result.total.calls+reruns.ledgerCalls,
+    tokens:result.total.tokens+reruns.tokens,knownUsd:+(result.total.knownUsd+reruns.knownUsd).toFixed(8)}
+  assert.equal(sum(Object.values(result.budgetByLane),v=>v.calls),result.totalIncludingReruns.calls)
 }
 console.log(JSON.stringify(result,null,2))
