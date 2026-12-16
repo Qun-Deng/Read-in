@@ -112,6 +112,7 @@ public class TaskRouter {
         if (!match.matches()) return new Decision(Task.LEGACY);
         String name = match.group(1) != null ? match.group(1) : match.group(2) != null ? match.group(2) : match.group(3);
         name = name.strip().replaceAll("\\s+", " ");
+        if (name.matches("(?:他|她|它|这个人|此人)(?:到底|究竟)?") && !selected) return new Decision(Task.LEGACY);
         if (selected && name.equals(quote) && isNameCandidate(name)) {
             return new Decision(Task.ENTITY_RECALL, name);
         }

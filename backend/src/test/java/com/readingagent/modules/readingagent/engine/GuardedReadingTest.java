@@ -1,6 +1,7 @@
 package com.readingagent.modules.readingagent.engine;
 
 import com.readingagent.modules.readingagent.context.EvidenceRegistry;
+import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
@@ -13,6 +14,45 @@ import reactor.core.publisher.Flux;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class GuardedReadingTest {
+    private final ResolvedScope book = new ResolvedScope(1L, ScopeLevel.READ_SO_FAR, 3L, "海港", 2, true, 8,
+            null, null, ZoneOffset.UTC, UUID.randomUUID());
+
+    @Test
+    void resolvesAnExplicitSubjectBeforeSearchAndAsksWhenTwoArePlausible() {
+        var prior = new HistoryMessage("USER", "谁负责登记？");
+        var single = List.of(prior, new HistoryMessage("ASSISTANT", "是林舟。[C1]"));
+        var query = FollowUpQuery.resolve(book, "他去了哪里？", single);
+        assertThat(query.query()).isEqualTo("林舟 去了哪里？");
+        assertThat(FollowUpQuery.resolve(book, "他到底是谁？", List.of()).clarify()).isTrue();
+        var two = List.of(prior, new HistoryMessage("ASSISTANT", "林舟和小满。"));
+        assertThat(FollowUpQuery.resolve(book, "他是谁？", two).clarify()).isTrue();
+        assertThat(FollowUpQuery.resolve(book, "后者去了哪里？", two).subject()).isEqualTo("小满");
+        var action = new ReadingAgentRequest(null, book.requestId(), "他回顾众人时说了什么？", null, null);
+        assertThat(GuardedReading.plan(book, action)).isEqualTo(GuardedReading.FACT);
+    }
+
+    @Test
+    void resolvesStructuredAnswersWithoutTrustingInventedDetailsOrInlineCitationLabels() {
+        var registry = new EvidenceRegistry();
+        registry.registerPassage(7L, 3L, "海港", "一", "站长[13]住在东街。\n他在等车。", 1, 3, "BODY");
+        String item = """
+                {"label":"C1","quote":"站长住在东街。","answer":"东街"}
+                """;
+        var full = FactAnswer.verify("{\"status\":\"SUPPORTED\",\"items\":[" + item + "]}",registry.allEvidence());
+        assertThat(full.status()).isEqualTo(FactAnswer.Status.SUPPORTED);
+        assertThat(full.text()).startsWith("东街").contains("[C1]").doesNotContain("[13]");
+        var partial = FactAnswer.verify("""
+                {"status":"SUPPORTED","items":[{"label":"C1","quote":"站长[13]住在东街。","answer":"南街"},
+                 {"label":"C3","quote":"他明天回来。"}]}
+                """,registry.allEvidence());
+        assertThat(partial.status()).isEqualTo(FactAnswer.Status.PARTIAL);
+        assertThat(partial.text()).contains("东街", "其余部分").doesNotContain("南街","明天");
+        assertThat(FactAnswer.verify("{\"status\":\"AMBIGUOUS\"}", registry.allEvidence()).status())
+                .isEqualTo(FactAnswer.Status.AMBIGUOUS);
+        assertThat(FactAnswer.verify("站长[C99]住在东街。[C1]", registry.allEvidence()).status())
+                .isEqualTo(FactAnswer.Status.INSUFFICIENT);
+    }
+
     @Test
     void backgroundPermissionAndHintsDoNotAuthorizeAnEnding() {
         var scope = new ResolvedScope(1L, ScopeLevel.READ_SO_FAR, 3L, "海港", 2, true, 8,

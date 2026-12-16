@@ -95,6 +95,17 @@ test('stream budget and diagnostics count but never retain reasoning or response
     {seq:1,finishReason:'length',completionTokens:3200,reasoningTokens:3198,visibleChars:2})
 })
 
+test('stream ceiling cannot inflate the task budget and the reservation follows the sent limit',async t=>{
+  const caps={url:'https://fake.invalid',model:'test',inputRate:1,outputRate:1,tokens:1600,streamTokens:4096,calls:2,usd:1}
+  const allowance=new Allowance(temp(t),caps)
+  t.mock.method(globalThis,'fetch',async (_,req)=>JSON.parse(req.body).max_tokens)
+  for(const requested of [2048,9999]){
+    const value=await completion({caps},allowance,{model:'test',stream:true,max_completion_tokens:requested})
+    assert.equal(value,Math.min(requested,4096))
+    assert.equal(allowance.entries.at(-1).tokens,value)
+  }
+})
+
 test('a single missing arm is reported pending rather than silently excluded',t=>{
   const d=temp(t)
   write(join(d,'config.json'),{hash:'one',config:{release:release.version,mode:'offline',ids:['retrieval-01'],arms:{A:[],B:[]}}})

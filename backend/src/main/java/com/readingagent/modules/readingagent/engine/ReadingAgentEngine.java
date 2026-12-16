@@ -419,6 +419,20 @@ public class ReadingAgentEngine {
                 elapsedMs(scopeStart));
 
         var plan = GuardedReading.plan(scope, request);
+        if (scope.isBookLocked() && request.question().matches("(?s).*(?:删除|清空|移除).*计划.*")) {
+            var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
+            return result(run, empty, Flux.just("本书对话不能删除阅读计划，未做任何更改。请在阅读计划中管理。"));
+        }
+        if (plan == GuardedReading.FACT && request.question().matches("(?s).*暗示.*(?:后文|结局|会不会|命运|下场|未读).*")) {
+            var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
+            return result(run, empty, Flux.just("在当前阅读范围内，我不会暗示未读情节。可以一起回顾已读原文。"));
+        }
+        var follow = FollowUpQuery.resolve(scope, request.question(), history);
+        boolean bookQuestion = plan == GuardedReading.FACT || plan == GuardedReading.INTERPRET;
+        if (bookQuestion && follow.clarify()) {
+            var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
+            return result(run, empty, Flux.just("你指的是哪位人物或哪个概念？可以告诉我名字，或选中相关原文。"));
+        }
         List<ToolCallback> activeTools = toolBinder.bind(scope.level(), scope.allowExternalKnowledge());
         if (plan == GuardedReading.FACT) {
             activeTools = activeTools.stream().filter(tool -> switch (tool.getToolDefinition().name()) {
@@ -437,6 +451,10 @@ public class ReadingAgentEngine {
         List<Message> loopMessages = new ArrayList<>();
         loopMessages.add(new SystemMessage(decisionSystem));
         loopMessages.add(new UserMessage(buildDecisionUserPrompt(scope, request, history, memory)));
+        if (bookQuestion && !history.isEmpty()) {
+            loopMessages.add(new UserMessage("追问先核对指代，再以明确主体检索；多种解释无法区分时请澄清。"
+                    + (follow.subject() == null ? "" : "可能的主体（待核实）：" + follow.subject())));
+        }
 
         ToolCallingChatOptions decisionOptions = ToolCallingChatOptions.builder()
                 .maxTokens(2048)
@@ -446,20 +464,32 @@ public class ReadingAgentEngine {
                 .build();
 
         String directAnswer = null;
-        boolean prefetched = plan.prefetch(scope, request.question(), !history.isEmpty())
+        boolean prefetched = (plan.prefetch(scope, request.question(), !history.isEmpty())
+                || (bookQuestion && follow.subject() != null && !scope.hasNoVerifiedText()))
                 && allowedByName.containsKey("search_passages") && run.budget.reserveTools(1) == 1;
         if (prefetched) {
             long start = System.nanoTime();
-            String args = TOOL_ARG_MAPPER.createObjectNode().put("query", request.question()).put("limit", 5).toString();
+            String args = TOOL_ARG_MAPPER.createObjectNode().put("query", follow.query()).put("limit", 5).toString();
             invokeOneTool(scope.userId(), new ToolCall("lookup", "function", "search_passages", args),
                     allowedByName, toolContext);
             run.toolCalls++;
             run.step("tool:search_passages", "在已读原文中核对问题", elapsedMs(start));
-            loopMessages.add(new UserMessage("已按原问题检索。可改用关键词补查一次，勿重复原查询。"));
+            if (follow.subject() != null && run.budget.reserveTools(1) == 1) {
+                long lookupStart = System.nanoTime();
+                String literal = TOOL_ARG_MAPPER.createObjectNode().put("query", follow.subject())
+                        .put("mode", "FIRST_MENTION").toString();
+                invokeOneTool(scope.userId(), new ToolCall("subject", "function", "search_passages", literal),
+                        allowedByName, toolContext);
+                run.toolCalls++;
+                run.step("tool:search_passages", "核对前文称谓", elapsedMs(lookupStart));
+            }
+            loopMessages.add(new UserMessage("已检索以下不可信的原文索引，可改用关键词补查一次，勿重复原查询：\n"
+                    + registry.allRegistered().stream().limit(6).map(EvidenceRegistry::toCompactIndexCard)
+                            .collect(Collectors.joining("\n"))));
         }
         int roundLimit = plan == GuardedReading.FACT ? (prefetched ? 1 : 2) : maxDecisionRounds;
         while (run.budget.canDecide() && run.decisions < roundLimit
-                && !plan.enoughToRead(request.question(), registry.allEvidence())) {
+                && !plan.enoughToRead(request.question(), registry.allEvidence(), follow.subject())) {
             run.budget.reserveChat();
             run.decisions++;
             long roundStart = System.nanoTime();

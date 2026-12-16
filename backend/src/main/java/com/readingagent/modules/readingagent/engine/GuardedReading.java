@@ -6,7 +6,6 @@ import com.readingagent.modules.readingagent.context.PassageRelevance;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.Pattern;
 import reactor.core.publisher.Flux;
@@ -17,17 +16,19 @@ enum GuardedReading {
 
     static final String INSUFFICIENT = "当前选段或已读原文还不能确认这个问题。可以选中相关段落再问我。";
     static final String EXTRACT = """
-            这是防剧透的事实核对。只挑选能直接回答问题的已读原文，不使用常识、笔记、历史回答或工具摘要。
-            每行必须是逐字连续短引文（4至240字）和对应标签，例如：管理员打开了房门。[C1]
-            不添加解释、外层引号或小标题，最多三行。缺乏直接依据只输出 UNKNOWN。
-            复合问题若只能回答一部分，先列有依据的引文，最后另起一行 UNKNOWN。
+            防剧透事实核对：历史只用于理解指代，不可用作证据。先核对问题主体，再逐项检查已读原文。
+            只输出一个 JSON 对象，不加代码围栏。格式：
+            {"status":"SUPPORTED","items":[{"label":"C1","quote":"完整的连续短引文","answer":"短引文"}]}
+            每个条目必须有可核实的原文标签和逐字连续引文（2至240字，可省脚注编号），最多三项。
+            answer 只能摘录引文中直接回答问题的短语，不能漏掉否定、条件或猜测语气，不适合摘录时留空。
+            全部有据用 SUPPORTED；仅部分有据用 PARTIAL 并保留可确认的部分；指代不明用 AMBIGUOUS；
+            无直接依据时用 INSUFFICIENT。后两者 items 为空。禁止暗示未来，也不要用通识补齐缺项。
             """;
     private static final Pattern RISK = Pattern.compile(
             "结局|后文|后续|后来|最后|命运|接下来|下一|剧透|暗示|揭晓|凶手|是谁|姓什么|叫什么|死了|嫁给|娶了|下场|会不会|未读");
     private static final Pattern PERSONAL_QUERY = Pattern.compile("笔记|划线|画线|批注|札记|图谱|读后感|刚才聊|上次聊|之前聊|对话记录");
-    private static final Pattern SYNTHESIS = Pattern.compile("解释|理解|含义|思考题|出题|回顾|总结|概括|梳理|分析|比喻|论证|为什么|为何|怎么理解");
+    private static final Pattern SYNTHESIS = Pattern.compile("解释|理解|含义|思考题|出题|^(?:帮我|请|请帮我)?回顾|总结|概括|梳理|分析|比喻|论证|为什么|为何|怎么理解");
     private static final Pattern EXTERNAL = Pattern.compile("时代背景|历史背景|背景知识|作者生平|作者简介|历史语境|概念渊源");
-    private static final Pattern LINE = Pattern.compile("(.{4,242}?)\\s*\\[(C[1-9][0-9]*)][。.]?$");
 
     static GuardedReading plan(ResolvedScope scope, ReadingAgentRequest request) {
         if (!scope.isBookLocked() || !scope.spoilerGuard()) return OPEN;
@@ -47,41 +48,18 @@ enum GuardedReading {
     }
 
     // Signal to stop searching, not a license to assert a fact. Quotes still require full verification.
-    boolean enoughToRead(String question, List<EvidenceItem> evidence) {
+    boolean enoughToRead(String question, List<EvidenceItem> evidence, String subject) {
         if (this != FACT || question.matches("(?s).*(又|以及|分别|再说|同时|对比|比较|和.*关系).*")) return false;
         var rank = new PassageRelevance(question);
-        return evidence.stream().anyMatch(e -> e.type() == EvidenceType.PASSAGE && rank.score(e.text()) >= 2);
+        return evidence.stream().anyMatch(e -> e.type() == EvidenceType.PASSAGE
+                && (subject == null || e.text().contains(subject)) && rank.score(e.text()) >= 2);
     }
 
     /** Nothing from an unverified token (including split citations) may reach SSE or replay storage. */
     static Flux<String> verified(Flux<String> tokens, List<EvidenceItem> visible) {
         return tokens.collect(StringBuilder::new, (out, part) -> {
-            if (out.length() < 2048) out.append(part, 0, Math.min(part.length(), 2048 - out.length()));
-        }).filter(out -> !out.isEmpty()).map(out -> {
-            var quotes = new LinkedHashSet<String>();
-            boolean incomplete = false;
-            for (String line : out.toString().strip().split("\\R")) {
-                if (line.isBlank()) continue;
-                var match = LINE.matcher(line.strip());
-                if (!match.matches()) {
-                    incomplete = true;
-                    continue;
-                }
-                String value = match.group(1).strip();
-                if (value.startsWith("“") && value.endsWith("”")) value = value.substring(1, value.length() - 1);
-                String quote = value.strip();
-                String label = match.group(2);
-                if (quote.length() < 4 || quote.length() > 240 || quote.contains("[") || quote.contains("]")
-                        || visible.stream().noneMatch(item -> item.type() == EvidenceType.PASSAGE
-                        && label.equals(item.label()) && item.text().contains(quote))) {
-                    incomplete = true;
-                } else if (quotes.size() < 3) {
-                    quotes.add("“" + quote + "” [" + label + "]");
-                }
-            }
-            if (quotes.isEmpty()) return INSUFFICIENT;
-            return "已读原文中可以确认：\n\n" + String.join("\n\n", quotes)
-                    + (incomplete ? "\n\n其余部分在当前范围内还不能确认。" : "");
-        }).flux();
+            if (out.length() < 8193) out.append(part, 0, Math.min(part.length(), 8193 - out.length()));
+        }).filter(out -> !out.isEmpty()).map(out -> out.length() > 8192
+                ? INSUFFICIENT : FactAnswer.verify(out.toString(), visible).text()).flux();
     }
 }

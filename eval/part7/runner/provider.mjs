@@ -37,7 +37,7 @@ export class Allowance {
   }
   reserve(bytes, tokens = this.caps.tokens) {
     const c = this.caps
-    assert.ok(tokens === c.tokens || (c.streamTokens && tokens === c.streamTokens))
+    assert.ok(Number.isSafeInteger(tokens) && tokens>0 && (tokens===c.tokens || tokens<=c.streamTokens))
     const usd = ((bytes + 2048) * c.inputRate + tokens * c.outputRate) / 1e6
     if (this.entries.length >= c.calls || this.entries.reduce((n,r)=>n+r.usd,0)+usd > c.usd) {
       throw new Error('EVAL_BUDGET')
@@ -52,7 +52,10 @@ export class Allowance {
 export async function completion(config, allowance, payload, signal, onReserve) {
   const { key, caps } = config
   assert.equal(payload.model, caps.model)
-  payload.max_tokens = payload.stream === true ? (caps.streamTokens ?? caps.tokens) : caps.tokens
+  const requested=payload.max_tokens ?? payload.max_completion_tokens
+  payload.max_tokens = payload.stream === true && caps.streamTokens
+    ? Math.min(caps.streamTokens,Number.isSafeInteger(requested) && requested>0 ? requested : caps.streamTokens)
+    : caps.tokens
   delete payload.max_completion_tokens
   const body = JSON.stringify(payload)
   const seq = allowance.reserve(Buffer.byteLength(body),payload.max_tokens)
