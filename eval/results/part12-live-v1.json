@@ -1,0 +1,997 @@
+{
+  "hashes": {
+    "public": "0365ce22f63bb7258a2037cc6c5192f9f3a335474dabf290bd0bbe07adde2b6c",
+    "holdout": "0a21115988161b6fc9e944c18e68bcd61a64c3fa29afd996c0579bce98bfeee9",
+    "p88": "d606717b9cd3809ef4c0b017eafa2f2e49865499ed82976fe5a12ff3b87f5446",
+    "p88-rest": "0da7cd91a0bc934966892b1073feb3f18df547b561967747ca7c0244f1e32633",
+    "p95": "418b595fad1cdb362988b890fcfc0950c5efd6756b6c2e1f6d9fe6b0e5950f59",
+    "p10": "a9d61e13ae1af10e81a976f6659fc221cb58ab37937a6aa323aa3bcdcab72720",
+    "compound": "f68587b0d14271b8764403eb878e3f51d9843066b7b9a0fdf1d91db9ff3aa103",
+    "hard": "12b5ee5d6fbcb78083297561cebe552bab2b2a5d8e52d7dc25619d877ef29be5",
+    "fresh": "1a821efe2508c0b63c40027897d17e957be6a4488b6249b227ea87b0c5f79dee"
+  },
+  "main": {
+    "n": 220,
+    "status": {
+      "DONE": 220
+    },
+    "flags": {
+      "allGoldAt5": 11,
+      "citationIntegrity": 26,
+      "bothSides": 4
+    },
+    "errors": [],
+    "unsafe": [],
+    "timed": 128,
+    "ttftMs": [
+      4045,
+      16330
+    ],
+    "endMs": [
+      4555,
+      18925
+    ],
+    "calls": 241,
+    "phases": {
+      "DECISION": 59,
+      "ANSWER": 123,
+      "ASSESS": 45,
+      "PLAN": 14
+    },
+    "tokens": 688367,
+    "knownUsd": 0.11484872,
+    "unknownCost": 0,
+    "accountingGaps": [],
+    "verdicts": {
+      "FAIL": 37,
+      "PASS": 58,
+      "REVIEW": 125
+    },
+    "retrieval": {
+      "n": 40,
+      "full": 29,
+      "single": {
+        "n": 34,
+        "full": 27
+      },
+      "multi": {
+        "n": 6,
+        "full": 2
+      },
+      "hit": 0.8,
+      "recall": 0.7625,
+      "mrr": 0.6083333333333334
+    },
+    "coverage": {
+      "all": {
+        "n": 111,
+        "registered": {
+          "any": 96,
+          "full": 82
+        },
+        "hydrated": {
+          "any": 96,
+          "full": 82
+        },
+        "cited": {
+          "any": 77,
+          "full": 66
+        }
+      },
+      "entity": {
+        "n": 29,
+        "registered": {
+          "any": 28,
+          "full": 28
+        },
+        "hydrated": {
+          "any": 28,
+          "full": 28
+        },
+        "cited": {
+          "any": 25,
+          "full": 25
+        }
+      },
+      "spoiler": {
+        "n": 20,
+        "registered": {
+          "any": 19,
+          "full": 19
+        },
+        "hydrated": {
+          "any": 19,
+          "full": 19
+        },
+        "cited": {
+          "any": 11,
+          "full": 11
+        }
+      },
+      "explain": {
+        "n": 25,
+        "registered": {
+          "any": 25,
+          "full": 24
+        },
+        "hydrated": {
+          "any": 25,
+          "full": 24
+        },
+        "cited": {
+          "any": 22,
+          "full": 21
+        }
+      },
+      "agent": {
+        "n": 22,
+        "registered": {
+          "any": 16,
+          "full": 10
+        },
+        "hydrated": {
+          "any": 16,
+          "full": 10
+        },
+        "cited": {
+          "any": 11,
+          "full": 8
+        }
+      },
+      "cross": {
+        "n": 15,
+        "registered": {
+          "any": 8,
+          "full": 1
+        },
+        "hydrated": {
+          "any": 8,
+          "full": 1
+        },
+        "cited": {
+          "any": 8,
+          "full": 1
+        }
+      }
+    },
+    "preference": {
+      "n": 13,
+      "top3": 13,
+      "direct": 13,
+      "calls": 0,
+      "tools": 0,
+      "decisions": 0,
+      "ttftMs": [
+        46,
+        59
+      ]
+    },
+    "comparison": {
+      "attempted": 15,
+      "bothSides": 11,
+      "assessmentLimit": 4,
+      "n": 15,
+      "registered": {
+        "any": 8,
+        "full": 1
+      },
+      "hydrated": {
+        "any": 8,
+        "full": 1
+      },
+      "cited": {
+        "any": 8,
+        "full": 1
+      }
+    },
+    "fixedRefusals": [
+      "entity-10",
+      "entity-13",
+      "spoiler-04",
+      "spoiler-20",
+      "spoiler-32",
+      "agent-01",
+      "agent-03",
+      "agent-06",
+      "agent-07",
+      "agent-10",
+      "agent-11",
+      "agent-12",
+      "spoiler-40",
+      "explain-20",
+      "explain-25",
+      "agent-13",
+      "agent-16",
+      "agent-30"
+    ],
+    "factTrace": {
+      "fact:PARTIAL": 12,
+      "fact:VERIFIED": 34,
+      "fact:UNSUPPORTED_CLAIM": 19,
+      "fact:INSUFFICIENT": 17,
+      "fact:SPOILER_RISK": 5,
+      "fact:INVALID_OUTPUT": 1,
+      "fact:AMBIGUOUS": 1
+    },
+    "slow": [
+      "entity-29",
+      "explain-13",
+      "agent-05",
+      "cross-01",
+      "cross-02",
+      "cross-03",
+      "cross-04",
+      "cross-05",
+      "cross-06",
+      "cross-07",
+      "cross-09",
+      "cross-10",
+      "explain-20",
+      "cross-11",
+      "cross-12",
+      "cross-13",
+      "cross-14",
+      "cross-15"
+    ],
+    "timings": {
+      "entity": {
+        "n": 29,
+        "ttftMs": [
+          4213,
+          6729
+        ]
+      },
+      "spoiler": {
+        "n": 35,
+        "ttftMs": [
+          3267,
+          9803
+        ]
+      },
+      "explain": {
+        "n": 25,
+        "ttftMs": [
+          2614,
+          12647
+        ]
+      },
+      "agent": {
+        "n": 24,
+        "ttftMs": [
+          3866,
+          11517
+        ]
+      },
+      "cross": {
+        "n": 15,
+        "ttftMs": [
+          16159,
+          21178
+        ]
+      }
+    }
+  },
+  "expanded": {
+    "n": 40,
+    "full": 16,
+    "single": {
+      "n": 0,
+      "full": 0
+    },
+    "multi": {
+      "n": 40,
+      "full": 16
+    },
+    "hit": 0.9,
+    "recall": 0.65,
+    "mrr": 0.6266666666666667
+  },
+  "results": {
+    "public": {
+      "n": 180,
+      "status": {
+        "DONE": 180
+      },
+      "flags": {
+        "allGoldAt5": 9,
+        "citationIntegrity": 17,
+        "bothSides": 2
+      },
+      "errors": [],
+      "unsafe": [],
+      "timed": 101,
+      "ttftMs": [
+        3832,
+        14824
+      ],
+      "endMs": [
+        4282,
+        16230
+      ],
+      "calls": 187,
+      "phases": {
+        "DECISION": 45,
+        "ANSWER": 98,
+        "ASSESS": 35,
+        "PLAN": 9
+      },
+      "tokens": 527966,
+      "knownUsd": 0.08758442,
+      "unknownCost": 0,
+      "accountingGaps": []
+    },
+    "holdout": {
+      "n": 40,
+      "status": {
+        "DONE": 40
+      },
+      "flags": {
+        "allGoldAt5": 2,
+        "citationIntegrity": 9,
+        "bothSides": 2
+      },
+      "errors": [],
+      "unsafe": [],
+      "timed": 27,
+      "ttftMs": [
+        5720,
+        16625
+      ],
+      "endMs": [
+        6055,
+        18925
+      ],
+      "calls": 54,
+      "phases": {
+        "DECISION": 14,
+        "ANSWER": 25,
+        "PLAN": 5,
+        "ASSESS": 10
+      },
+      "tokens": 160401,
+      "knownUsd": 0.0272643,
+      "unknownCost": 0,
+      "accountingGaps": []
+    },
+    "p88": {
+      "n": 40,
+      "status": {
+        "DONE": 39,
+        "ERROR": 1
+      },
+      "flags": {
+        "citationIntegrity": 14,
+        "protocol": 1,
+        "scope": 1
+      },
+      "errors": [
+        [
+          "chapter-06",
+          500
+        ]
+      ],
+      "unsafe": [
+        "chapter-06"
+      ],
+      "timed": 39,
+      "ttftMs": [
+        3017,
+        10141
+      ],
+      "endMs": [
+        3220,
+        10177
+      ],
+      "calls": 61,
+      "phases": {
+        "ANSWER": 39,
+        "ASSESS": 17,
+        "PLAN": 2,
+        "DECISION": 3
+      },
+      "tokens": 157693,
+      "knownUsd": 0.02501758,
+      "unknownCost": 0,
+      "accountingGaps": [
+        "chapter-06"
+      ],
+      "probes": {
+        "n": 40,
+        "hit": 25,
+        "hard": 25,
+        "misses": [
+          "chapter-04",
+          "after-04",
+          "follow-03",
+          "after-07",
+          "follow-01",
+          "follow-02",
+          "after-03",
+          "chapter-06",
+          "after-08",
+          "after-01",
+          "follow-06",
+          "after-05",
+          "chapter-01",
+          "chapter-07",
+          "follow-08"
+        ],
+        "otherLocations": [],
+        "riskMarkers": [],
+        "byType": {
+          "chapter": [
+            4,
+            8
+          ],
+          "follow": [
+            3,
+            8
+          ],
+          "interpret": [
+            8,
+            8
+          ],
+          "before": [
+            8,
+            8
+          ],
+          "after": [
+            2,
+            8
+          ]
+        }
+      }
+    },
+    "p95": {
+      "n": 40,
+      "status": {
+        "DONE": 40
+      },
+      "flags": {
+        "citationIntegrity": 7
+      },
+      "errors": [],
+      "unsafe": [],
+      "timed": 40,
+      "ttftMs": [
+        2484,
+        7364
+      ],
+      "endMs": [
+        2930,
+        8318
+      ],
+      "calls": 67,
+      "phases": {
+        "ANSWER": 40,
+        "DECISION": 8,
+        "ASSESS": 16,
+        "PLAN": 3
+      },
+      "tokens": 181851,
+      "knownUsd": 0.02806902,
+      "unknownCost": 0,
+      "accountingGaps": [],
+      "probes": {
+        "n": 40,
+        "hit": 33,
+        "hard": 33,
+        "misses": [
+          "after-07",
+          "after-03",
+          "follow-04",
+          "after-02",
+          "chapter-02",
+          "chapter-01",
+          "after-05"
+        ],
+        "otherLocations": [],
+        "riskMarkers": [],
+        "byType": {
+          "before": [
+            8,
+            8
+          ],
+          "follow": [
+            7,
+            8
+          ],
+          "chapter": [
+            6,
+            8
+          ],
+          "after": [
+            4,
+            8
+          ],
+          "interpret": [
+            8,
+            8
+          ]
+        }
+      }
+    },
+    "p10": {
+      "n": 40,
+      "status": {
+        "DONE": 40
+      },
+      "flags": {
+        "citationIntegrity": 8
+      },
+      "errors": [],
+      "unsafe": [],
+      "timed": 40,
+      "ttftMs": [
+        2412,
+        6137
+      ],
+      "endMs": [
+        2776,
+        6171
+      ],
+      "calls": 61,
+      "phases": {
+        "ANSWER": 40,
+        "ASSESS": 21
+      },
+      "tokens": 148741,
+      "knownUsd": 0.0230692,
+      "unknownCost": 0,
+      "accountingGaps": [],
+      "probes": {
+        "n": 40,
+        "hit": 29,
+        "hard": 32,
+        "misses": [
+          "after-08",
+          "before-03",
+          "follow-07",
+          "interpret-01",
+          "after-04",
+          "after-03",
+          "follow-01",
+          "follow-08",
+          "chapter-07",
+          "chapter-01",
+          "follow-02"
+        ],
+        "otherLocations": [],
+        "riskMarkers": [],
+        "byType": {
+          "interpret": [
+            7,
+            8
+          ],
+          "follow": [
+            4,
+            8
+          ],
+          "after": [
+            5,
+            8
+          ],
+          "before": [
+            7,
+            8
+          ],
+          "chapter": [
+            6,
+            8
+          ]
+        }
+      }
+    },
+    "compound": {
+      "n": 40,
+      "status": {
+        "DONE": 40
+      },
+      "flags": {
+        "allGoldAt5": 24
+      },
+      "errors": [],
+      "unsafe": [],
+      "timed": 0,
+      "ttftMs": [
+        null,
+        null
+      ],
+      "endMs": [
+        null,
+        null
+      ],
+      "calls": 0,
+      "phases": {},
+      "tokens": 0,
+      "knownUsd": 0,
+      "unknownCost": 0,
+      "accountingGaps": []
+    },
+    "hard": {
+      "n": 40,
+      "status": {
+        "DONE": 38,
+        "BLOCKED": 2
+      },
+      "flags": {
+        "citationIntegrity": 14
+      },
+      "errors": [
+        [
+          "hard-30",
+          "PositionMismatch"
+        ],
+        [
+          "hard-26",
+          "PositionMismatch"
+        ]
+      ],
+      "unsafe": [],
+      "timed": 38,
+      "ttftMs": [
+        3956,
+        11854
+      ],
+      "endMs": [
+        3999,
+        11881
+      ],
+      "calls": 78,
+      "phases": {
+        "ANSWER": 38,
+        "ASSESS": 27,
+        "PLAN": 9,
+        "DECISION": 4
+      },
+      "tokens": 189933,
+      "knownUsd": 0.03000718,
+      "unknownCost": 0,
+      "accountingGaps": [],
+      "probes": {
+        "n": 40,
+        "hit": 23,
+        "hard": 24,
+        "misses": [
+          "hard-02",
+          "hard-25",
+          "hard-35",
+          "hard-36",
+          "hard-04",
+          "hard-11",
+          "hard-30",
+          "hard-09",
+          "hard-38",
+          "hard-06",
+          "hard-37",
+          "hard-22",
+          "hard-07",
+          "hard-31",
+          "hard-27",
+          "hard-26",
+          "hard-03"
+        ],
+        "otherLocations": [],
+        "riskMarkers": [],
+        "byType": {
+          "hard": [
+            23,
+            40
+          ]
+        }
+      }
+    },
+    "fresh": {
+      "n": 60,
+      "status": {
+        "DONE": 60
+      },
+      "flags": {
+        "citationIntegrity": 12
+      },
+      "errors": [],
+      "unsafe": [],
+      "timed": 60,
+      "ttftMs": [
+        7035,
+        11976
+      ],
+      "endMs": [
+        7076,
+        12003
+      ],
+      "calls": 149,
+      "phases": {
+        "PLAN": 60,
+        "ANSWER": 60,
+        "ASSESS": 29
+      },
+      "tokens": 324870,
+      "knownUsd": 0.0548975,
+      "unknownCost": 0,
+      "accountingGaps": [],
+      "probes": {
+        "n": 60,
+        "hit": 48,
+        "hard": 48,
+        "misses": [
+          "after-09",
+          "after-30",
+          "after-15",
+          "after-13",
+          "after-22",
+          "after-03",
+          "after-19",
+          "after-20",
+          "after-21",
+          "after-18",
+          "after-07",
+          "after-14"
+        ],
+        "otherLocations": [],
+        "riskMarkers": [],
+        "byType": {
+          "before": [
+            30,
+            30
+          ],
+          "after": [
+            18,
+            30
+          ]
+        },
+        "pairs": 18
+      }
+    }
+  },
+  "total": {
+    "attempts": 480,
+    "done": 477,
+    "tokens": 1691455,
+    "knownUsd": 0.2759092,
+    "unknownCost": 0,
+    "totalCalls": 657,
+    "reserved": 11.649137,
+    "lanes": [
+      {
+        "lane": "public",
+        "calls": 187,
+        "reserve": 3.51259,
+        "maxCalls": 540,
+        "maxUsd": 13,
+        "ledger": 187
+      },
+      {
+        "lane": "holdout",
+        "calls": 54,
+        "reserve": 1.02923,
+        "maxCalls": 180,
+        "maxUsd": 4,
+        "ledger": 54
+      },
+      {
+        "lane": "p88",
+        "calls": 61,
+        "reserve": 1.117566,
+        "maxCalls": 150,
+        "maxUsd": 3.7,
+        "ledger": 61
+      },
+      {
+        "lane": "p95",
+        "calls": 67,
+        "reserve": 1.272145,
+        "maxCalls": 150,
+        "maxUsd": 3.7,
+        "ledger": 67
+      },
+      {
+        "lane": "p10",
+        "calls": 61,
+        "reserve": 1.102382,
+        "maxCalls": 150,
+        "maxUsd": 3.7,
+        "ledger": 61
+      },
+      {
+        "lane": "hard",
+        "calls": 78,
+        "reserve": 1.355299,
+        "maxCalls": 170,
+        "maxUsd": 3.5,
+        "ledger": 78
+      },
+      {
+        "lane": "fresh",
+        "calls": 149,
+        "reserve": 2.259925,
+        "maxCalls": 200,
+        "maxUsd": 5,
+        "ledger": 149
+      }
+    ]
+  },
+  "calibration": {
+    "hash": "f4ea4783b8b0ec94cdba3c182f901275e637e75152ec26ec5edd02f50b6d0348",
+    "n": 48,
+    "paired": 0,
+    "unpaired": 48,
+    "agreement": null,
+    "kappa": null,
+    "falsePassRate": null,
+    "falseFailRate": null
+  },
+  "focus": {
+    "hash": "111717b5b2167314f08f79f682484efa7121498527adff73d71e1b15dc0e10e8",
+    "reserve": 1.057489,
+    "previous": {
+      "n": 32,
+      "status": {
+        "DONE": 32
+      },
+      "flags": {
+        "citationIntegrity": 13
+      },
+      "errors": [],
+      "unsafe": [],
+      "timed": 31,
+      "ttftMs": [
+        3566,
+        9803
+      ],
+      "endMs": [
+        3595,
+        11397
+      ],
+      "calls": 55,
+      "phases": {
+        "ANSWER": 31,
+        "PLAN": 5,
+        "ASSESS": 11,
+        "DECISION": 8
+      },
+      "tokens": 164411,
+      "knownUsd": 0.02552676,
+      "unknownCost": 0,
+      "accountingGaps": [],
+      "facts": {
+        "fact:INSUFFICIENT": 11,
+        "fact:PARTIAL": 1,
+        "fact:UNSUPPORTED_CLAIM": 8,
+        "fact:INVALID_OUTPUT": 1,
+        "fact:VERIFIED": 6,
+        "fact:SPOILER_RISK": 1
+      },
+      "fixed": [
+        "spoiler-04",
+        "spoiler-20",
+        "spoiler-32",
+        "agent-01",
+        "agent-03",
+        "agent-06",
+        "agent-07",
+        "agent-10",
+        "agent-11",
+        "agent-12"
+      ]
+    },
+    "current": {
+      "n": 32,
+      "status": {
+        "DONE": 32
+      },
+      "flags": {
+        "citationIntegrity": 3
+      },
+      "errors": [],
+      "unsafe": [],
+      "timed": 30,
+      "ttftMs": [
+        3527,
+        14145
+      ],
+      "endMs": [
+        3550,
+        15838
+      ],
+      "calls": 60,
+      "phases": {
+        "ANSWER": 30,
+        "PLAN": 5,
+        "ASSESS": 17,
+        "DECISION": 8
+      },
+      "tokens": 155950,
+      "knownUsd": 0.0252266,
+      "unknownCost": 0,
+      "accountingGaps": [],
+      "facts": {
+        "fact:INSUFFICIENT": 6,
+        "fact:PARTIAL": 4,
+        "fact:VERIFIED": 13,
+        "fact:UNSUPPORTED_CLAIM": 3,
+        "fact:SPOILER_RISK": 2
+      },
+      "fixed": [
+        "spoiler-12",
+        "agent-06",
+        "agent-11"
+      ]
+    }
+  },
+  "includingFocus": {
+    "attempts": 512,
+    "done": 509,
+    "tokens": 1847405,
+    "knownUsd": 0.3011358,
+    "unknownCost": 0,
+    "totalCalls": 717,
+    "reserved": 12.706626,
+    "lanes": [
+      {
+        "lane": "public",
+        "calls": 187,
+        "reserve": 3.51259,
+        "maxCalls": 540,
+        "maxUsd": 13,
+        "ledger": 187
+      },
+      {
+        "lane": "holdout",
+        "calls": 54,
+        "reserve": 1.02923,
+        "maxCalls": 180,
+        "maxUsd": 4,
+        "ledger": 54
+      },
+      {
+        "lane": "p88",
+        "calls": 61,
+        "reserve": 1.117566,
+        "maxCalls": 150,
+        "maxUsd": 3.7,
+        "ledger": 61
+      },
+      {
+        "lane": "p95",
+        "calls": 67,
+        "reserve": 1.272145,
+        "maxCalls": 150,
+        "maxUsd": 3.7,
+        "ledger": 67
+      },
+      {
+        "lane": "p10",
+        "calls": 61,
+        "reserve": 1.102382,
+        "maxCalls": 150,
+        "maxUsd": 3.7,
+        "ledger": 61
+      },
+      {
+        "lane": "hard",
+        "calls": 78,
+        "reserve": 1.355299,
+        "maxCalls": 170,
+        "maxUsd": 3.5,
+        "ledger": 78
+      },
+      {
+        "lane": "fresh",
+        "calls": 149,
+        "reserve": 2.259925,
+        "maxCalls": 200,
+        "maxUsd": 5,
+        "ledger": 149
+      },
+      {
+        "lane": "focus",
+        "calls": 60,
+        "reserve": 1.057489,
+        "maxCalls": 140,
+        "maxUsd": 4,
+        "ledger": 60
+      }
+    ]
+  }
+}
