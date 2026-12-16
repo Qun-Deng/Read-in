@@ -20,7 +20,8 @@ enum GuardedReading {
             不得把事前猜测当作事后转述，不可将甲的原话归于乙，也不要用同名人物在无关场景中的身份补答。
             只输出一个 JSON 对象，不加代码围栏。格式：
             {"status":"SUPPORTED","items":[{"id":"C1:S2","subject":"主体","event":"动作或判断","kind":"FACT","answer":"短答"}]}
-            subject、event 分别逐字摘取该句中的主体和直接回答所问事件的谓语或判断，保留否定。省略主体时 subject 留空。
+            event 是所选句里直接回答问题的一段连续文字，保留否定，不能写成概括。subject 只摘该句明确出现的主体；
+            主体在前一句、仅能推断或无法逐字摘取时，subject 留空，不要补全人名。找不到精确短答可以只给原句编号和 kind、event。
             kind 区分叙述事实 FACT、人物说法 REPORT、猜测或条件 GUESS。说法不能独立证实事实，事前推测不能证实事后结果。
             逐一核对每个子问，分项选句。若问比喻的局限，应选择指出差异的句子而非仅介绍比喻的句子。
             id 必须是本轮 sentences 中的句子编号，不能使用历史编号。系统会从该句恢复完整依据，不必复述原文。
@@ -41,6 +42,7 @@ enum GuardedReading {
         if (q.matches("(你好|谢谢你?|明白了|好的|早安|晚安)[！!。]?")) return SOCIAL;
         if (RISK.matcher(q).find()) return FACT;
         if (PERSONAL_QUERY.matcher(q).find() || "DRAFT_REFLECTION".equals(request.intentHint())) return PERSONAL;
+        if (com.readingagent.modules.readingagent.task.TaskRouter.asksForEditionText(q)) return FACT;
         if (scope.allowExternalKnowledge() && EXTERNAL.matcher(q).find()) return BACKGROUND;
         if (q.matches("(?s).*(?:叫什么|是什么|比作什么|哪位|哪个|何人|多少|哪里人)[？?。]?$")) return FACT;
         return SYNTHESIS.matcher(q).find() ? INTERPRET : FACT;

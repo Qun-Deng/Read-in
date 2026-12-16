@@ -14,6 +14,15 @@ import reactor.core.publisher.Flux;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class GuardedReadingTest {
+    @Test void editionSpecificInterpretationCannotUseOpenEndedSynthesis() {
+        var question = new ReadingAgentRequest(null,UUID.randomUUID(),"脚注如何解释这个词？",null,null);
+        assertThat(GuardedReading.plan(book, question)).isEqualTo(GuardedReading.FACT);
+        var conditional = new ClaimEvidence("","停止",ClaimEvidence.Kind.GUESS);
+        assertThat(conditional.supports("如果断电会怎样？","如果断电则停止。",false)).isTrue();
+        assertThat(conditional.supports("设备停止了吗？","如果断电则停止。",false)).isFalse();
+        assertThat(ClaimEvidence.LEGACY.supports("这个比喻有什么局限？","不是甲而是乙。",false)).isFalse();
+    }
+
     @Test void checksEventModalityAndSourceBoundFields() {
         var registry = new EvidenceRegistry();
         registry.registerPassage(7L,3L,"海港","一","张先生猜测是小林。张先生介绍了小林。张先生提到了小林。",1,3,"BODY");

@@ -34,6 +34,12 @@ public class TaskRouter {
             "为什么|为何|何以|解释|意思|理解|比喻|含义|论证|怎么|怎样|如何|作者想|本段|这段|此处|这里|自己的话|简述|概括");
     private static final Pattern NEEDS_LOOKUP = Pattern.compile(
             "笔记|批注|划线|札记|联网|背景|上次|刚才|跨书|另一本|查找|首次|谁|哪一章|结局|后文|后续|后来|未来|接下来|下一|剧透|暗示|预言|命运|姓什么|叫什么");
+    private static final Pattern SOURCE_READING = Pattern.compile(
+            "注释|脚注|注文|注解|译注|注在哪|译作|译成|原书怎么|原文怎么|书上怎么|这个版本|本版|这版");
+
+    public static boolean asksForEditionText(String question) {
+        return SOURCE_READING.matcher(question).find();
+    }
     private static final Pattern MIXED = Pattern.compile("和|与|及|还有|笔记|批注|作者|书中|里面|主角|第.章|的|这个|那个|谁|关系|解释|根据|结合|查查|分析|前面|刚才|之前|上次");
     private final boolean explain;
     private final boolean recall;
@@ -99,7 +105,7 @@ public class TaskRouter {
         if (selected) {
             quote = quote.strip().replaceAll("\\s+", " ");
             String label = quote.length() > 24 ? quote.substring(0, 24) + "…" : quote;
-            if (explain && (plain || "EXPLAIN_SELECTION".equals(hint))
+            if (explain && !asksForEditionText(question) && (plain || "EXPLAIN_SELECTION".equals(hint))
                     && (EXPLANATION.matcher(question).matches()
                     || ("EXPLAIN_SELECTION".equals(hint) && LOCAL_READING.matcher(question).find()
                             && !NEEDS_LOOKUP.matcher(question).find())
