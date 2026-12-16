@@ -24,16 +24,25 @@ final class FactAnswer {
     private static final Pattern SPACE = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern GLOSS = Pattern.compile("[（(](?:\\d{1,3}|音[^()（）]{1,12})[）)]");
     private final List<EvidenceItem> visible;
+    private final boolean needsAttribution;
+    private static final Pattern REPORT_AFTER_EVENT = Pattern.compile(
+            "(?:之后|以后|过后|完|后来|后[，,])[^。！？]{0,36}(?:说|报出|告诉|告知|表示|转述|喊|宣称|宣布|答复)");
+    private static final Pattern ATTRIBUTION = Pattern.compile("说|问道|答道|告诉|报出|告知|转述|提到|喊|宣布|表示|称|回答|答复|曰|道[：:]");
     private final LinkedHashSet<String> lines = new LinkedHashSet<>();
     private boolean incomplete;
     private Reason rejected = Reason.UNSUPPORTED_CLAIM;
 
-    private FactAnswer(List<EvidenceItem> visible) {
+    private FactAnswer(List<EvidenceItem> visible, String question) {
         this.visible = visible;
+        this.needsAttribution = REPORT_AFTER_EVENT.matcher(question).find();
     }
 
     static Result verify(String output, List<EvidenceItem> visible) {
-        var verifier = new FactAnswer(visible);
+        return verify(output, visible, "");
+    }
+
+    static Result verify(String output, List<EvidenceItem> visible, String question) {
+        var verifier = new FactAnswer(visible, question);
         String text = output.strip();
         if (text.startsWith("```json") && text.endsWith("```") && text.length() > 10) {
             text = text.substring(7, text.length()-3).strip();
@@ -126,6 +135,11 @@ final class FactAnswer {
 
     private void accept(String label, String quote, String answer) {
         String clean = clean(quote);
+        // An isolated line of dialogue does not by itself establish a post-event report.
+        if (needsAttribution && !ATTRIBUTION.matcher(clean).find()) {
+            incomplete = true;
+            return;
+        }
         if (clean.length() < 2 || clean.length() > 240 || clean.contains("[") || clean.contains("]")
                 || visible.stream().noneMatch(e -> e.type() == EvidenceType.PASSAGE && e.label().equals(label)
                 && compact(e.text()).contains(compact(clean)))) {

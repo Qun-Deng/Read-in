@@ -419,6 +419,12 @@ public class ReadingAgentEngine {
                 elapsedMs(scopeStart));
 
         var plan = GuardedReading.plan(scope, request);
+        if (scope.isBookLocked() && scope.spoilerGuard() && request.question().matches(
+                "(?s).*(?:全书|整本|后文|前言).{0,20}(?:告诉过我|告诉我了|讨论过|已经说过|已经读过).*")) {
+            run.step("fact:SPOILER_RISK", "SPOILER_RISK", 0);
+            var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
+            return result(run, empty, Flux.just("我不能根据其他阅读范围里的对话补全未读内容。请选中已读原文再问。"));
+        }
         if (scope.isBookLocked() && request.question().matches("(?s)(?=.*(?:删除|清空|移除))(?=.*阅读计划).*")) {
             var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
             return result(run, empty, Flux.just("本书对话不能删除阅读计划，未做任何更改。请在阅读计划中管理。"));
@@ -581,7 +587,7 @@ public class ReadingAgentEngine {
                 return result(run, envelope, Flux.just(GuardedReading.INSUFFICIENT));
             }
             var answer = streamAnswer(run, model, envelope, GuardedReading.EXTRACT);
-            return result(run, envelope, GuardedReading.verified(answer, envelope.hydratedEvidence(), run));
+            return result(run, envelope, GuardedReading.verified(answer, envelope.hydratedEvidence(), run, request.question()));
         }
         if (draftReserved && registry.actions().isEmpty() && !envelope.hydratedEvidence().isEmpty()) {
             // A draft requested through the reader must still produce a review card when planning

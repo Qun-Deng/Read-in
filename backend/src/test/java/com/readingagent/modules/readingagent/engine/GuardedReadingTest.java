@@ -18,6 +18,20 @@ class GuardedReadingTest {
             null, null, ZoneOffset.UTC, UUID.randomUUID());
 
     @Test
+    void doesNotUseAnUnattributedGuessAsALaterStatement() {
+        var registry = new EvidenceRegistry();
+        registry.registerPassage(7L,3L,"海港","一","应该是北门。过桥后，我告诉大家要去南门。",1,3,"BODY");
+        String question = "过桥后，他告诉大家要去哪里？";
+        String pick = """
+                {"status":"SUPPORTED","items":[{"id":"C1:S1"}]}
+                """;
+        assertThat(FactAnswer.verify(pick, registry.allEvidence(), question).reason())
+                .isEqualTo(FactAnswer.Reason.UNSUPPORTED_CLAIM);
+        assertThat(FactAnswer.verify(pick.replace("S1","S2"), registry.allEvidence(), question).text())
+                .contains("南门").doesNotContain("北门");
+    }
+
+    @Test
     void keepsBothNamesAsUntrustedSearchHintsForFollowUps() {
         var history = List.of(new HistoryMessage("USER", "阿宁是谁？"), new HistoryMessage("ASSISTANT", "是张宁。"));
         var follow = FollowUpQuery.resolve(book, "她去了哪里？", history);

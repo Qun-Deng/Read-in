@@ -16,7 +16,8 @@ enum GuardedReading {
 
     static final String INSUFFICIENT = "当前选段或已读原文还不能确认这个问题。可以选中相关段落再问我。";
     static final String EXTRACT = """
-            防剧透事实核对：历史只用于理解指代，不可用作证据。先核对问题主体，再逐项检查已读原文。
+            防剧透事实核对：历史只用于理解指代，不可用作证据。先核对问题主体、事件顺序和说话者，再逐项检查已读原文。
+            不得把事前猜测当作事后转述，不可将甲的原话归于乙，也不要用同名人物在无关场景中的身份补答。
             只输出一个 JSON 对象，不加代码围栏。格式：
             {"status":"SUPPORTED","items":[{"id":"C1:S2","answer":"短答"}]}
             id 必须是本轮 sentences 中的句子编号，不能使用历史编号。系统会从该句恢复完整依据，不必复述原文。
@@ -59,17 +60,17 @@ enum GuardedReading {
 
     /** Nothing from an unverified token (including split citations) may reach SSE or replay storage. */
     static Flux<String> verified(Flux<String> tokens, List<EvidenceItem> visible) {
-        return verified(tokens, visible, null);
+        return verified(tokens, visible, null, "");
     }
 
-    static Flux<String> verified(Flux<String> tokens, List<EvidenceItem> visible, RunState run) {
+    static Flux<String> verified(Flux<String> tokens, List<EvidenceItem> visible, RunState run, String question) {
         return tokens.collect(StringBuilder::new, (out, part) -> {
             if (out.length() < 8193) out.append(part, 0, Math.min(part.length(), 8193 - out.length()));
         }).filter(out -> !out.isEmpty()).publishOn(reactor.core.scheduler.Schedulers.boundedElastic()).map(out -> {
             long start = System.nanoTime();
             var result = out.length() > 8192
                     ? new FactAnswer.Result(FactAnswer.Status.INSUFFICIENT, INSUFFICIENT, FactAnswer.Reason.INVALID_OUTPUT)
-                    : FactAnswer.verify(out.toString(), visible);
+                    : FactAnswer.verify(out.toString(), visible, question);
             if (run != null) {
                 run.budget.checkActive();
                 run.step("fact:" + result.reason(), result.status().name(), (System.nanoTime()-start)/1_000_000);
