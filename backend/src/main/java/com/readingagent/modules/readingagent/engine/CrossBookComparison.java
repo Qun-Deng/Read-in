@@ -55,6 +55,8 @@ final class CrossBookComparison {
     private final ReaderKnowledgeTools knowledge;
     private final ScopeAwareToolBinder binder;
     private final ComparisonJudge judge;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private EvidenceWorkflow workflow;
 
     CrossBookComparison(JdbcTemplate jdbc, RagRetrievalService rag, ReaderKnowledgeTools knowledge,
                         ScopeAwareToolBinder binder, ComparisonJudge judge) {
@@ -139,6 +141,7 @@ final class CrossBookComparison {
         }
         var titles = books.stream().map(Book::title).toList();
         var topics = request.searchTopics(question);
+        if (workflow!=null && !request.notes()) topics=workflow.comparisonQueries(run,model,question,topics);
         var searches = new ArrayList<Search>();
         for (Need need : Need.values()) {
             if (need.personal && !request.notes()) continue;
@@ -147,7 +150,7 @@ final class CrossBookComparison {
         var verified = new EnumMap<Need, EvidenceItem>(Need.class);
         var first = search(run, searches, unavailable, false);
         if (!first.isEmpty()) {
-            var assessment = judge.assess(run, model, question, first, titles);
+            var assessment = judge.assess(run, model, question, first, titles, topics);
             if (assessment.failed()) unavailable.addAll(first.keySet());
             verified.putAll(assessment.verified());
             if (run.budget.canDecide() && !assessment.retries().isEmpty()) {
@@ -165,7 +168,7 @@ final class CrossBookComparison {
                     more.replaceAll((need, items) -> items.stream().filter(item -> !first.get(need).contains(item)).toList());
                     more.values().removeIf(List::isEmpty);
                     if (!more.isEmpty()) {
-                        var second = judge.assess(run, model, question, more, titles);
+                        var second = judge.assess(run, model, question, more, titles, topics);
                         if (second.failed()) unavailable.addAll(more.keySet());
                         verified.putAll(second.verified());
                     }

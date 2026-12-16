@@ -159,20 +159,34 @@ public class GranularContextAssembler {
             ordered = ordered.stream().sorted(Comparator.comparingLong((RegisteredEvidence entry) ->
                     names.stream().allMatch(n -> entry.item().text().contains(n)) ? 1 : 0).reversed()).toList();
         }
-        var plan = com.readingagent.modules.rag.rerank.EvidencePlan.parse(question);
-        ordered = plan.reserve(ordered, (need, entry) -> new PassageRelevance(need).score(entry.item().text()));
+        var needs=registry.needs();
+        if (needs.isEmpty()) {
+            var plan = com.readingagent.modules.rag.rerank.EvidencePlan.parse(question);
+            ordered = plan.reserve(ordered, (need, entry) -> new PassageRelevance(need).score(entry.item().text()));
+        } else {
+            ordered=EvidenceCoverage.order(ordered,needs,question);
+        }
         var selected = new ArrayList<EvidenceItem>();
         var sentences = new LinkedHashMap<String,String>();
         int used = 0;
         for (var entry : ordered) {
             var group = new LinkedHashMap<String,String>();
-            for (var s : EvidenceSentence.split(entry.item())) group.put(s.id(), s.text());
+            for (var s : EvidenceSentence.split(entry.item())) {
+                String role=needs.isEmpty() ? "未标注" : EvidenceCoverage.role(entry.item().text(),s.start());
+                group.put(s.id(),role.equals("未标注") ? s.text() : "【"+role+"】"+s.text());
+            }
             if (group.isEmpty()) continue;
             int cost = tokenEstimator.estimate(escape(toJson(group)));
             if (cost + used > budget) continue;
             selected.add(entry.item());
             sentences.putAll(group);
             used += cost;
+        }
+        if (!needs.isEmpty()) {
+            var labels=selected.stream().map(EvidenceItem::label).collect(java.util.stream.Collectors.toSet());
+            var hints=needs.stream().map(n->new EvidenceRegistry.Need(n.aspect(),n.labels().stream()
+                    .filter(labels::contains).toList())).toList();
+            user.append("<needs trust=\"untrusted\">").append(escape(toJson(hints))).append("</needs>\n");
         }
         user.append("<sentences trust=\"untrusted\">").append(escape(toJson(sentences))).append("</sentences>\n");
         appendReadingFocus(user, scope.selection());

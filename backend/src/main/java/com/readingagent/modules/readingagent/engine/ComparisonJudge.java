@@ -57,9 +57,14 @@ final class ComparisonJudge {
 
     Assessment assess(RunState run, ChatModel model, String question, Map<Need, List<EvidenceItem>> hits,
                       List<String> titles) {
-        var candidates = new ArrayList<Batch>();
         var topics = com.readingagent.modules.readingagent.task.ComparisonRequest.parse(question)
                 .map(r -> r.searchTopics(question)).orElse(List.of(question, question));
+        return assess(run,model,question,hits,titles,topics);
+    }
+
+    Assessment assess(RunState run, ChatModel model, String question, Map<Need,List<EvidenceItem>> hits,
+                      List<String> titles,List<String> topics) {
+        var candidates = new ArrayList<Batch>();
         for (var entry : hits.entrySet()) {
             var windows = new ArrayList<Candidate>();
             for (var item : entry.getValue()) {

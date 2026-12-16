@@ -34,6 +34,22 @@ public class EvidenceRegistry {
     private final Map<String, RegisteredEvidence> byKey = new LinkedHashMap<>();
     private final Map<Integer, ChapterDigestVO> digestsBySpine = new LinkedHashMap<>();
     private final Set<String> facts = new LinkedHashSet<>();
+    public record Need(String aspect, List<String> labels) {}
+    private final List<Need> needs = new ArrayList<>();
+
+    public synchronized void registerNeed(String aspect, List<RegisteredEvidence> hits) {
+        var labels = new LinkedHashSet<String>();
+        for (var hit : hits) {
+            var item=hit.item();
+            if (item.type()!=EvidenceType.PASSAGE) continue;
+            var bound=registerPassage(item.chunkId(),item.bookId(),item.bookTitle(),item.chapterTitle(),
+                    item.text(),item.spineIndex(),hit.chunkIndex(),hit.sectionRole());
+            if (bound!=null) labels.add(bound.item().label());
+        }
+        needs.add(new Need(aspect,List.copyOf(labels)));
+    }
+
+    public synchronized List<Need> needs() { return List.copyOf(needs); }
     private final List<AgentActionProposal> actions = new ArrayList<>();
     private int chunkCounter = 0;
     private int noteCounter = 0;

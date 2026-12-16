@@ -80,6 +80,9 @@ public class ReadingRetrievalTools {
                 if (chunks.isEmpty()) {
                     return "No passages matched '" + trimmed + "'. Try a shorter alias, alternate spelling, or related term.";
                 }
+                if (ragRetrieval.parentContextEnabled() && !firstMention && scope.spoilerGuard() && !scope.chapterOnly()) {
+                    chunks = ragRetrieval.withParent(chunks,scope.maxChunkIndex(),hit -> SpoilerBoundary.visiblePassage(scope,hit));
+                }
                 List<String> cards = new ArrayList<>(chunks.size());
                 for (RetrievedChunk hit : chunks) {
                     var chunk = firstMention ? SpoilerBoundary.visiblePassage(scope, hit) : hit;

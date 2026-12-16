@@ -123,6 +123,8 @@ public class ReadingAgentEngine {
     private final CrossBookComparison comparison;
     private final DirectReadingStats directStats;
     private final LinkedReading linkedReading;
+    @Autowired(required=false)
+    private EvidenceWorkflow evidenceWorkflow;
 
     public ReadingAgentEngine(
             Optional<ChatModel> chatModel,
@@ -463,6 +465,14 @@ public class ReadingAgentEngine {
         }
         Map<String, ToolCallback> allowedByName = activeTools.stream()
                 .collect(Collectors.toMap(tool -> tool.getToolDefinition().name(), tool -> tool));
+        if (evidenceWorkflow!=null && plan==GuardedReading.FACT && scope.selection()==null
+                && scope.graphAnchor()==null && !scope.hasNoVerifiedText() && allowedByName.containsKey("search_passages")) {
+            evidenceWorkflow.gather(run,model,follow,allowedByName.get("search_passages"));
+            long start=System.nanoTime();
+            var envelope=contextAssembler.assembleFacts(scope,request.question(),request.intentHint(),history,registry,follow.names());
+            run.step(NODE_HYDRATE_CONTEXT,"核对分项原文与可见范围",elapsedMs(start));
+            return answerFacts(run,request,model,envelope);
+        }
         String draftTool = "propose_note_or_reflection";
         // Reserve the confirmation step before the decision loop can spend the entire tool budget.
         boolean draftReserved = scope.isBookLocked() && "DRAFT_REFLECTION".equals(request.intentHint())
@@ -616,12 +626,7 @@ public class ReadingAgentEngine {
 
         run.budget.checkActive();
         if (plan == GuardedReading.FACT) {
-            if (envelope.hydratedEvidence().stream().noneMatch(item -> item.chunkId() != null)) {
-                run.step(registry.evidenceCount() == 0 ? "fact:NO_RETRIEVAL" : "fact:NO_CONTEXT", "INSUFFICIENT", 0);
-                return result(run, envelope, Flux.just(GuardedReading.INSUFFICIENT));
-            }
-            var answer = streamAnswer(run, model, envelope, GuardedReading.EXTRACT);
-            return result(run, envelope, GuardedReading.verified(answer, envelope.hydratedEvidence(), run, request.question()));
+            return answerFacts(run,request,model,envelope);
         }
         if (draftReserved && registry.actions().isEmpty() && !envelope.hydratedEvidence().isEmpty()) {
             // A draft requested through the reader must still produce a review card when planning
@@ -661,6 +666,20 @@ public class ReadingAgentEngine {
         }
         return result(run, envelope, streamAnswer(run, model, envelope, scope.spoilerGuard()
                 ? "只解释选段和当前范围能支持的内容。没有依据的部分明确说无法确认，禁止以通识补全剧情或书内事实。" : ""));
+    }
+
+    private ExecutionResult answerFacts(RunState run,ReadingAgentRequest request,ChatModel model,PromptEnvelope envelope) {
+        run.budget.checkActive();
+        if (envelope.hydratedEvidence().stream().noneMatch(item -> item.chunkId() != null)) {
+            run.step(run.registry.evidenceCount() == 0 ? "fact:NO_RETRIEVAL" : "fact:NO_CONTEXT", "INSUFFICIENT", 0);
+            return result(run, envelope, Flux.just(GuardedReading.INSUFFICIENT));
+        }
+        if (!run.registry.needs().isEmpty()) {
+            var answer=streamAnswer(run,model,envelope,GroundedClaims.EXTRACT);
+            return result(run,envelope,GroundedClaims.verify(run,model,request.question(),envelope,answer));
+        }
+        var answer = streamAnswer(run, model, envelope, GuardedReading.EXTRACT);
+        return result(run, envelope, GuardedReading.verified(answer, envelope.hydratedEvidence(), run, request.question()));
     }
 
     private static Flux<String> streamAnswer(RunState run, ChatModel model, PromptEnvelope envelope, String instruction) {

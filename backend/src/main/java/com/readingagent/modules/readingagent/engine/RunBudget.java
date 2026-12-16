@@ -46,6 +46,11 @@ final class RunBudget {
         return remainingChat > 1 && remainingTools > 0;
     }
 
+    boolean hasChatSlot() {
+        checkActive();
+        return remainingChat > 0;
+    }
+
     boolean canRecoverAnswer() {
         return !recovered && remainingNanos() > 5_000_000_000L;
     }

@@ -11,12 +11,14 @@ record FollowUpQuery(String subject, List<String> names, String query, boolean c
     private static final Pattern PRONOUN = Pattern.compile("^(?:那么|那|后来|请问|接着|然后|再问一下)?[，, ]*(前者|后者|这个人|这位|此人|他|她|它)(?!们)");
     private static final Pattern SHORT = Pattern.compile("[\\p{IsHan}a-zA-Z0-9·]{1,16}");
     private static final Pattern IDENTITY = Pattern.compile("^(?:请问)?[「“]?([\\p{IsHan}a-zA-Z·]{2,10})[」”]?(?:是谁|是何人|是什么人)[？?。]?$");
+    private static final Pattern CHANGE_TOPIC=Pattern.compile("^(?:换个话题|另外|顺便|接着问另|关于|再说说|至于)");
 
     static FollowUpQuery resolve(ResolvedScope scope, String raw, List<HistoryMessage> history) {
         var none = new FollowUpQuery(null, List.of(), raw, false);
         if (scope.level() != ScopeLevel.READ_SO_FAR || scope.selection() != null || !scope.spoilerGuard()
                 || scope.graphAnchor() != null) return none;
         String question = raw.strip();
+        if (CHANGE_TOPIC.matcher(question).find()) return none;
         var pronoun = PRONOUN.matcher(question);
         if (!pronoun.find()) return none;
         var unresolved = new FollowUpQuery(null, List.of(), raw, true);
@@ -47,6 +49,20 @@ record FollowUpQuery(String subject, List<String> names, String query, boolean c
         if (subject != null && !PRONOUN.matcher(subject).find()) hints.add(subject);
         var identity = IDENTITY.matcher(prior.content().strip());
         if (identity.matches() && !PRONOUN.matcher(identity.group(1)).find()) hints.add(identity.group(1));
+        // A chain of pronouns may retain a single prior explicit subject, never an old assistant assertion.
+        if (hints.isEmpty() && PRONOUN.matcher(prior.content().strip()).find()) {
+            for (int i=history.size()-4;i>=Math.max(0,history.size()-8);i-=2) {
+                var earlier=history.get(i);
+                if (!"USER".equals(earlier.role())) break;
+                String text=earlier.content().strip();
+                var id=IDENTITY.matcher(text);
+                if (id.matches() && !PRONOUN.matcher(id.group(1)).find() && !CHANGE_TOPIC.matcher(text).find()) {
+                    hints.add(id.group(1));
+                    break;
+                }
+                if (!PRONOUN.matcher(text).find()) break;
+            }
+        }
         // Keep the earlier name in an explicit rename question, without treating the alias as a verified fact.
         var rename = Pattern.compile("^([\\p{IsHan}·]{1,8}?)(?:后来|原来)?(?:改名|改字|改称|本名|原名|字|别号)(?:为|叫|是)?(?:什么|谁).*$")
                 .matcher(prior.content().strip());
