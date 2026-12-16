@@ -63,6 +63,33 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
             """)
     List<BookChunk> findChapterChunks(Long userId, Long bookId, int spineIndex, Integer maxChunkIndex);
 
+    // A packed XHTML spine can contain multiple logical chapters, even with recurring titles.
+    @Select("""
+            SELECT COALESCE(MAX(prev.chunk_index) + 1, 0)
+            FROM book_chunks cur
+            JOIN parse_jobs j ON j.user_id = cur.user_id AND j.book_id = cur.book_id
+                AND j.status = 'READY' AND cur.embedding_model = j.embedding_model
+            LEFT JOIN book_chunks prev ON prev.user_id = cur.user_id AND prev.book_id = cur.book_id
+                AND prev.chunk_index < cur.chunk_index AND prev.embedding_model = cur.embedding_model
+                AND (prev.chapter_title IS DISTINCT FROM cur.chapter_title OR prev.section_role <> 'BODY'
+                     OR prev.anchor_json ->> 'spineIndex' IS DISTINCT FROM cur.anchor_json ->> 'spineIndex')
+            WHERE cur.user_id = #{userId} AND cur.book_id = #{bookId} AND cur.chunk_index = #{end}
+                AND cur.anchor_json ->> 'spineIndex' = CAST(#{spineIndex} AS text) AND cur.section_role = 'BODY'
+            GROUP BY cur.id
+            """)
+    Integer chapterStart(long userId, long bookId, int spineIndex, int end);
+
+    @Select("""
+            SELECT c.id, c.book_id, c.chunk_index, c.chapter_title, c.section_role, c.anchor_json, c.content
+            FROM book_chunks c JOIN parse_jobs j ON j.user_id = c.user_id AND j.book_id = c.book_id
+            WHERE c.user_id = #{userId} AND c.book_id = #{bookId}
+              AND j.status = 'READY' AND c.embedding_model = j.embedding_model AND c.section_role = 'BODY'
+              AND c.anchor_json ->> 'spineIndex' = CAST(#{spineIndex} AS text)
+              AND c.chunk_index BETWEEN #{start} AND #{end}
+            ORDER BY c.chunk_index
+            """)
+    List<BookChunk> chapterWindow(long userId, long bookId, int spineIndex, int start, int end);
+
     @Select("""
             <script>
             WITH scoped AS (

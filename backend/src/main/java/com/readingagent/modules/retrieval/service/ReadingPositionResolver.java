@@ -42,6 +42,11 @@ public class ReadingPositionResolver {
     /** A null chunk means no verified text. A null character limit means a completed chunk. */
     public record GuardedPosition(Integer spine, Integer chunk, Integer visibleChars) {}
 
+    public Integer chapterStart(long userId, long bookId, GuardedPosition position) {
+        if (position.spine() == null || position.chunk() == null || position.visibleChars() == null) return null;
+        return chunkMapper.chapterStart(userId, bookId, position.spine(), position.chunk());
+    }
+
     public GuardedPosition resolveGuarded(long userId, ReadingPositionQuery query) {
         Integer spine = resolveSpineIndex(userId, query);
         if (spine == null || spine < 1) return new GuardedPosition(null, null, null);

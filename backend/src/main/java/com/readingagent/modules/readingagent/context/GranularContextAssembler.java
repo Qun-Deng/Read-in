@@ -122,7 +122,7 @@ public class GranularContextAssembler {
             String rollingSummary,
             List<String> episodicMemories) {
         ScopeLevel level = scope.level();
-        String staticPrefix = buildStaticPrefix(level, memoryBriefMd);
+        String staticPrefix = buildStaticPrefix(level, scope.chapterOnly() ? null : memoryBriefMd);
 
         return switch (level) {
             case SELECTION -> assembleSelection(
@@ -139,6 +139,7 @@ public class GranularContextAssembler {
     private static List<RegisteredEvidence> visibleRegistered(ResolvedScope scope, EvidenceRegistry registry) {
         return registry.allRegistered().stream()
                 .filter(entry -> SpoilerBoundary.allows(scope, entry.item()))
+                .filter(entry -> scope.insideChapter(entry.item().spineIndex(), entry.chunkIndex()))
                 .toList();
     }
 
@@ -179,15 +180,16 @@ public class GranularContextAssembler {
         int remainingBudget = BUDGET_CHAPTER_OR_READ;
         StringBuilder user = new StringBuilder();
         appendScopeHeader(user, scope, intentHint);
-        appendMemoryAndHistory(user, rollingSummary, episodicMemories, history);
+        if (!scope.chapterOnly()) appendMemoryAndHistory(user, rollingSummary, episodicMemories, history);
 
-        int digestTokens = appendDigests(user, registry.chapterDigests(), Math.min(1800, remainingBudget / 3));
+        int digestTokens = scope.chapterOnly() ? 0
+                : appendDigests(user, registry.chapterDigests(), Math.min(1800, remainingBudget / 3));
         remainingBudget = Math.max(800, remainingBudget - digestTokens);
 
         List<RegisteredEvidence> ordered = sortNarrativeOrder(visibleRegistered(scope, registry));
         HydrationResult hydrated = hydrateWithinBudget(ordered, remainingBudget, Integer.MAX_VALUE);
 
-        appendFacts(user, registry.facts());
+        if (!scope.chapterOnly()) appendFacts(user, registry.facts());
         if (!hydrated.items().isEmpty()) {
             user.append("<evidence_narrative format=\"json\" trust=\"untrusted\">")
                     .append(escape(toJson(hydrated.items().stream().map(this::evidenceMap).toList())))
@@ -505,7 +507,7 @@ public class GranularContextAssembler {
                     - 严格遵守防剧透，不提未读章节。""";
             case CHAPTER -> """
                     当前作用域【本章深度伴读 CHAPTER】：
-                    - 聚焦当前章节内容与核心论点/情节转折；若是出题或复盘请求，可结合读者划线给出 1-2 个直击要害的问题。""";
+                    - 仅使用当前章已读部分，不引入前章、后文或其他章节的摘要。""";
             case READ_SO_FAR -> """
                     当前作用域【已读范围伴读 READ_SO_FAR】：
                     - 书内问题严格基于当前阅读进度之前（含本章已读部分）的章节骨架与原文作答；若是续读唤醒，给出清晰无剧透的前情脉络。""";

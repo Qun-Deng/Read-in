@@ -40,7 +40,7 @@ public final class SpoilerBoundary {
             return false;
         }
         // Personal records have a chapter but no verified position relative to the page.
-        return spine < scope.spineIndex()
+        return (!scope.chapterOnly() && spine < scope.spineIndex())
                 || (spine.equals(scope.spineIndex()) && item.type() == EvidenceType.PASSAGE);
     }
 
@@ -50,6 +50,7 @@ public final class SpoilerBoundary {
         var anchor = hit.anchor();
         if (scope.hasNoVerifiedText() || !Objects.equals(scope.bookId(), hit.bookId())
                 || anchor == null || anchor.spineIndex() > scope.spineIndex()
+                || !scope.insideChapter(anchor.spineIndex(), anchor.chunkIndex())
                 || anchor.chunkIndex() > scope.maxChunkIndex() || !"BODY".equals(hit.sectionRole())) return null;
         if (anchor.chunkIndex() != scope.maxChunkIndex() || scope.visibleChars() == null) return hit;
         String text = hit.content().substring(0, Math.min(hit.content().length(), scope.visibleChars()));

@@ -458,6 +458,36 @@ class ReadingAgentStreamIntegrationTest {
     }
 
     @Test
+    void chapterUsesContiguousTitleWithinSpineAndRejectsPriorChapterFallback() throws Exception {
+        var login = registerReader();
+        long user = login.path("userId").asLong();
+        long book = seedBook(user, "合订");
+        seedChunk(user, book, 0, 1, "旧章", "BODY", "前章禁止");
+        seedChunk(user, book, 1, 2, "重复标题", "BODY", "重名禁止");
+        seedChunk(user, book, 2, 2, "插曲", "BODY", "同文件禁止");
+        seedChunk(user, book, 3, 2, "重复标题", "BODY", "当前章节开头");
+        seedChunk(user, book, 4, 2, "重复标题", "BODY", "这一页的最后一句。后文禁止");
+        var input = new ReadingScope(ScopeLevel.CHAPTER, book, 2, false, null, "这一页的最后一句。", null, null, null);
+        var request = new ReadingAgentRequest(null, UUID.randomUUID(), "请回顾当前章节", null, input);
+        var scope = engine.resolveScope(user, request, ZoneOffset.UTC);
+        assertThat(scope.spoilerGuard()).isTrue();
+        assertThat(scope.chapterStart()).isEqualTo(3);
+        var calls = AssistantMessage.builder().content("").toolCalls(List.of(
+                new ToolCall("prev", "function", "read_chapter", "{\"spineIndex\":1}"),
+                new ToolCall("now", "function", "read_chapter", "{\"spineIndex\":2}"),
+                new ToolCall("find", "function", "search_passages", "{\"query\":\"禁止\"}"))).build();
+        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(calls))),
+                new ChatResponse(List.of(new Generation(new AssistantMessage("done")))));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.empty());
+        var execution = engine.execute(scope, 1L, request, List.of(), null);
+        assertThat(execution.registry().allEvidence()).extracting(item -> item.text())
+                .containsExactlyInAnyOrder("当前章节开头", "这一页的最后一句。");
+        var missing = new ReadingScope(ScopeLevel.CHAPTER, book, 2, true, null, null, null, null, null);
+        assertThat(engine.resolveScope(user, new ReadingAgentRequest(null, UUID.randomUUID(), "回顾", null, missing),
+                ZoneOffset.UTC).hasNoVerifiedText()).isTrue();
+    }
+
+    @Test
     void guardedToolsClipTheSameChunkBeforePlanningAnswerAndReplayButWholeBookCanReadIt() throws Exception {
         var login = registerReader();
         long user = login.path("userId").asLong();

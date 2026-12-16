@@ -12,6 +12,7 @@ import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.rag.service.RagRetrievalService;
 import com.readingagent.modules.readingagent.context.SpoilerBoundary;
+import com.readingagent.modules.readingagent.context.ChapterPassages;
 import com.readingagent.modules.readingagent.task.TaskRouter;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -126,7 +127,9 @@ public class EntityRecall {
         if (run.budget.reserveTools(1) == 0) return List.of();
         run.toolCalls++;
         long start = System.nanoTime();
-        List<RetrievedChunk> hits = UserContext.callAs(scope.userId(), () -> literal
+        List<RetrievedChunk> hits = UserContext.callAs(scope.userId(), () -> scope.chapterOnly()
+                ? ChapterPassages.read(rag, scope, query, literal, 4)
+                : literal
                 ? rag.findFirstMentions(scope.bookId(), query, scope.maxChunkIndex(), 2, 2)
                 : rag.retrieve(scope.bookId(), query + " 身份 职业 称谓", 4, scope.maxChunkIndex(),
                         hit -> SpoilerBoundary.visiblePassage(scope, hit)));

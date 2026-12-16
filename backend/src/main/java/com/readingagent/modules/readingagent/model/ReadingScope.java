@@ -44,7 +44,7 @@ public record ReadingScope(
         if (resolved == ScopeLevel.LIBRARY) {
             return false;
         }
-        return spoilerGuard != null ? spoilerGuard : resolved.defaultSpoilerGuard();
+        return resolved.defaultSpoilerGuard() || Boolean.TRUE.equals(spoilerGuard);
     }
 
     public boolean effectiveAllowExternalKnowledge() {

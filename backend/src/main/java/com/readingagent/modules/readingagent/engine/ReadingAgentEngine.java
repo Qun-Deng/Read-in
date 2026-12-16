@@ -194,6 +194,7 @@ public class ReadingAgentEngine {
         var spine = raw.spineIndex();
         Integer upper = null;
         Integer visibleChars = null;
+        Integer chapterStart = null;
         if (spoilerGuard && bookId != null) {
             String anchor = raw.pageAnchorExcerpt();
             var selection = raw.selection();
@@ -209,6 +210,10 @@ public class ReadingAgentEngine {
             spine = position.spine();
             upper = position.chunk();
             visibleChars = position.visibleChars();
+            if (level == ScopeLevel.CHAPTER) {
+                chapterStart = positionResolver.chapterStart(userId, bookId, position);
+                if (chapterStart == null) upper = null;
+            }
         }
         return new ResolvedScope(
                 userId,
@@ -223,7 +228,7 @@ public class ReadingAgentEngine {
                 zoneId,
                 request.requestId(),
                 raw.effectiveAllowExternalKnowledge(),
-                bookNotes, visibleChars);
+                bookNotes, visibleChars, chapterStart);
     }
 
     public ExecutionResult execute(
@@ -242,7 +247,9 @@ public class ReadingAgentEngine {
             StepListener listener, BooleanSupplier cancelled, long deadline) {
         var effective = reply == null ? request : new ReadingAgentRequest(sessionId, request.requestId(),
                 reply.question(), null, request.scope());
-        var decision = router.route(scope, effective, history != null && !history.isEmpty());
+        // Historical answers don't carry a verified lower bound for the current logical chapter.
+        List<HistoryMessage> visibleHistory = scope.chapterOnly() ? List.of() : history;
+        var decision = router.route(scope, effective, visibleHistory != null && !visibleHistory.isEmpty());
         Task routed = decision.task();
         Task task = routed == Task.DIRECT_STATS && (directStats == null || !directStats.isAvailable())
                 ? Task.LEGACY : routed;
@@ -288,7 +295,7 @@ public class ReadingAgentEngine {
                 .orElseThrow(() -> new BusinessException(503, "Language model is not configured"));
         return AiCallContext.callWith(AiCallContext.current().withTaskKind(task.name()), () -> switch (task) {
             case CROSS_BOOK_COMPARE -> executeComparison(run, effective, model, questionId, reply);
-            case LEGACY -> executeLegacy(run, sessionId, request, history, model);
+            case LEGACY -> executeLegacy(run, sessionId, request, visibleHistory, model);
             case ENTITY_RECALL, EXPLAIN_SELECTION -> executeReadingTask(run, request, decision.subject(), model);
             case DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING, LINKED_READING -> throw new IllegalStateException("Task already handled");
         });

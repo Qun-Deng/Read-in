@@ -5,6 +5,7 @@ import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.rag.service.RagRetrievalService;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry;
+import com.readingagent.modules.readingagent.context.ChapterPassages;
 import com.readingagent.modules.readingagent.context.SpoilerBoundary;
 import com.readingagent.modules.readingagent.context.EvidenceRegistry.RegisteredEvidence;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
@@ -70,7 +71,9 @@ public class ReadingRetrievalTools {
         return UserContext.callAs(scope.userId(), () -> {
             if (effectiveBookId != null) {
                 String bookTitle = resolveBookTitle(scope, effectiveBookId);
-                List<RetrievedChunk> chunks = firstMention
+                List<RetrievedChunk> chunks = scope.chapterOnly()
+                        ? ChapterPassages.read(ragRetrieval, scope, trimmed, firstMention, boundedLimit)
+                        : firstMention
                         ? ragRetrieval.findFirstMentions(effectiveBookId, trimmed, scope.maxChunkIndex(), 2, 2)
                         : ragRetrieval.retrieve(effectiveBookId, trimmed, boundedLimit, scope.maxChunkIndex(),
                                 hit -> SpoilerBoundary.visiblePassage(scope, hit));
@@ -138,6 +141,7 @@ public class ReadingRetrievalTools {
             return "spineIndex must be >= 1.";
         }
         if (scope.hasNoVerifiedText()) return "No verified reading position. Ask for an excerpt.";
+        if (scope.chapterOnly() && targetSpine != scope.spineIndex()) return "Only the current chapter is available.";
         if (scope.spoilerGuard() && targetSpine > scope.spineIndex()) {
             return "Blocked by spoiler guard: chapter spine " + targetSpine
                     + " is ahead of current reading progress (spine " + scope.spineIndex() + ").";
@@ -145,7 +149,9 @@ public class ReadingRetrievalTools {
 
         return UserContext.callAs(scope.userId(), () -> {
             String bookTitle = resolveBookTitle(scope, effectiveBookId);
-            List<RetrievedChunk> chunks = ragRetrieval.retrieveChapterForLongContext(
+            List<RetrievedChunk> chunks = scope.chapterOnly()
+                    ? ChapterPassages.read(ragRetrieval, scope, null, false, 8)
+                    : ragRetrieval.retrieveChapterForLongContext(
                     effectiveBookId, targetSpine, scope.maxChunkIndex(), CHAPTER_LONG_CONTEXT_CHARS);
             if (chunks.isEmpty()) {
                 return "Chapter spine " + targetSpine + " has no readable indexed passages within current scope.";
@@ -184,7 +190,7 @@ public class ReadingRetrievalTools {
         if (effectiveBookId == null) {
             return "Cannot fetch book outline without a target bookId.";
         }
-        if (scope.hasNoVerifiedText() || (scope.spoilerGuard() && scope.effectiveMaxSpine() == 0)) {
+        if (scope.chapterOnly() || scope.hasNoVerifiedText() || (scope.spoilerGuard() && scope.effectiveMaxSpine() == 0)) {
             return "No completed chapters within the reading boundary.";
         }
 

@@ -42,9 +42,7 @@ public class ScopeAwareToolBinder {
             ScopeLevel.CHAPTER, Set.of(
                     "search_passages",
                     "read_chapter",
-                    "get_book_outline",
                     "search_notes_and_reflections",
-                    "explore_knowledge_graph",
                     "propose_note_or_reflection"),
             ScopeLevel.READ_SO_FAR, Set.of(
                     "search_passages",

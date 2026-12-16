@@ -103,6 +103,14 @@ public class RagRetrievalService {
         this.chapterChunkCache = chapterChunkCache;
     }
 
+    public List<RetrievedChunk> chapterWindow(Long bookId, int spineIndex, int start, int end) {
+        Long userId = currentUserId();
+        requireOwnedBook(userId, bookId);
+        requireReadyIndex(userId, bookId);
+        return chunkMapper.chapterWindow(userId, bookId, spineIndex, start, end).stream()
+                .map(this::toRetrievedChunk).toList();
+    }
+
     public List<RetrievedChunk> reviewChapter(Long bookId, int spineIndex, Integer maxChunkIndex) {
         Long userId = currentUserId();
         requireOwnedBook(userId, bookId);
