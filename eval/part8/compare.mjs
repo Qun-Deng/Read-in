@@ -328,7 +328,25 @@ if (part11) {
   const fresh=result.spend.find(s=>s.lane==='blind-v1')
   assert.ok(audit.calls+fresh.calls<=fresh.maxCalls && audit.reservedUsd+fresh.reservedUsd<=fresh.maxUsd)
   result.supplement=audit
-  result.totalIncludingReruns={n:300+audit.n,calls:result.total.calls+audit.calls,tokens:result.total.tokens+audit.tokens,
-    knownUsd:+(result.total.knownUsd+audit.knownUsd).toFixed(8)}
+  const guard=json(join(runs,'p11-blind-v1-guard','diagnostics.json')).summary
+  assert.equal(guard.seal,result.fresh.seal)
+  const fix=load('p11-guard-public',4096)
+  const original=current.filter(r=>ids(fix).includes(r.id))
+  assert.deepEqual(ids(original),ids(fix))
+  const stats=rows=>({n:rows.length,states:tally(rows.map(r=>r.status)),flags:tally(rows.flatMap(r=>r.flags)),
+    fixed:ids(rows.filter(r=>r.raw.answer?.startsWith('当前选段或已读原文还不能确认'))),
+    ...pricing(rows.flatMap(r=>r.raw.usage))})
+  result.focused={original:stats(original),final:stats(fix),guard}
+  const debit=lines(join(runs,'p11-guard-public','reservations.jsonl'))
+  result.includingReruns=result.spend.map(s=>{
+    const calls=s.calls+(s.lane==='public'?debit.length:s===fresh?audit.calls+guard.calls:0)
+    const reservedUsd=s.reservedUsd+(s.lane==='public'?sum(debit,r=>r.usd):s===fresh?audit.reservedUsd+guard.reservedUsd:0)
+    assert.ok(calls<=s.maxCalls && reservedUsd<=s.maxUsd)
+    return {...s,calls,reservedUsd:+reservedUsd.toFixed(8)}
+  })
+  const more=[audit,guard,result.focused.final]
+  result.totalIncludingReruns={n:300+sum(more,s=>s.n),calls:sum(result.includingReruns,s=>s.calls),
+    tokens:result.total.tokens+sum(more,s=>s.tokens),knownUsd:+(result.total.knownUsd+sum(more,s=>s.knownUsd)).toFixed(8)}
+  assert.equal(result.totalIncludingReruns.calls,result.total.calls+sum(more,s=>s.calls??s.ledgerCalls))
 }
 console.log(JSON.stringify(result,null,2))

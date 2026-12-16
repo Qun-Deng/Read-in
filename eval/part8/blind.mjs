@@ -8,7 +8,8 @@ import {runPrepared,records,write} from '../part7/runner/launch.mjs'
 import {percentile} from '../part7/runner/report.mjs'
 
 const action=process.argv[2]
-const audit=['audit-blind11','report-audit-blind11'].includes(action)
+const guard=action==='guard-blind11'||action==='report-guard-blind11'
+const audit=guard||['audit-blind11','report-audit-blind11'].includes(action)
 const part11=audit||['replay11','blind11','remaining-blind11','report-replay11','report-blind11'].includes(action)
 const part10=['replay10','blind10','report-replay10','report-blind10'].includes(action)
 const part9=['replay9','remaining-replay9','blind9','report-replay9','report-blind9'].includes(action)
@@ -101,6 +102,10 @@ if (audit) {
   assert.equal(previous.seal,seal)
   const charges=[dir,restDir].flatMap(path=>readFileSync(join(path,'reservations.jsonl'),'utf8').trim().split('\n').map(JSON.parse))
   assert.ok(charges.length+60<=180 && charges.reduce((n,e)=>n+e.usd,0)+1.75<=4)
+  if (guard) {
+    charges.push(...readFileSync(join(dir+'-overlap','reservations.jsonl'),'utf8').trim().split('\n').map(JSON.parse))
+    assert.ok(charges.length+60<=180 && charges.reduce((n,e)=>n+e.usd,0)+1.75<=4)
+  }
   const subset=cases.filter(c=>{
     const rows=[dir,restDir].flatMap(path=>records(join(path,'B'),c.id))
     assert.equal(rows.length,1)
@@ -108,8 +113,8 @@ if (audit) {
     return !r.usage.length && (r.error==='PositionMismatch'||previous.preflightBlocks.includes(c.id))
   })
   assert.equal(subset.length,10)
-  const trial=name+'-overlap', path=join(runs,trial), versionId=trial+':'+seal
-  if (action==='audit-blind11') {
+  const trial=name+(guard?'-guard':'-overlap'), path=join(runs,trial), versionId=trial+':'+seal
+  if (!action.startsWith('report-')) {
     assert.deepEqual(process.argv.slice(3),['--live'])
     const books={}
     for(const b of manifest.books) {

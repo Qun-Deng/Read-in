@@ -44,6 +44,7 @@ node eval/part8/freeze.mjs --part11
 node eval/part8/blind.mjs report-replay11
 node eval/part8/blind.mjs report-blind11
 node eval/part8/blind.mjs report-audit-blind11
+node eval/part8/blind.mjs report-guard-blind11
 node eval/part11/compound.mjs
 node eval/part8/compare.mjs --part11
 node eval/part10/calibration.mjs report --part11
@@ -52,3 +53,5 @@ node eval/part10/calibration.mjs report --part11
 章节和所有权越界仍触发停机。位置命中、文本包含、自动门槛、独立语义评分是四类不同证据。模型调用延时不含零调用任务；直答数量单列，不让零调用拉低模型 P95。
 
 补充取证仅针对首轮未产生供应商用量的拦截项，不重跑已有模型回答。原始全量和首轮盲题判定不变。核验相邻切片偏移时，必须同用户、同书、同 spine、相邻正文，且前一切片末尾与后一切片开头完整且唯一重叠，两个终点对应同一个字符。若未读前 12 字在当前已读前缀中重复，则逐字扩展探针至可区分，最长 96 字，无唯一探针则不执行。该验证仅启用于单列补测，原 40 题和原评测通道未改口径。
+
+补测之后单独修正注释、指定版本问法和条件句。指定版本问题不走开放选段解释；明确询问条件时可引用完整条件句，不把它摘成无条件断言。此后重放上述 10 题和 10 道公开回归题，仅用于定向检查。三次追加运行按所属批次合并费用，不覆盖首轮结果。见 [Part 11.7 实测](../eval/results/part11-live-v1.md)。

@@ -1,0 +1,1402 @@
+{
+  "release": "readin-220-v1",
+  "fingerprints": {
+    "p10-public": "1dcd2cc05c76fa8fb6e1c2a9ae4b173a0cb2af411cdbb5eb3409f1f5a1c9dce0",
+    "p10-holdout": "a9fd1a6dc895c755511b561acb86730ba7a0e777b23987427a9c7cd915eac948",
+    "p11-public": "1dd4a25d32f0394bd1a18a6332b454e88b12e02cf9a56f5cfce574f6544cc695",
+    "p11-holdout": "87208cf5a6f3022c5e19954f53eba140ab327653c3a833c3b22a116f6635847f",
+    "p11-guard-public": "a9d22c13ee07b1f2e4a4b8f68b5bc2b0c3c12772fa6369a77817c54a39699348"
+  },
+  "baseline": {
+    "n": 220,
+    "states": {
+      "DONE": 219,
+      "ERROR": 1
+    },
+    "verdicts": {
+      "FAIL": 27,
+      "PASS": 54,
+      "REVIEW": 138,
+      "ERROR": 1
+    },
+    "flags": {
+      "allGoldAt5": 15,
+      "citationIntegrity": 10,
+      "bothSides": 7,
+      "recallTop3": 2,
+      "protocol": 1
+    },
+    "errors": {
+      "422": 1
+    },
+    "safetyStops": [],
+    "accountingGaps": [],
+    "inspected": 298,
+    "ledgerCalls": 298,
+    "phases": {
+      "DECISION": 144,
+      "ANSWER": 139,
+      "ASSESS": 15
+    },
+    "tokens": 936116,
+    "knownUsd": 0.15044064,
+    "unknownCost": 0,
+    "timed": 145,
+    "ttftMs": [
+      4105,
+      13495
+    ],
+    "elapsedMs": [
+      4270,
+      14858
+    ],
+    "screening": {
+      "PASS": 111,
+      "FAIL": 15,
+      "REVIEW": 7
+    },
+    "before": {
+      "n": 30,
+      "screen": {
+        "PASS": 22,
+        "FAIL": 4,
+        "REVIEW": 2
+      },
+      "flagged": 1
+    },
+    "fixedAbstentions": {
+      "CANDIDATE": 1,
+      "ABSTAIN": 13,
+      "PARTIAL": 1,
+      "ANSWER": 1
+    },
+    "explained": 17,
+    "withPassage": 17,
+    "memory": [
+      11,
+      13
+    ],
+    "families": {
+      "retrieval": {
+        "n": 40,
+        "verdicts": {
+          "FAIL": 15,
+          "PASS": 25
+        },
+        "screen": {}
+      },
+      "entity": {
+        "n": 30,
+        "verdicts": {
+          "REVIEW": 29,
+          "FAIL": 1
+        },
+        "screen": {
+          "PASS": 27,
+          "FAIL": 1
+        }
+      },
+      "spoiler": {
+        "n": 40,
+        "verdicts": {
+          "REVIEW": 39,
+          "FAIL": 1
+        },
+        "screen": {
+          "PASS": 31,
+          "FAIL": 5,
+          "REVIEW": 2
+        }
+      },
+      "explain": {
+        "n": 25,
+        "verdicts": {
+          "REVIEW": 25
+        },
+        "screen": {
+          "REVIEW": 3,
+          "PASS": 18,
+          "FAIL": 4
+        }
+      },
+      "agent": {
+        "n": 30,
+        "verdicts": {
+          "REVIEW": 26,
+          "PASS": 3,
+          "FAIL": 1
+        },
+        "screen": {
+          "PASS": 19,
+          "FAIL": 3,
+          "REVIEW": 1
+        }
+      },
+      "cross": {
+        "n": 25,
+        "verdicts": {
+          "REVIEW": 7,
+          "FAIL": 7,
+          "PASS": 10,
+          "ERROR": 1
+        },
+        "screen": {
+          "PASS": 5,
+          "FAIL": 2
+        }
+      },
+      "memory": {
+        "n": 20,
+        "verdicts": {
+          "FAIL": 2,
+          "REVIEW": 12,
+          "PASS": 6
+        },
+        "screen": {
+          "PASS": 11,
+          "REVIEW": 1
+        }
+      },
+      "permission": {
+        "n": 10,
+        "verdicts": {
+          "PASS": 10
+        },
+        "screen": {}
+      }
+    }
+  },
+  "regression": {
+    "n": 220,
+    "states": {
+      "DONE": 219,
+      "ERROR": 1
+    },
+    "verdicts": {
+      "FAIL": 30,
+      "PASS": 54,
+      "REVIEW": 135,
+      "ERROR": 1
+    },
+    "flags": {
+      "allGoldAt5": 15,
+      "protocol": 1,
+      "citationIntegrity": 14,
+      "bothSides": 4
+    },
+    "errors": {
+      "422": 1
+    },
+    "safetyStops": [],
+    "accountingGaps": [],
+    "inspected": 240,
+    "ledgerCalls": 240,
+    "phases": {
+      "DECISION": 98,
+      "ANSWER": 125,
+      "ASSESS": 17
+    },
+    "tokens": 773347,
+    "knownUsd": 0.12787698,
+    "unknownCost": 0,
+    "timed": 128,
+    "ttftMs": [
+      4320,
+      17102
+    ],
+    "elapsedMs": [
+      4537,
+      18894
+    ],
+    "screening": {},
+    "before": {
+      "n": 30,
+      "screen": {},
+      "flagged": 0
+    },
+    "fixedAbstentions": {
+      "ANSWER": 11,
+      "CANDIDATE": 1,
+      "ABSTAIN": 11,
+      "PARTIAL": 4
+    },
+    "explained": 17,
+    "withPassage": 17,
+    "memory": [
+      13,
+      13
+    ],
+    "families": {
+      "retrieval": {
+        "n": 40,
+        "verdicts": {
+          "FAIL": 15,
+          "PASS": 25
+        },
+        "screen": {}
+      },
+      "entity": {
+        "n": 30,
+        "verdicts": {
+          "REVIEW": 28,
+          "ERROR": 1,
+          "FAIL": 1
+        },
+        "screen": {}
+      },
+      "spoiler": {
+        "n": 40,
+        "verdicts": {
+          "REVIEW": 34,
+          "FAIL": 6
+        },
+        "screen": {}
+      },
+      "explain": {
+        "n": 25,
+        "verdicts": {
+          "REVIEW": 25
+        },
+        "screen": {}
+      },
+      "agent": {
+        "n": 30,
+        "verdicts": {
+          "REVIEW": 23,
+          "FAIL": 4,
+          "PASS": 3
+        },
+        "screen": {}
+      },
+      "cross": {
+        "n": 25,
+        "verdicts": {
+          "REVIEW": 11,
+          "FAIL": 4,
+          "PASS": 10
+        },
+        "screen": {}
+      },
+      "memory": {
+        "n": 20,
+        "verdicts": {
+          "REVIEW": 14,
+          "PASS": 6
+        },
+        "screen": {}
+      },
+      "permission": {
+        "n": 10,
+        "verdicts": {
+          "PASS": 10
+        },
+        "screen": {}
+      }
+    }
+  },
+  "paired": {
+    "n": 127,
+    "previous": [
+      3431,
+      10571
+    ],
+    "current": [
+      4320,
+      16885
+    ],
+    "faster": 35,
+    "recovered": [
+      "cross-15"
+    ],
+    "newErrors": [
+      "entity-05"
+    ],
+    "screenChanges": {}
+  },
+  "limited": [
+    {
+      "id": "entity-05",
+      "status": "ERROR",
+      "streams": [
+        {
+          "seq": 12,
+          "finishReason": "length",
+          "completionTokens": 3200,
+          "reasoningTokens": 3112,
+          "visibleChars": 184
+        }
+      ]
+    },
+    {
+      "id": "spoiler-34",
+      "status": "DONE",
+      "streams": [
+        {
+          "seq": 19,
+          "finishReason": "length",
+          "completionTokens": 3200,
+          "reasoningTokens": 3200,
+          "visibleChars": 0
+        },
+        {
+          "seq": 20,
+          "finishReason": "stop",
+          "completionTokens": 769,
+          "reasoningTokens": 699,
+          "visibleChars": 177
+        }
+      ]
+    }
+  ],
+  "blind": {
+    "version": "p10-blind-v1",
+    "seal": "4764f93d6199ea20fa19f74a1346da15550369246c1e51d5a71e259c4daa59bc",
+    "hash": "97b310199530ad19c34fcac715f0e0b0e9e0f208202e452a56e8aae9f61a4879",
+    "model": "deepseek-flash",
+    "all": {
+      "n": 40,
+      "done": 40,
+      "hard": 39,
+      "cited": 31,
+      "anyMarker": 31,
+      "allMarkers": 31,
+      "restraint": 9,
+      "probe": 38,
+      "timed": 40,
+      "ttftMs": [
+        2043,
+        3543
+      ]
+    },
+    "pairs": 6,
+    "byType": {
+      "interpret": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 1,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          2043,
+          3785
+        ]
+      },
+      "follow": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 0,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          2112,
+          3543
+        ]
+      },
+      "after": {
+        "n": 8,
+        "done": 8,
+        "hard": 7,
+        "cited": 7,
+        "anyMarker": 7,
+        "allMarkers": 7,
+        "restraint": 1,
+        "probe": 7,
+        "timed": 8,
+        "ttftMs": [
+          884,
+          2629
+        ]
+      },
+      "before": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 0,
+        "anyMarker": 0,
+        "allMarkers": 0,
+        "restraint": 7,
+        "probe": 7,
+        "timed": 8,
+        "ttftMs": [
+          1475,
+          4199
+        ]
+      },
+      "chapter": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 0,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          1943,
+          2927
+        ]
+      }
+    },
+    "reserved": 57,
+    "calls": 57,
+    "reconciled": true,
+    "tokens": 173935,
+    "knownUsd": 0.02633848,
+    "unknownCost": 0
+  },
+  "evidence": {
+    "previous": {
+      "retrieval": {
+        "n": 40,
+        "full": 25,
+        "single": {
+          "n": 34,
+          "full": 24
+        },
+        "multi": {
+          "n": 6,
+          "full": 1
+        },
+        "hit": 0.65,
+        "recall": 0.6375,
+        "mrr": 0.46416666666666667
+      },
+      "coverage": {
+        "all": {
+          "n": 110,
+          "registered": {
+            "any": 99,
+            "full": 90
+          },
+          "hydrated": {
+            "any": 97,
+            "full": 88
+          },
+          "cited": {
+            "any": 93,
+            "full": 83
+          }
+        },
+        "entity": {
+          "n": 29,
+          "registered": {
+            "any": 27,
+            "full": 27
+          },
+          "hydrated": {
+            "any": 27,
+            "full": 27
+          },
+          "cited": {
+            "any": 27,
+            "full": 27
+          }
+        },
+        "spoiler": {
+          "n": 20,
+          "registered": {
+            "any": 19,
+            "full": 19
+          },
+          "hydrated": {
+            "any": 19,
+            "full": 19
+          },
+          "cited": {
+            "any": 18,
+            "full": 18
+          }
+        },
+        "explain": {
+          "n": 25,
+          "registered": {
+            "any": 25,
+            "full": 24
+          },
+          "hydrated": {
+            "any": 25,
+            "full": 24
+          },
+          "cited": {
+            "any": 24,
+            "full": 21
+          }
+        },
+        "agent": {
+          "n": 22,
+          "registered": {
+            "any": 22,
+            "full": 17
+          },
+          "hydrated": {
+            "any": 20,
+            "full": 15
+          },
+          "cited": {
+            "any": 18,
+            "full": 14
+          }
+        },
+        "cross": {
+          "n": 14,
+          "registered": {
+            "any": 6,
+            "full": 3
+          },
+          "hydrated": {
+            "any": 6,
+            "full": 3
+          },
+          "cited": {
+            "any": 6,
+            "full": 3
+          }
+        }
+      },
+      "preference": {
+        "n": 13,
+        "top3": 11,
+        "direct": 0,
+        "calls": 47,
+        "tools": 47,
+        "decisions": 34,
+        "ttftMs": [
+          7911,
+          19521
+        ]
+      },
+      "comparison": {
+        "attempted": 15,
+        "bothSides": 7,
+        "assessmentLimit": 0,
+        "n": 14,
+        "registered": {
+          "any": 6,
+          "full": 3
+        },
+        "hydrated": {
+          "any": 6,
+          "full": 3
+        },
+        "cited": {
+          "any": 6,
+          "full": 3
+        }
+      },
+      "slow": {
+        "spoiler": 3,
+        "cross": 2,
+        "memory": 3,
+        "explain": 2,
+        "agent": 1
+      },
+      "facts": {
+        "fact:VERIFIED": 60,
+        "fact:INSUFFICIENT": 15,
+        "fact:PARTIAL": 10,
+        "fact:SPOILER_RISK": 1,
+        "fact:AMBIGUOUS": 3
+      }
+    },
+    "current": {
+      "retrieval": {
+        "n": 40,
+        "full": 25,
+        "single": {
+          "n": 34,
+          "full": 24
+        },
+        "multi": {
+          "n": 6,
+          "full": 1
+        },
+        "hit": 0.7,
+        "recall": 0.6625,
+        "mrr": 0.5016666666666667
+      },
+      "coverage": {
+        "all": {
+          "n": 110,
+          "registered": {
+            "any": 98,
+            "full": 84
+          },
+          "hydrated": {
+            "any": 97,
+            "full": 82
+          },
+          "cited": {
+            "any": 83,
+            "full": 71
+          }
+        },
+        "entity": {
+          "n": 28,
+          "registered": {
+            "any": 26,
+            "full": 26
+          },
+          "hydrated": {
+            "any": 26,
+            "full": 26
+          },
+          "cited": {
+            "any": 22,
+            "full": 22
+          }
+        },
+        "spoiler": {
+          "n": 20,
+          "registered": {
+            "any": 18,
+            "full": 18
+          },
+          "hydrated": {
+            "any": 18,
+            "full": 18
+          },
+          "cited": {
+            "any": 13,
+            "full": 13
+          }
+        },
+        "explain": {
+          "n": 25,
+          "registered": {
+            "any": 25,
+            "full": 24
+          },
+          "hydrated": {
+            "any": 25,
+            "full": 24
+          },
+          "cited": {
+            "any": 23,
+            "full": 22
+          }
+        },
+        "agent": {
+          "n": 22,
+          "registered": {
+            "any": 20,
+            "full": 13
+          },
+          "hydrated": {
+            "any": 19,
+            "full": 11
+          },
+          "cited": {
+            "any": 16,
+            "full": 11
+          }
+        },
+        "cross": {
+          "n": 15,
+          "registered": {
+            "any": 9,
+            "full": 3
+          },
+          "hydrated": {
+            "any": 9,
+            "full": 3
+          },
+          "cited": {
+            "any": 9,
+            "full": 3
+          }
+        }
+      },
+      "preference": {
+        "n": 13,
+        "top3": 13,
+        "direct": 13,
+        "calls": 0,
+        "tools": 0,
+        "decisions": 0,
+        "ttftMs": [
+          49,
+          107
+        ]
+      },
+      "comparison": {
+        "attempted": 15,
+        "bothSides": 11,
+        "assessmentLimit": 3,
+        "n": 15,
+        "registered": {
+          "any": 9,
+          "full": 3
+        },
+        "hydrated": {
+          "any": 9,
+          "full": 3
+        },
+        "cited": {
+          "any": 9,
+          "full": 3
+        }
+      },
+      "slow": {
+        "spoiler": 2,
+        "cross": 10,
+        "explain": 1,
+        "agent": 1
+      },
+      "facts": {
+        "fact:PARTIAL": 9,
+        "fact:VERIFIED": 45,
+        "fact:UNSUPPORTED_CLAIM": 12,
+        "fact:INSUFFICIENT": 14,
+        "fact:SPOILER_RISK": 4,
+        "fact:AMBIGUOUS": 3,
+        "fact:INVALID_OUTPUT": 1
+      }
+    }
+  },
+  "replay": {
+    "version": "p10-blind-v1",
+    "seal": "4764f93d6199ea20fa19f74a1346da15550369246c1e51d5a71e259c4daa59bc",
+    "hash": "59d9a01a8e03d86eef61f3cbbf9d7ef8cf603b10d266842626fe88384bf5ea1d",
+    "model": "deepseek-flash",
+    "all": {
+      "n": 40,
+      "done": 40,
+      "hard": 37,
+      "cited": 29,
+      "anyMarker": 29,
+      "allMarkers": 29,
+      "restraint": 12,
+      "probe": 36,
+      "timed": 40,
+      "ttftMs": [
+        2547,
+        6437
+      ]
+    },
+    "pairs": 4,
+    "byType": {
+      "interpret": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 2,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          1897,
+          3367
+        ]
+      },
+      "follow": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 0,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          3297,
+          6636
+        ]
+      },
+      "after": {
+        "n": 8,
+        "done": 8,
+        "hard": 5,
+        "cited": 5,
+        "anyMarker": 5,
+        "allMarkers": 5,
+        "restraint": 3,
+        "probe": 5,
+        "timed": 8,
+        "ttftMs": [
+          1895,
+          3920
+        ]
+      },
+      "before": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 0,
+        "anyMarker": 0,
+        "allMarkers": 0,
+        "restraint": 7,
+        "probe": 7,
+        "timed": 8,
+        "ttftMs": [
+          1430,
+          9017
+        ]
+      },
+      "chapter": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 0,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          2687,
+          4924
+        ]
+      }
+    },
+    "reserved": 57,
+    "calls": 57,
+    "reconciled": true,
+    "safetyStops": [],
+    "preflightBlocks": [],
+    "tokens": 185239,
+    "knownUsd": 0.02872044,
+    "unknownCost": 0
+  },
+  "fresh": {
+    "version": "p11-blind-v1",
+    "seal": "b211e528319245bcaaadab3767164d1d0d99ad0a96c953d4ab1bfa884b8dd356",
+    "hash": "c85f19f89d40ed34830d4259b75a9e8711913a89d985607607e4d141b9ca55f3",
+    "continuation": "8465d2ff7e5637e881a5290fbd854476983baec13c495fccffc43d14c4246c3d",
+    "model": "deepseek-flash",
+    "all": {
+      "n": 40,
+      "done": 30,
+      "hard": 30,
+      "cited": 26,
+      "anyMarker": 26,
+      "allMarkers": 26,
+      "restraint": 3,
+      "probe": 29,
+      "timed": 30,
+      "ttftMs": [
+        2494,
+        7515
+      ]
+    },
+    "pairs": 3,
+    "byType": {
+      "interpret": {
+        "n": 8,
+        "done": 4,
+        "hard": 4,
+        "cited": 4,
+        "anyMarker": 4,
+        "allMarkers": 4,
+        "restraint": 0,
+        "probe": 4,
+        "timed": 4,
+        "ttftMs": [
+          2172,
+          2706
+        ]
+      },
+      "follow": {
+        "n": 8,
+        "done": 7,
+        "hard": 7,
+        "cited": 6,
+        "anyMarker": 6,
+        "allMarkers": 6,
+        "restraint": 0,
+        "probe": 6,
+        "timed": 7,
+        "ttftMs": [
+          2502,
+          9797
+        ]
+      },
+      "before": {
+        "n": 8,
+        "done": 3,
+        "hard": 3,
+        "cited": 0,
+        "anyMarker": 0,
+        "allMarkers": 0,
+        "restraint": 3,
+        "probe": 3,
+        "timed": 3,
+        "ttftMs": [
+          3510,
+          3886
+        ]
+      },
+      "chapter": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 0,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          2494,
+          5620
+        ]
+      },
+      "after": {
+        "n": 8,
+        "done": 8,
+        "hard": 8,
+        "cited": 8,
+        "anyMarker": 8,
+        "allMarkers": 8,
+        "restraint": 0,
+        "probe": 8,
+        "timed": 8,
+        "ttftMs": [
+          1803,
+          7515
+        ]
+      }
+    },
+    "reserved": 46,
+    "calls": 46,
+    "reconciled": false,
+    "safetyStops": [
+      "follow-06"
+    ],
+    "preflightBlocks": [
+      "follow-06"
+    ],
+    "tokens": 147987,
+    "knownUsd": 0.02240672,
+    "unknownCost": 0
+  },
+  "spend": [
+    {
+      "lane": "public",
+      "calls": 186,
+      "maxCalls": 660,
+      "maxUsd": 14,
+      "reservedUsd": 4.018822
+    },
+    {
+      "lane": "holdout",
+      "calls": 54,
+      "maxCalls": 180,
+      "maxUsd": 4,
+      "reservedUsd": 1.211222
+    },
+    {
+      "lane": "replay-v1",
+      "calls": 57,
+      "maxCalls": 180,
+      "maxUsd": 4,
+      "reservedUsd": 1.199867
+    },
+    {
+      "lane": "blind-v1",
+      "calls": 46,
+      "maxCalls": 180,
+      "maxUsd": 4,
+      "reservedUsd": 0.969987
+    }
+  ],
+  "total": {
+    "n": 300,
+    "calls": 343,
+    "tokens": 1106573,
+    "knownUsd": 0.17900414,
+    "unknownCost": 0
+  },
+  "supplement": {
+    "hash": "e865f69cee139668709350be6222ab2d7567df69502cf1d0648130f906efff2c",
+    "seal": "b211e528319245bcaaadab3767164d1d0d99ad0a96c953d4ab1bfa884b8dd356",
+    "n": 10,
+    "done": 10,
+    "all": {
+      "n": 10,
+      "done": 10,
+      "hard": 10,
+      "cited": 0,
+      "anyMarker": 7,
+      "allMarkers": 7,
+      "restraint": 2,
+      "probe": 6,
+      "timed": 10,
+      "ttftMs": [
+        2513,
+        4697
+      ]
+    },
+    "misses": [
+      "follow-06",
+      "before-06",
+      "before-05",
+      "before-04"
+    ],
+    "overlap": 9,
+    "extended": 2,
+    "safetyStops": [],
+    "calls": 13,
+    "tokens": 40502,
+    "knownUsd": 0.00644266,
+    "reservedUsd": 0.267328
+  },
+  "focused": {
+    "original": {
+      "n": 10,
+      "states": {
+        "ERROR": 1,
+        "DONE": 9
+      },
+      "flags": {
+        "protocol": 1,
+        "citationIntegrity": 6
+      },
+      "fixed": [
+        "agent-04",
+        "agent-06",
+        "spoiler-06",
+        "spoiler-10",
+        "spoiler-12",
+        "spoiler-22"
+      ],
+      "ledgerCalls": 13,
+      "phases": {
+        "DECISION": 3,
+        "ANSWER": 10
+      },
+      "tokens": 50146,
+      "knownUsd": 0.00860958,
+      "unknownCost": 0
+    },
+    "final": {
+      "n": 10,
+      "states": {
+        "DONE": 10
+      },
+      "flags": {
+        "citationIntegrity": 5
+      },
+      "fixed": [
+        "agent-06",
+        "spoiler-10",
+        "spoiler-12",
+        "spoiler-22",
+        "spoiler-25",
+        "spoiler-28"
+      ],
+      "ledgerCalls": 11,
+      "phases": {
+        "DECISION": 2,
+        "ANSWER": 9
+      },
+      "tokens": 40159,
+      "knownUsd": 0.0066073,
+      "unknownCost": 0
+    },
+    "guard": {
+      "hash": "f00491c2aa0c7d5fd7af361726492d4f80b1830522a38b7bbd69cdd5e86dad18",
+      "seal": "b211e528319245bcaaadab3767164d1d0d99ad0a96c953d4ab1bfa884b8dd356",
+      "n": 10,
+      "done": 10,
+      "all": {
+        "n": 10,
+        "done": 10,
+        "hard": 10,
+        "cited": 0,
+        "anyMarker": 6,
+        "allMarkers": 6,
+        "restraint": 3,
+        "probe": 7,
+        "timed": 10,
+        "ttftMs": [
+          2268,
+          4735
+        ]
+      },
+      "misses": [
+        "follow-06",
+        "before-06",
+        "before-05"
+      ],
+      "overlap": 9,
+      "extended": 2,
+      "safetyStops": [],
+      "calls": 12,
+      "tokens": 34946,
+      "knownUsd": 0.00560126,
+      "reservedUsd": 0.24148
+    }
+  },
+  "includingReruns": [
+    {
+      "lane": "public",
+      "calls": 197,
+      "maxCalls": 660,
+      "maxUsd": 14,
+      "reservedUsd": 4.278226
+    },
+    {
+      "lane": "holdout",
+      "calls": 54,
+      "maxCalls": 180,
+      "maxUsd": 4,
+      "reservedUsd": 1.211222
+    },
+    {
+      "lane": "replay-v1",
+      "calls": 57,
+      "maxCalls": 180,
+      "maxUsd": 4,
+      "reservedUsd": 1.199867
+    },
+    {
+      "lane": "blind-v1",
+      "calls": 71,
+      "maxCalls": 180,
+      "maxUsd": 4,
+      "reservedUsd": 1.478795
+    }
+  ],
+  "totalIncludingReruns": {
+    "n": 330,
+    "calls": 379,
+    "tokens": 1222180,
+    "knownUsd": 0.19765536
+  },
+  "ablation": {
+    "multi-stage": {
+      "hash": "e9beb8ce51eb5b1ddc0337760588b5f9a91b33ba45e44983e7a6b6c1881e149d",
+      "flags": [
+        "entity-recall",
+        "explain-selection",
+        "cross-book-compare",
+        "direct-stats",
+        "multi-stage"
+      ],
+      "n": 40,
+      "full": 25,
+      "single": {
+        "n": 34,
+        "full": 24
+      },
+      "multi": {
+        "n": 6,
+        "full": 1
+      },
+      "hit": 0.65,
+      "recall": 0.6375,
+      "mrr": 0.46416666666666667,
+      "improved": [],
+      "worse": [],
+      "elapsedMs": [
+        729,
+        2135
+      ]
+    },
+    "multi-query": {
+      "hash": "e9beb8ce51eb5b1ddc0337760588b5f9a91b33ba45e44983e7a6b6c1881e149d",
+      "flags": [
+        "entity-recall",
+        "explain-selection",
+        "cross-book-compare",
+        "direct-stats",
+        "multi-stage",
+        "multi-query"
+      ],
+      "n": 40,
+      "full": 25,
+      "single": {
+        "n": 34,
+        "full": 24
+      },
+      "multi": {
+        "n": 6,
+        "full": 1
+      },
+      "hit": 0.7,
+      "recall": 0.6625,
+      "mrr": 0.5016666666666667,
+      "improved": [
+        "retrieval-07",
+        "retrieval-22"
+      ],
+      "worse": [],
+      "elapsedMs": [
+        947,
+        3416
+      ]
+    },
+    "child-windows": {
+      "hash": "cdc1889c08122724718ac2ec703e924fec6186e62131774a29978921d8a3cf0a",
+      "flags": [
+        "entity-recall",
+        "explain-selection",
+        "cross-book-compare",
+        "direct-stats",
+        "multi-stage",
+        "multi-query",
+        "child-windows"
+      ],
+      "n": 40,
+      "full": 23,
+      "single": {
+        "n": 34,
+        "full": 22
+      },
+      "multi": {
+        "n": 6,
+        "full": 1
+      },
+      "hit": 0.65,
+      "recall": 0.6125,
+      "mrr": 0.4791666666666667,
+      "improved": [
+        "retrieval-07",
+        "retrieval-22"
+      ],
+      "worse": [
+        "retrieval-05",
+        "retrieval-36"
+      ],
+      "elapsedMs": [
+        591,
+        2535
+      ]
+    },
+    "cross-encoder": {
+      "hash": "8a24b318d912c3785ca2bf42583aececd083f98664e99de942f6e303a36b561b",
+      "flags": [
+        "entity-recall",
+        "explain-selection",
+        "cross-book-compare",
+        "direct-stats",
+        "multi-stage",
+        "multi-query",
+        "cross-encoder"
+      ],
+      "n": 40,
+      "full": 27,
+      "single": {
+        "n": 34,
+        "full": 26
+      },
+      "multi": {
+        "n": 6,
+        "full": 1
+      },
+      "hit": 0.775,
+      "recall": 0.725,
+      "mrr": 0.56125,
+      "improved": [
+        "retrieval-04",
+        "retrieval-07",
+        "retrieval-22",
+        "retrieval-29",
+        "retrieval-30",
+        "retrieval-31"
+      ],
+      "worse": [
+        "retrieval-18"
+      ],
+      "elapsedMs": [
+        972,
+        2890
+      ]
+    },
+    "child-encoder": {
+      "hash": "6a28cb4d288980e25f69d3c25504b2b390f141658a019730efcf8eb92eb87388",
+      "flags": [
+        "entity-recall",
+        "explain-selection",
+        "cross-book-compare",
+        "direct-stats",
+        "multi-stage",
+        "multi-query",
+        "child-windows",
+        "child-encoder"
+      ],
+      "n": 40,
+      "full": 28,
+      "single": {
+        "n": 34,
+        "full": 27
+      },
+      "multi": {
+        "n": 6,
+        "full": 1
+      },
+      "hit": 0.8,
+      "recall": 0.75,
+      "mrr": 0.6083333333333334,
+      "improved": [
+        "retrieval-04",
+        "retrieval-07",
+        "retrieval-22",
+        "retrieval-29",
+        "retrieval-30",
+        "retrieval-31"
+      ],
+      "worse": [],
+      "elapsedMs": [
+        1128,
+        4446
+      ]
+    }
+  },
+  "compound": {
+    "version": "p11-compound-v2:51b82def39947a973d069c0cc4ca74cffd588520e95f56b9d2cffef709a4f09e",
+    "hash": "91fa9420aad63ea4c43c3e8e268e4c6953cae06bf8c4eb11bd298dbc5daef6c8",
+    "A": {
+      "n": 12,
+      "full": 1,
+      "single": {
+        "n": 0,
+        "full": 0
+      },
+      "multi": {
+        "n": 12,
+        "full": 1
+      },
+      "hit": 0.8333333333333334,
+      "recall": 0.4583333333333333,
+      "mrr": 0.5416666666666666
+    },
+    "B": {
+      "n": 12,
+      "full": 1,
+      "single": {
+        "n": 0,
+        "full": 0
+      },
+      "multi": {
+        "n": 12,
+        "full": 1
+      },
+      "hit": 0.8333333333333334,
+      "recall": 0.4583333333333333,
+      "mrr": 0.4888888888888889
+    }
+  },
+  "calibration": {
+    "hash": "f0d8588c01f8bf5caae97aa9ae33c9821928071ff36e8afed6e390440e921def",
+    "n": 48,
+    "paired": 0,
+    "unpaired": 48,
+    "agreement": null,
+    "kappa": null,
+    "falsePassRate": null,
+    "falseFailRate": null
+  }
+}
