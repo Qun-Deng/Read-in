@@ -442,6 +442,10 @@ public class ReadingAgentEngine {
         }
         Map<String, ToolCallback> allowedByName = activeTools.stream()
                 .collect(Collectors.toMap(tool -> tool.getToolDefinition().name(), tool -> tool));
+        String draftTool = "propose_note_or_reflection";
+        // Reserve the confirmation step before the decision loop can spend the entire tool budget.
+        boolean draftReserved = scope.isBookLocked() && "DRAFT_REFLECTION".equals(request.intentHint())
+                && allowedByName.containsKey(draftTool) && run.budget.reserveTools(1) == 1;
         Map<String, Object> toolContextMap = AgentToolContextKeys.asMap(scope, registry);
         ToolContext toolContext = new ToolContext(toolContextMap);
         boolean skipPersonalTools = isNonPersonalBackgroundOrPlot(scope, request);
@@ -572,10 +576,7 @@ public class ReadingAgentEngine {
             var answer = streamAnswer(run, model, envelope, GuardedReading.EXTRACT);
             return result(run, envelope, GuardedReading.verified(answer, envelope.hydratedEvidence()));
         }
-        String draftTool = "propose_note_or_reflection";
-        if (scope.isBookLocked() && "DRAFT_REFLECTION".equals(request.intentHint())
-                && registry.actions().isEmpty() && allowedByName.containsKey(draftTool)
-                && !envelope.hydratedEvidence().isEmpty() && run.budget.reserveTools(1) == 1) {
+        if (draftReserved && registry.actions().isEmpty() && !envelope.hydratedEvidence().isEmpty()) {
             // A draft requested through the reader must still produce a review card when planning
             // stopped after retrieval. No write is performed here, even on a successful generation.
             var generated = streamAnswer(run, model, envelope,

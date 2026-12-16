@@ -61,6 +61,11 @@ class GuardedReadingTest {
                 {"status":"SUPPORTED","items":[{"label":"[C1]","anchor":"原来他并不是船长","answer":"船长"}]}
                 """, registry.allEvidence());
         assertThat(result.text()).startsWith("“原来他并不是船长。”").doesNotContain("尚未", "[17]");
+        registry.registerPassage(10L, 3L, "海港", "一", "城郊(12)有座旧仓库。", 1, 5, "BODY");
+        var gloss = FactAnswer.verify("""
+                {"status":"SUPPORTED","items":[{"label":"C2","anchor":"城郊有座旧仓库","answer":"新仓库"}]}
+                """, registry.allEvidence());
+        assertThat(gloss.text()).contains("城郊(12)有座旧仓库").doesNotContain("新仓库");
         assertThat(FactAnswer.verify("""
                 {"status":"SUPPORTED","items":[{"label":"C1","anchor":"船长","answer":"他是船长"}]}
                 """, registry.allEvidence()).status()).isEqualTo(FactAnswer.Status.INSUFFICIENT);

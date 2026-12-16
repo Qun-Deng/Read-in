@@ -458,6 +458,47 @@ class ReadingAgentStreamIntegrationTest {
     }
 
     @Test
+    void truncatedSelectionDoesNotCommitPartialTextOrReplayItAsACompleteAnswer() throws Exception {
+        var login = registerReader();
+        long user = login.path("userId").asLong();
+        long book = seedBook(user, "长度");
+        seedChunk(user, book, 0, 1, "一", "BODY", "窗前有一张木桌。");
+        var reason = org.springframework.ai.chat.metadata.ChatGenerationMetadata.builder().finishReason("length").build();
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(
+                new ChatResponse(List.of(new Generation(new AssistantMessage("一张尚未说完的"), reason)))));
+        var id = UUID.randomUUID();
+        var payload = Map.<String,Object>of("requestId", id, "question", "解释这句话", "intentHint", "EXPLAIN_SELECTION",
+                "scope", Map.of("level","SELECTION","bookId",book,"spineIndex",1,
+                        "selection",Map.of("quote","木桌"),"pageAnchorExcerpt","窗前有一张木桌"));
+        String token = login.path("token").asText();
+        assertThat(performSse(token, payload)).contains("event:token", "event:error", "422").doesNotContain("event:done");
+        assertThat(jdbc.queryForObject("SELECT status FROM chat_messages WHERE user_id=? AND request_id=? AND role='ASSISTANT'",
+                String.class, user, id)).isEqualTo("FAILED");
+        assertThat(performSse(token, payload)).contains("event:error", "410").doesNotContain("event:done");
+        verify(chatModel, times(1)).stream(any(Prompt.class));
+    }
+
+    @Test
+    void explicitReflectionReservesTheCardStepEvenWithSixRequestedSearches() throws Exception {
+        var login = registerReader();
+        long user = login.path("userId").asLong();
+        long book = seedBook(user, "雨后");
+        seedChunk(user, book, 0, 1, "晴天", "BODY", "雨后太阳从云中出来。");
+        var lookups = java.util.stream.IntStream.range(0,6).mapToObj(i -> new ToolCall(
+                "lookup"+i,"function","read_chapter","{\"spineIndex\":1}")).toList();
+        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(
+                AssistantMessage.builder().content("").toolCalls(lookups).build()))));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(new ChatResponse(List.of(
+                new Generation(new AssistantMessage("雨后见太阳。[C1]"))))));
+        var payload = Map.<String,Object>of("requestId", UUID.randomUUID(), "question", "整理这段的札记草稿",
+                "intentHint","DRAFT_REFLECTION", "scope", Map.of("level","READ_SO_FAR","bookId",book,
+                        "spineIndex",1,"pageAnchorExcerpt","雨后太阳从云中出来。"));
+        assertThat(performSse(login.path("token").asText(), payload))
+                .contains("event:done","DRAFT_REFLECTION","\"toolCalls\":6").doesNotContain("event:error");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM reading_reflections WHERE user_id=?",Integer.class,user)).isZero();
+    }
+
+    @Test
     void resolvesSelectionInMiddleOfPageAndKeepsUnreadSuffixOutOfTheAnswerPrompt() throws Exception {
         var login = registerReader();
         long user = login.path("userId").asLong();

@@ -20,6 +20,7 @@ final class FactAnswer {
     private static final Pattern PREFIX = Pattern.compile("^\\[(C[1-9][0-9]*)]\\s*[：:]?\\s*(.{2,360})$");
     private static final Pattern FOOTNOTE = Pattern.compile("\\[\\d{1,4}]|〔[一二三四五六七八九十百〇零0-9]{1,5}〕");
     private static final Pattern SPACE = Pattern.compile("[\\s\\p{Z}]+");
+    private static final Pattern GLOSS = Pattern.compile("[（(](?:\\d{1,3}|音[^()（）]{1,12})[）)]");
     private final List<EvidenceItem> visible;
     private final LinkedHashSet<String> lines = new LinkedHashSet<>();
     private boolean incomplete;
@@ -76,37 +77,32 @@ final class FactAnswer {
     private void locate(String label, String anchor, String answer) {
         // Model offsets and rewritten quotes are not authoritative. A unique match within a
         // single *visible* passage lets the server render the source, including negations.
-        String key = compact(anchor);
+        String key = anchorKey(anchor);
         if (key.length() >= 2 && key.length() <= 120) {
             for (var e : visible) {
                 if (e.type() != EvidenceType.PASSAGE || !e.label().equals(label)) continue;
                 String source = FOOTNOTE.matcher(e.text()).replaceAll("");
-                StringBuilder flat = new StringBuilder();
-                int[] offsets = new int[source.length()];
-                for (int i = 0; i < source.length(); i++) {
-                    char ch = source.charAt(i);
-                    if (Character.isSpaceChar(ch) || Character.isWhitespace(ch)) continue;
-                    offsets[flat.length()] = i;
-                    flat.append(ch);
+                String found = null;
+                for (String sentence : source.split("(?<=[。！？；\\n])")) {
+                    String candidate = anchorKey(sentence);
+                    if (!candidate.contains(key)) continue;
+                    if (found != null) {
+                        incomplete = true;
+                        return;
+                    }
+                    found = sentence.strip();
                 }
-                int at = flat.indexOf(key);
-                if (at < 0 || at != flat.lastIndexOf(key)) break;
-                int start = offsets[at], end = offsets[at + key.length()-1]+1;
-                while (start>0 && !boundary(source.charAt(start-1))) start--;
-                if (!boundary(source.charAt(end-1))) {
-                    while (end<source.length() && !boundary(source.charAt(end++))) { }
-                }
-                String sentence = source.substring(start, end).strip();
-                if (sentence.length() > 240) break;
-                accept(label, sentence, answer);
+                if (found == null || found.length() > 240) break;
+                accept(label, found, answer);
                 return;
             }
         }
         incomplete = true;
     }
 
-    private static boolean boundary(char ch) {
-        return "。！？；\n".indexOf(ch) >= 0;
+    private static String anchorKey(String value) {
+        // Normalization is used for locating only. The displayed passage still comes from the source.
+        return GLOSS.matcher(compact(value)).replaceAll("").replaceAll("[，,。！？：:；;“”‘’「」『』]", "");
     }
 
     private void accept(String label, String quote, String answer) {
@@ -123,7 +119,7 @@ final class FactAnswer {
         String shortAnswer = clean(answer);
         String lead = shortAnswer.length() >= 2 && shortAnswer.length() <= 48 && clean.contains(shortAnswer)
                 && !clean.matches("(?s).*(?:不|无|未|莫|非|否|没|可能|也许|据说|猜测|如果|假如|似乎|恐怕|难道).*")
-                && !shortAnswer.equals(clean) ? shortAnswer + "。原文：" : "";
+                && !shortAnswer.equals(clean) ? shortAnswer + (shortAnswer.matches(".*[。！？]$") ? "" : "。") + "原文：" : "";
         lines.add(lead + "“" + clean + "” [" + label + "]");
     }
 
