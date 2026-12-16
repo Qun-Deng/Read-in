@@ -77,6 +77,32 @@ public class QueryEmbeddingCache {
         return vectorJson;
     }
 
+    /** One provider request for all distinct cache misses, in input order. */
+    public List<String> embedQueries(EmbeddingClient client, List<String> queries) {
+        if (queries.isEmpty() || queries.size() > 6) throw new IllegalArgumentException("Invalid query count");
+        String namespace = java.util.Objects.toString(client.modelName(),"") + "|"
+                + java.util.Objects.toString(client.queryInstruction(),"");
+        var missing = new java.util.LinkedHashMap<CacheKey,String>();
+        var found = new java.util.HashMap<CacheKey,String>();
+        var keys = new java.util.ArrayList<CacheKey>();
+        for (String query : queries) {
+            if (query == null || query.isBlank()) throw new IllegalArgumentException("Empty query");
+            var key = new CacheKey(namespace, normalize(query));
+            keys.add(key);
+            String cached = cache.getIfPresent(key);
+            if (cached == null) missing.putIfAbsent(key,EmbeddingClient.queryText(client,query.trim()));
+            else found.put(key,cached);
+        }
+        if (!missing.isEmpty()) {
+            var vectors = client.embed(List.copyOf(missing.values()));
+            if (vectors.size()!=missing.size()) throw new IllegalStateException("Embedding count mismatch");
+            int i=0;
+            for (var key : missing.keySet()) found.put(key,formatAndValidate(List.of(vectors.get(i++))));
+            missing.keySet().forEach(key -> cache.put(key,found.get(key)));
+        }
+        return keys.stream().map(found::get).toList();
+    }
+
     /**
      * Best-effort variant that returns {@link Optional#empty()} when no embedding client is configured
      * or the provider fails, allowing lexical-only degradation.

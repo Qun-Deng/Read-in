@@ -211,9 +211,19 @@ public class EpubParserService {
             if (role == SectionRole.BODY) {
                 bodyStarted = true;
             }
-            for (String chunk : splitWithOverlap(section.text())) {
+            var slices = splitWithOverlap(section.text());
+            int first = globalChunkIndex;
+            int paragraph = 0;
+            int cursor = 0;
+            for (int child = 0; child < slices.size(); child++) {
+                var slice = slices.get(child);
+                String chunk = section.text().substring(slice.start(), slice.end());
+                while (cursor < slice.start()) if (section.text().charAt(cursor++) == '\n') paragraph++;
+                int parent = child / 3 * 3;
+                var layout = new SourceAnchor.Layout(section.entryPath(), idx, paragraph, slice.start(), slice.end(),
+                        first + parent, first + Math.min(slices.size()-1, parent+2));
                 SourceAnchor anchor = new SourceAnchor(section.chapterTitle(), section.spineIndex(),
-                        globalChunkIndex, excerpt(chunk));
+                        globalChunkIndex, excerpt(chunk), layout);
                 chunks.add(new ParsedChunk(globalChunkIndex++, section.chapterTitle(), chunk, anchor, role));
             }
         }
@@ -423,8 +433,10 @@ public class EpubParserService {
         return WHITESPACE.matcher(text.replace('\u00a0', ' ')).replaceAll(" ").trim();
     }
 
-    private List<String> splitWithOverlap(String text) {
-        List<String> chunks = new ArrayList<>();
+    private record Slice(int start, int end) {}
+
+    private List<Slice> splitWithOverlap(String text) {
+        List<Slice> chunks = new ArrayList<>();
         int start = 0;
         while (start < text.length()) {
             int maxEnd = Math.min(start + CHUNK_SIZE, text.length());
@@ -432,14 +444,15 @@ public class EpubParserService {
             if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) {
                 end--;
             }
-            String chunk = text.substring(start, end).trim();
-            if (!chunk.isEmpty()) {
-                chunks.add(chunk);
-            }
+            int left = start, right = end;
+            while (left < right && text.charAt(left) <= ' ') left++;
+            while (right > left && text.charAt(right-1) <= ' ') right--;
+            if (left < right) chunks.add(new Slice(left, right));
             if (end >= text.length()) {
                 break;
             }
             start = Math.max(start + 1, end - CHUNK_OVERLAP);
+            if (Character.isLowSurrogate(text.charAt(start))) start++;
         }
         return chunks;
     }

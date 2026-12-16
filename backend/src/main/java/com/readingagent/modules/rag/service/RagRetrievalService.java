@@ -54,6 +54,27 @@ public class RagRetrievalService {
     private boolean multiQuery;
     @org.springframework.beans.factory.annotation.Value("${retrieval.child-windows:false}")
     private boolean childWindows;
+    @org.springframework.beans.factory.annotation.Value("${retrieval.independent-needs:false}")
+    private boolean independentNeeds;
+    @org.springframework.beans.factory.annotation.Value("${retrieval.parent-context:false}")
+    private boolean parentContext;
+
+    public boolean independentNeedsEnabled() { return independentNeeds; }
+    public boolean parentContextEnabled() { return parentContext; }
+
+    /** Preload only for an authorized, ready index. The normal query path still handles cache misses. */
+    public void warmQueries(long bookId, List<String> queries) {
+        if (queries.size()<2 || queryEmbeddingCache==null || embeddingClient.isEmpty()) return;
+        long user=currentUserId();
+        requireOwnedBook(user,bookId);
+        var job=requireReadyIndex(user,bookId);
+        if (!embeddingClient.get().modelName().equals(job.getEmbeddingModel())) return;
+        try {
+            queryEmbeddingCache.embedQueries(embeddingClient.get(),queries);
+        } catch (RuntimeException ex) {
+            log.debug("Query batch unavailable: {}",ex.getClass().getSimpleName());
+        }
+    }
 
     public boolean multiQueryEnabled() { return multiQuery; }
 
@@ -229,6 +250,11 @@ public class RagRetrievalService {
         }
 
         String vectorJson;
+        var needs = multiStage && multiQuery && limit>=2 && usePgroonga
+                ? EvidencePlan.parse(normalizedQuery).needs() : List.<String>of();
+        if (independentNeeds && !needs.isEmpty()) {
+            warmQueries(bookId,java.util.stream.Stream.concat(java.util.stream.Stream.of(normalizedQuery),needs.stream()).toList());
+        }
         try {
             vectorJson = embedQueryVectorJson(modelClient, normalizedQuery);
         } catch (IllegalStateException exception) {
@@ -248,9 +274,13 @@ public class RagRetrievalService {
             var ordered = PassageRanker.order(normalizedQuery, candidates);
             if (multiQuery && limit >= 2) {
                 var groups = new java.util.ArrayList<List<RetrievedChunk>>();
-                for (var need : EvidencePlan.parse(normalizedQuery).needs()) {
-                    // Same semantic anchor, independent lexical queries. No extra remote embedding calls.
-                    var hits = direct(userId, bookId, need, vectorJson, model, pool, maxChunkIndex, visible);
+                for (var need : needs) {
+                    String vector=vectorJson;
+                    if (independentNeeds) {
+                        try { vector=embedQueryVectorJson(modelClient,need); }
+                        catch (RuntimeException unavailable) { continue; }
+                    }
+                    var hits = direct(userId, bookId, need, vector, model, pool, maxChunkIndex, visible);
                     groups.add(rank(need, PassageRanker.order(need, hits), limit));
                 }
                 if (!groups.isEmpty()) {
@@ -281,6 +311,31 @@ public class RagRetrievalService {
         if (ordered.isEmpty()) return List.of();
         if (childWindows) return PassageRanker.rankWindows(query, ordered, limit, reranker);
         return reranker.rerank(query, ordered, Math.min(limit, ordered.size())).stream().limit(limit).toList();
+    }
+
+    /** Expand only after ranking. Each sibling keeps its own citation identity and visibility mask. */
+    public List<RetrievedChunk> withParent(List<RetrievedChunk> direct, Integer upper,
+                                           UnaryOperator<RetrievedChunk> visible) {
+        if (!parentContext || direct.isEmpty()) return direct;
+        var seed=direct.getFirst();
+        var anchor=seed.anchor();
+        if (anchor==null || !"BODY".equals(seed.sectionRole())) return direct;
+        var layout=anchor.layout();
+        int index=anchor.chunkIndex();
+        int start=layout==null ? Math.max(0,index-1) : layout.parentStart();
+        int end=layout==null ? index+1 : layout.parentEnd();
+        if (start<0 || start>index || end<index || end-start>2) return direct;
+        if (upper!=null) end=Math.min(upper,end);
+        var result=new java.util.LinkedHashMap<Long,RetrievedChunk>();
+        direct.forEach(hit -> result.put(hit.chunkId(),hit));
+        for (var sibling : chapterWindow(seed.bookId(),anchor.spineIndex(),start,end)) {
+            var a=sibling.anchor();
+            if (a==null || !java.util.Objects.equals(a.chapterTitle(),anchor.chapterTitle())
+                    || layout!=null && (a.layout()==null || a.layout().section()!=layout.section())) continue;
+            var clipped=visible.apply(sibling);
+            if (clipped!=null) result.putIfAbsent(clipped.chunkId(),clipped);
+        }
+        return List.copyOf(result.values());
     }
 
     private List<RetrievedChunk> rankVisible(String normalizedQuery, List<BookChunk> rawChunks,

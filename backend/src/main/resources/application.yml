@@ -104,7 +104,7 @@ pipeline:
     model: ${EMBEDDING_MODEL:text-embedding-3-small}
     query-instruction: ${EMBEDDING_QUERY_INSTRUCTION:}
     zero-pad: ${EMBEDDING_ZERO_PAD:false}
-    pipeline-version: ${PIPELINE_VERSION:v1}
+    pipeline-version: ${PIPELINE_VERSION:v2-parent}
 
 chat:
   answer:
@@ -134,6 +134,11 @@ cache:
     ttl-minutes: ${CACHE_FIRST_MENTION_TTL_MINUTES:15}
 
 retrieval:
+  multi-stage: ${RETRIEVAL_MULTI_STAGE:false}
+  multi-query: ${RETRIEVAL_MULTI_QUERY:false}
+  independent-needs: ${RETRIEVAL_INDEPENDENT_NEEDS:false}
+  child-windows: ${RETRIEVAL_CHILD_WINDOWS:false}
+  parent-context: ${RETRIEVAL_PARENT_CONTEXT:false}
   passage-bigrams: ${RETRIEVAL_PASSAGE_BIGRAMS:false}
   digest:
     llm-enabled: ${RETRIEVAL_DIGEST_LLM_ENABLED:true}
@@ -169,6 +174,7 @@ assistant:
     max-reflection-rounds: ${ASSISTANT_AGENT_MAX_REFLECTION_ROUNDS:1}
 
 readingagent:
+  evidence-plan: ${READING_AGENT_EVIDENCE_PLAN:false}
   routes:
     explain-selection: ${READING_AGENT_EXPLAIN_SELECTION:false}
     entity-recall: ${READING_AGENT_ENTITY_RECALL:false}

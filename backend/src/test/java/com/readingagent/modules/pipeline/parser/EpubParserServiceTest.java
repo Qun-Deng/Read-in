@@ -44,6 +44,10 @@ class EpubParserServiceTest {
             assertThat(chunk.content()).isNotBlank().hasSizeLessThanOrEqualTo(500);
             assertThat(chunk.anchor().chapterTitle()).isEqualTo(chunk.chapterTitle());
             assertThat(chunk.anchor().chunkIndex()).isEqualTo(chunk.chunkIndex());
+            var layout=chunk.anchor().layout();
+            assertThat(layout.end()-layout.start()).isEqualTo(chunk.content().length());
+            assertThat(layout.parentEnd()-layout.parentStart()).isBetween(0,2);
+            assertThat(chunk.chunkIndex()).isBetween(layout.parentStart(),layout.parentEnd());
             assertThat(chunk.anchor().excerpt()).hasSizeLessThanOrEqualTo(50);
             assertThat(chunk.anchor().excerpt()).isEqualTo(
                     chunk.content().substring(0, Math.min(50, chunk.content().length())));

@@ -20,6 +20,10 @@ public record EvidencePlan(List<String> needs) {
     public static EvidencePlan parse(String question) {
         if (question == null || question.length() > 180 || question.contains("《")) return new EvidencePlan(List.of());
         String query = question.replaceFirst("[。？?]请?(?:分别定位|找两处|分开回答|分别回答)[。？?]?$", "");
+        var sentences = split(Pattern.compile("[？?；;]"),query);
+        if (sentences.size()==2 && !sentences.getLast().matches("请?(?:分别)?(?:说明|定位|回答|找两处).*")) {
+            return new EvidencePlan(sentences);
+        }
         boolean paired = question.matches("(?s).*(?:分别|各自|两处|对照|比较|两段).*");
         if (paired) {
             String focus = query.replaceFirst("^.*[？?。；;](?=请?分别)", "");
