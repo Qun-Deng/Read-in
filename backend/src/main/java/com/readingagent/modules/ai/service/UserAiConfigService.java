@@ -42,7 +42,7 @@ public class UserAiConfigService {
                     VALUES (?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET
                     chat_model = EXCLUDED.chat_model, encrypted_key = EXCLUDED.encrypted_key,
                     key_suffix = EXCLUDED.key_suffix
-                    """, userId, model, encryptor.encrypt(key), key.substring(key.length() - 4));
+                    """, userId, model, encryptor.encrypt(userId,key), key.substring(key.length() - 4));
         }
         return get(userId);
     }

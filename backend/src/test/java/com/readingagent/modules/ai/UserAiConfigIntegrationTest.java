@@ -50,6 +50,8 @@ class UserAiConfigIntegrationTest {
     @DynamicPropertySource
     static void jwtProperties(DynamicPropertyRegistry registry) {
         registry.add("jwt.secret", () -> Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()));
+        String key=Base64.getEncoder().encodeToString(Jwts.SIG.HS256.key().build().getEncoded());
+        registry.add("ai.byok.encryption-key",()->key);
     }
 
     @Autowired MockMvc mvc;
@@ -62,6 +64,24 @@ class UserAiConfigIntegrationTest {
     void requiresAuthenticationForDeepSeekSettings() throws Exception {
         mvc.perform(get("/api/settings/deepseek"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rotatesWithoutChangingOwnerModelOrDisplayedSuffix() throws Exception {
+        var reader=registerAndLogin("rotation_"+shortId());
+        var previous=new ApiKeyEncryptor("legacy-jwt","","",true);
+        String stored="v1:kCNpQcTBJm1UcNI569up2J6UF/GcRaOh4jwJy+z6t3JzVcn0l6Bxag==";
+        String active=Base64.getEncoder().encodeToString(Jwts.SIG.HS256.key().build().getEncoded());
+        var rotator=new ApiKeyEncryptor(Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()),active,"",true);
+        jdbc.update("INSERT INTO user_ai_configs(user_id,chat_model,encrypted_key,key_suffix) VALUES (?,'deepseek-flash',?,'alue')",
+                reader.id(),rotator.encrypt(reader.id(),previous.decrypt(reader.id(),stored)));
+        String next=Base64.getEncoder().encodeToString(Jwts.SIG.HS256.key().build().getEncoded());
+        var rotating=new ApiKeyEncryptor(Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()),next,active,false);
+        new com.readingagent.modules.ai.crypto.ByokRotation(jdbc,rotating).run(null);
+        var current=new ApiKeyEncryptor(Base64.getEncoder().encodeToString(JWT_KEY.getEncoded()),next,"",false);
+        assertThat(current.decrypt(reader.id(),jdbc.queryForObject(
+                "SELECT encrypted_key FROM user_ai_configs WHERE user_id=? AND key_suffix='alue' AND chat_model='deepseek-flash'",
+                String.class,reader.id()))).isEqualTo("legacy-value");
     }
 
     @Test
@@ -113,8 +133,8 @@ class UserAiConfigIntegrationTest {
 
         String storedEncrypted = jdbc.queryForObject(
                 "SELECT encrypted_key FROM user_ai_configs WHERE user_id = ?", String.class, reader.id());
-        assertThat(storedEncrypted).startsWith("v1:").doesNotContain(apiKey);
-        assertThat(encryptor.decrypt(storedEncrypted)).isEqualTo(apiKey);
+        assertThat(storedEncrypted).startsWith("v2:").doesNotContain(apiKey);
+        assertThat(encryptor.decrypt(reader.id(),storedEncrypted)).isEqualTo(apiKey);
 
         // Update model without resending the key.
         Map<String, Object> switchModel = new LinkedHashMap<>();

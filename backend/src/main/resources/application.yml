@@ -234,6 +234,11 @@ memory:
     timeout-ms: ${MEMORY_CONSOLIDATION_TIMEOUT_MS:15000}
 
 ai:
+  byok:
+    encryption-key: ${BYOK_ENCRYPTION_KEY:}
+    previous-key: ${BYOK_PREVIOUS_KEY:}
+    allow-legacy: ${BYOK_ALLOW_LEGACY:true}
+    rotate-on-start: ${BYOK_ROTATE_ON_START:false}
   deepseek:
     base-url: ${AI_DEEPSEEK_BASE_URL:https://api.deepseek.com}
   rate-limit:

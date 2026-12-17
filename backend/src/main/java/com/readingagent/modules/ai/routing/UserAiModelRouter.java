@@ -88,7 +88,7 @@ public class UserAiModelRouter {
         }
         // No credential cache: a rotation or removal applies to the next request.
         return jdbc.query("SELECT chat_model, encrypted_key FROM user_ai_configs WHERE user_id = ?",
-                (rs, i) -> buildUserOpenAiModel(rs.getString("chat_model"), encryptor.decrypt(rs.getString("encrypted_key"))),
+                (rs, i) -> buildUserOpenAiModel(rs.getString("chat_model"), encryptor.decrypt(userId,rs.getString("encrypted_key"))),
                 userId).stream().findFirst().orElseGet(() -> system == null ? null : system.getIfAvailable());
     }
 
@@ -104,7 +104,7 @@ public class UserAiModelRouter {
                     (rs, i) -> {
                         String modelName = rs.getString("chat_model");
                         OpenAiChatModel model = buildUserOpenAiModel(
-                                modelName, encryptor.decrypt(rs.getString("encrypted_key")));
+                                modelName, encryptor.decrypt(userId,rs.getString("encrypted_key")));
                         return new ModelEndpoint(USER_DEEPSEEK_PROVIDER, modelName, model, true, false);
                     },
                     userId);
