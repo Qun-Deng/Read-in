@@ -215,7 +215,7 @@ public class ReadingRetrievalTools {
                         .collect(Collectors.joining("; "));
                 return "Loaded " + digests.size() + " chapter digests: " + overview;
             } catch (BusinessException exception) {
-                return "Outline unavailable: " + exception.getMessage();
+                return "Outline temporarily unavailable.";
             }
         });
     }

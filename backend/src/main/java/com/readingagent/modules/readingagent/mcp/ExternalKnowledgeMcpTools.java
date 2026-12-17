@@ -47,9 +47,7 @@ public class ExternalKnowledgeMcpTools {
             return "External web search is disabled for this turn.";
         }
         String trimmed = query == null ? "" : query.strip();
-        if (trimmed.isEmpty()) {
-            return "Web search query must not be empty.";
-        }
+        if (!permitted(trimmed,scope,toolContext)) return "Web query outside reader-authorized background terms.";
         int resultLimit = limit == null ? 5 : Math.min(10, Math.max(1, limit));
         Map<String, Object> args = new LinkedHashMap<>();
         args.put("query", trimmed);
@@ -82,16 +80,16 @@ public class ExternalKnowledgeMcpTools {
             return "External web search is disabled for this turn.";
         }
         String trimmed = query == null ? "" : query.strip();
-        if (trimmed.isEmpty()) {
-            return "Web search query must not be empty.";
-        }
+        if (!permitted(trimmed,scope,toolContext)) return "Web query outside reader-authorized background terms.";
         Map<String, Object> args = new LinkedHashMap<>();
         args.put("query", trimmed);
         args.put("search_depth", "basic");
         args.put("max_results", 3);
         args.put("include_answer", true);
         if (topic != null && !topic.isBlank()) {
-            args.put("topic", topic.trim().toLowerCase());
+            String value=topic.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!List.of("general","news").contains(value)) return "Unsupported background topic.";
+            args.put("topic",value);
         }
         Optional<String> result = invoker.callFirstMatchingTool(
                 McpServerKey.TAVILY,
@@ -105,9 +103,23 @@ public class ExternalKnowledgeMcpTools {
         return "Tavily web background saved to external facts: " + truncate(clean, CARD_MAX_CHARS);
     }
 
+    // Outbound arguments may use reader-provided terms, not arbitrary text from tools or memory.
+    private static boolean permitted(String query,ResolvedScope scope,ToolContext context) {
+        if (!(context.getContext().get(AgentToolContextKeys.PUBLIC_QUERY_INPUT) instanceof String input)
+                || query.isBlank() || query.length()>100 || !query.matches("[\\p{L}\\p{N} ·.《》_-]+")
+                || query.matches("(?i).*(?:sk-|tvly-|bearer|password|密钥|密码|[a-z0-9_-]{24}|\\d{8}).*")) return false;
+        if (scope.spoilerGuard() && query.matches("(?i).*(?:剧情|结局|凶手|死因|命运|剧透|谜底|spoiler|ending|plot|killer).*")) return false;
+        var source=(input+" "+java.util.Objects.toString(scope.bookTitle(),"")).toLowerCase(java.util.Locale.ROOT);
+        String[] terms=query.toLowerCase(java.util.Locale.ROOT).split(" +");
+        if (terms.length>8) return false;
+        for(String term:terms) if (!source.contains(term)
+                && !List.of("背景","时代背景","历史背景","作者","访谈","生平","作品","简介","思想流派","历史语境").contains(term)) return false;
+        return true;
+    }
+
     private static String sanitize(String raw, int maxChars) {
         String collapsed = raw.replaceAll("\\s+", " ").strip();
-        return truncate(collapsed, maxChars);
+        return truncate(collapsed.replaceAll("\\[[CNR]\\d+]", "").replace("<","").replace(">",""), maxChars);
     }
 
     private static String truncate(String text, int maxChars) {

@@ -207,7 +207,7 @@ public class ReaderActionProposalTools {
         if (lower.contains("no eligible")) {
             return "当前书架上暂无可纳入计划的已解析书目，请先上传并等待书籍解析完成。";
         }
-        return "当前无法生成阅读计划调整建议：" + rawMessage;
+        return "当前无法生成阅读计划调整建议，请稍后再试。";
     }
 
     private static String truncate(String text, int maxChars) {

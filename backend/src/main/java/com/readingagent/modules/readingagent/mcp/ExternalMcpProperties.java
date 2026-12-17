@@ -61,10 +61,24 @@ public class ExternalMcpProperties {
         if (spec == null || !spec.isEnabled() || spec.getBaseUrl() == null || spec.getBaseUrl().isBlank()) {
             return false;
         }
-        if (key == McpServerKey.TAVILY) {
-            return spec.getApiKey() != null && !spec.getApiKey().isBlank();
+        String path=spec.getEndpoint();
+        if (path!=null && !path.isBlank() && (!path.matches("/[a-zA-Z0-9_/.-]+")
+                || path.contains("//") || path.contains(".."))) return false;
+        try {
+            var uri=java.net.URI.create(spec.getBaseUrl().strip());
+            if (uri.getHost()==null || uri.getUserInfo()!=null || uri.getQuery()!=null || uri.getFragment()!=null
+                    || !uri.getPath().matches("/?")) return false;
+            String host=uri.getHost().toLowerCase(java.util.Locale.ROOT);
+            if (key == McpServerKey.TAVILY) {
+                return "https".equalsIgnoreCase(uri.getScheme()) && host.equals("mcp.tavily.com")
+                        && (uri.getPort()==-1 || uri.getPort()==443) && spec.getApiKey()!=null
+                        && spec.getApiKey().matches("[\\x21-\\x7E]{1,512}");
+            }
+            return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+                    && java.util.Set.of("localhost","127.0.0.1","[::1]","mcp-websearch").contains(host);
+        } catch (IllegalArgumentException invalid) {
+            return false;
         }
-        return true;
     }
 
     public static class ServerSpec {

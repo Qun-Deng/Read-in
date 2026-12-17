@@ -5,8 +5,7 @@ import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import io.modelcontextprotocol.spec.McpSchema;
 import jakarta.annotation.PreDestroy;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -90,8 +89,7 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
                 }
                 String resolvedTool = resolveToolName(handle.toolNames(), preferredToolNames);
                 if (resolvedTool == null) {
-                    log.warn("MCP server {} has no matching tool for candidates {}; discovered={}",
-                            server.id(), preferredToolNames, handle.toolNames());
+                    log.warn("MCP server {} has no matching allowed tool",server.id());
                     return Optional.empty();
                 }
                 McpSchema.CallToolResult result = handle.client().callTool(
@@ -107,7 +105,7 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
                 return text.isBlank() ? Optional.empty() : Optional.of(truncate(text, MAX_RESULT_CHARS));
             } catch (RuntimeException exception) {
                 log.warn("MCP server {} invocation failed (attempt {}): {}",
-                        server.id(), attempt, exception.getMessage());
+                        server.id(), attempt, exception.getClass().getSimpleName());
                 closeHandle(server);
             }
         }
@@ -129,10 +127,14 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
                 return null;
             }
             String endpoint = resolveEndpoint(server, spec);
-            HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport
+            var transportBuilder = HttpClientStreamableHttpTransport
                     .builder(spec.getBaseUrl().trim())
                     .endpoint(endpoint)
-                    .build();
+                    .customizeClient(builder->builder.followRedirects(HttpClient.Redirect.NEVER));
+            if (server==McpServerKey.TAVILY) {
+                transportBuilder.customizeRequest(request -> request.setHeader("Authorization","Bearer "+spec.getApiKey()));
+            }
+            var transport=transportBuilder.build();
             McpSyncClient client = McpClient.sync(transport)
                     .clientInfo(new McpSchema.Implementation("read-in-agent", "1.0.0"))
                     .requestTimeout(Duration.ofMillis(properties.getRequestTimeoutMs()))
@@ -163,11 +165,6 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
     static String resolveEndpoint(McpServerKey server, ExternalMcpProperties.ServerSpec spec) {
         String rawEndpoint = spec.getEndpoint() == null || spec.getEndpoint().isBlank()
                 ? "/mcp" : spec.getEndpoint().trim();
-        if (server == McpServerKey.TAVILY && spec.getApiKey() != null && !spec.getApiKey().isBlank()) {
-            String encodedKey = URLEncoder.encode(spec.getApiKey().trim(), StandardCharsets.UTF_8);
-            String separator = rawEndpoint.contains("?") ? "&" : "?";
-            return rawEndpoint + separator + "tavilyApiKey=" + encodedKey;
-        }
         return rawEndpoint;
     }
 
@@ -181,9 +178,9 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
             }
         }
         for (String candidate : preferred) {
-            String normalizedCandidate = candidate.toLowerCase().replace('-', '_');
+            String normalizedCandidate = candidate.toLowerCase(java.util.Locale.ROOT).replace('-', '_');
             for (String tool : discovered) {
-                if (tool.toLowerCase().replace('-', '_').contains(normalizedCandidate)) {
+                if (tool.toLowerCase(java.util.Locale.ROOT).replace('-', '_').equals(normalizedCandidate)) {
                     return tool;
                 }
             }
@@ -201,7 +198,8 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
                 if (!sb.isEmpty()) {
                     sb.append('\n');
                 }
-                sb.append(textContent.text().strip());
+                sb.append(truncate(textContent.text(),MAX_RESULT_CHARS).strip());
+                if (sb.length()>=MAX_RESULT_CHARS) break;
             }
         }
         return sb.toString().strip();

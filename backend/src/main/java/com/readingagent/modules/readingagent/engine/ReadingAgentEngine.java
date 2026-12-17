@@ -478,7 +478,7 @@ public class ReadingAgentEngine {
         // Reserve the confirmation step before the decision loop can spend the entire tool budget.
         boolean draftReserved = scope.isBookLocked() && "DRAFT_REFLECTION".equals(request.intentHint())
                 && allowedByName.containsKey(draftTool) && run.budget.reserveTools(1) == 1;
-        Map<String, Object> toolContextMap = AgentToolContextKeys.asMap(scope, registry);
+        Map<String, Object> toolContextMap = AgentToolContextKeys.forTurn(scope, registry,request.question());
         ToolContext toolContext = new ToolContext(toolContextMap);
         boolean skipPersonalTools = isNonPersonalBackgroundOrPlot(scope, request);
 
@@ -486,7 +486,8 @@ public class ReadingAgentEngine {
                 scope.level(), memoryBriefMd);
         List<Message> loopMessages = new ArrayList<>();
         loopMessages.add(new SystemMessage(decisionSystem));
-        loopMessages.add(new UserMessage(buildDecisionUserPrompt(scope, request, history, memory)));
+        loopMessages.add(new UserMessage(GranularContextAssembler.referenceBrief(scope,memoryBriefMd)
+                +buildDecisionUserPrompt(scope, request, history, memory)));
         if (bookQuestion && !history.isEmpty()) {
             loopMessages.add(new UserMessage("追问先核对指代，再以明确主体检索；多种解释无法区分时请澄清。"
                     + (follow.subject() == null ? "" : "称谓线索（仅供检索，不是证据）：" + String.join("、", follow.names()))));
@@ -760,9 +761,8 @@ public class ReadingAgentEngine {
                 String output = callback.call(args, toolContext);
                 return new ToolResponse(call.id(), call.name(), output == null ? "" : output);
             } catch (RuntimeException exception) {
-                log.warn("ReadingAgent tool {} degraded cleanly: {}", call.name(), exception.getMessage());
-                return new ToolResponse(call.id(), call.name(),
-                        "Tool unavailable: " + exception.getMessage());
+                log.warn("ReadingAgent tool {} degraded cleanly: {}",call.name(),exception.getClass().getSimpleName());
+                return new ToolResponse(call.id(),call.name(),"Tool temporarily unavailable.");
             }
         });
     }
@@ -785,13 +785,13 @@ public class ReadingAgentEngine {
             sb.append(" bookNotes=\"").append(scope.bookNotes()).append("\"");
         }
         if (scope.bookTitle() != null && !scope.bookTitle().isBlank()) {
-            sb.append(" bookTitle=\"").append(scope.bookTitle().replace("\"", "")).append("\"");
+            sb.append(" bookTitle=\"").append(GranularContextAssembler.escapeAttr(scope.bookTitle())).append("\"");
         }
         if (scope.spineIndex() != null && scope.level() != ScopeLevel.WHOLE_BOOK) {
             sb.append(" spineIndex=\"").append(scope.spineIndex()).append("\"");
         }
         if (request.intentHint() != null && !request.intentHint().isBlank()) {
-            sb.append(" intentHint=\"").append(request.intentHint().trim()).append("\"");
+            sb.append(" intentHint=\"").append(GranularContextAssembler.escapeAttr(request.intentHint().trim())).append("\"");
         }
         sb.append("/>\n");
         if (scope.hasNoBookNotes()) {
@@ -815,23 +815,24 @@ public class ReadingAgentEngine {
             sb.append("<external_policy>仅查询历史/概念/作者/书目等书外背景，严禁利用外部工具查询本书未读剧情或角色结局。</external_policy>\n");
         }
         if (scope.selection() != null && scope.selection().quote() != null && !scope.selection().quote().isBlank()) {
-            sb.append("<selection_quote>").append(scope.selection().quote().strip()).append("</selection_quote>\n");
+            sb.append("<selection_quote trust=\"untrusted\">").append(GranularContextAssembler.escape(scope.selection().quote().strip())).append("</selection_quote>\n");
         }
         if (scope.graphAnchor() != null && scope.graphAnchor().concept() != null
                 && !scope.graphAnchor().concept().isBlank()) {
-            sb.append("<graph_anchor concept=\"").append(scope.graphAnchor().concept().strip()).append("\"/>\n");
+            sb.append("<graph_anchor concept=\"").append(GranularContextAssembler.escapeAttr(scope.graphAnchor().concept().strip())).append("\"/>\n");
         }
         if (memory.rollingSummary() != null && !memory.rollingSummary().isBlank()) {
-            sb.append("<summary>").append(memory.rollingSummary().strip()).append("</summary>\n");
+            sb.append("<summary trust=\"untrusted\">").append(GranularContextAssembler.escape(memory.rollingSummary().strip())).append("</summary>\n");
         }
         if (history != null && !history.isEmpty()) {
-            sb.append("<recent_history>\n");
+            sb.append("<recent_history trust=\"untrusted\">\n");
             for (HistoryMessage msg : history.stream().skip(Math.max(0, history.size() - 4)).toList()) {
-                sb.append(msg.role()).append(": ").append(msg.content()).append('\n');
+                sb.append(GranularContextAssembler.escape(msg.role())).append(": ")
+                        .append(GranularContextAssembler.escape(msg.content())).append('\n');
             }
             sb.append("</recent_history>\n");
         }
-        sb.append("<question>").append(request.question().strip()).append("</question>");
+        sb.append("<question>").append(GranularContextAssembler.escape(request.question().strip())).append("</question>");
         return sb.toString();
     }
 
@@ -864,7 +865,7 @@ public class ReadingAgentEngine {
                 return rows.getFirst();
             }
         } catch (RuntimeException exception) {
-            log.debug("reader_memory_briefs lookup skipped: {}", exception.getMessage());
+            log.debug("reader_memory_briefs lookup skipped: {}", exception.getClass().getSimpleName());
         }
         return null;
     }

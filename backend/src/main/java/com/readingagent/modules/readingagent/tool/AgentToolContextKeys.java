@@ -14,6 +14,12 @@ import org.springframework.ai.chat.model.ToolContext;
 public final class AgentToolContextKeys {
     public static final String RESOLVED_SCOPE = "readin.resolvedScope";
     public static final String EVIDENCE_REGISTRY = "readin.evidenceRegistry";
+    public static final String PUBLIC_QUERY_INPUT = "readin.publicQueryInput";
+
+    public static Map<String,Object> forTurn(ResolvedScope scope,EvidenceRegistry registry,String question) {
+        if (!scope.allowExternalKnowledge()) return asMap(scope,registry);
+        return Map.of(RESOLVED_SCOPE,scope,EVIDENCE_REGISTRY,registry,PUBLIC_QUERY_INPUT,question);
+    }
 
     private AgentToolContextKeys() {
     }

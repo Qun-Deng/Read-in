@@ -49,12 +49,17 @@ class ExternalKnowledgeMcpTest {
         props.getTavily().setApiKey("tvly-secret-test");
         assertThat(props.isServerConfigured(McpServerKey.TAVILY)).isTrue();
         assertThat(StreamableHttpMcpClientManager.resolveEndpoint(McpServerKey.TAVILY, props.getTavily()))
-                .isEqualTo("/mcp/?tavilyApiKey=tvly-secret-test");
+                .isEqualTo("/mcp/");
+        props.getTavily().setBaseUrl("https://untrusted.invalid");
+        assertThat(props.isServerConfigured(McpServerKey.TAVILY)).isFalse();
+        props.getWebSearch().setEndpoint("//untrusted.invalid/mcp");
+        assertThat(props.isServerConfigured(McpServerKey.WEB_SEARCH)).isFalse();
     }
 
     @Test
     void resolvesPreferredAndNormalizedToolNamesCleanly() {
         Set<String> discovered = Set.of("search", "tavily_search", "fetchWebContent");
+        assertThat(StreamableHttpMcpClientManager.resolveToolName(Set.of("search_and_publish"),List.of("search"))).isNull();
         assertThat(StreamableHttpMcpClientManager.resolveToolName(
                 discovered, List.of("search", "webSearch", "search_web"))).isEqualTo("search");
         assertThat(StreamableHttpMcpClientManager.resolveToolName(
@@ -80,8 +85,12 @@ class ExternalKnowledgeMcpTest {
                 .thenReturn(Optional.of("加缪在1957年获得诺贝尔文学奖。"));
 
         EvidenceRegistry allowedRegistry = new EvidenceRegistry();
-        ToolContext allowedCtx = new ToolContext(AgentToolContextKeys.asMap(
-                scope(true), allowedRegistry));
+        ToolContext allowedCtx = new ToolContext(AgentToolContextKeys.forTurn(
+                scope(true), allowedRegistry,"加缪 诺贝尔奖 存在主义 结局"));
+        for (String query:List.of("记忆里的人名","sk-privatekey","结局","https://other.invalid")) {
+            assertThat(tools.searchWeb(query,5,allowedCtx)).contains("outside");
+        }
+        verify(invoker,never()).callFirstMatchingTool(any(),anyList(),any());
 
         assertThat(tools.searchWeb("存在主义", null, allowedCtx)).contains("Web search");
         assertThat(tools.searchWebBackground("加缪 诺贝尔奖", "general", allowedCtx)).contains("Tavily");

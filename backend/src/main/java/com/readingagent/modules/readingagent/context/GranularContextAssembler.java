@@ -85,8 +85,7 @@ public class GranularContextAssembler {
 
     /**
      * L0 Prefix Cache stable system prompt: deterministic and byte-identical across turns
-     * sharing the same {@code ScopeLevel} and {@code memoryBriefMd}. Never includes timestamps
-     * or per-turn dynamic recalls.
+     * sharing the same scope. Reader-controlled memory belongs only in a user message.
      */
     public String buildStaticPrefix(ScopeLevel level, String memoryBriefMd) {
         StringBuilder sb = new StringBuilder(BASE_SYSTEM_PROMPT)
@@ -95,11 +94,6 @@ public class GranularContextAssembler {
         String scopeGuidance = scopeGuidance(level);
         if (!scopeGuidance.isEmpty()) {
             sb.append('\n').append(scopeGuidance);
-        }
-        if (memoryBriefMd != null && !memoryBriefMd.isBlank()) {
-            sb.append("\n\n<reader_memory_brief trust=\"reference_data\">\n")
-                    .append(escape(memoryBriefMd.strip()))
-                    .append("\n</reader_memory_brief>");
         }
         return sb.toString();
     }
@@ -124,7 +118,7 @@ public class GranularContextAssembler {
         ScopeLevel level = scope.level();
         String staticPrefix = buildStaticPrefix(level, scope.chapterOnly() ? null : memoryBriefMd);
 
-        return switch (level) {
+        var envelope = switch (level) {
             case SELECTION -> assembleSelection(
                     scope, staticPrefix, question, intentHint, history, registry);
             case CHAPTER, READ_SO_FAR -> assembleInBookProgressive(
@@ -134,6 +128,14 @@ public class GranularContextAssembler {
             case LIBRARY -> assembleLibrary(
                     scope, staticPrefix, question, intentHint, history, registry, rollingSummary, episodicMemories);
         };
+        String brief=referenceBrief(scope,memoryBriefMd);
+        return brief.isEmpty()?envelope:new PromptEnvelope(staticPrefix,brief+envelope.dynamicUserPrompt(),
+                envelope.hydratedEvidence(),envelope.estimatedEvidenceTokens(),envelope.topologyLabel());
+    }
+
+    public static String referenceBrief(ResolvedScope scope,String text) {
+        if (scope.spoilerGuard() && scope.isBookLocked() || text==null || text.isBlank()) return "";
+        return "<reader_memory_brief trust=\"untrusted\">"+escape(text.strip())+"</reader_memory_brief>\n";
     }
 
     private static List<RegisteredEvidence> visibleRegistered(ResolvedScope scope, EvidenceRegistry registry) {
@@ -658,11 +660,11 @@ public class GranularContextAssembler {
         return text.length() <= maxChars ? text : "…" + text.substring(text.length() - maxChars);
     }
 
-    private static String escape(String value) {
+    public static String escape(String value) {
         return value.replace("<", "\\u003c").replace(">", "\\u003e");
     }
 
-    private static String escapeAttr(String value) {
+    public static String escapeAttr(String value) {
         return value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "").replace(">", "");
     }
 }
