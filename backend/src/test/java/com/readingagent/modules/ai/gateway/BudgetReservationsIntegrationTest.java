@@ -120,6 +120,35 @@ class BudgetReservationsIntegrationTest {
         assertThat(a.reserve(user,ctx,"unknown",true,5000,5000)).isNull();
     }
 
+    @Test void fallbackMustObtainNewQuotaAndCannotReuseAnAmbiguousAttempt() {
+        props.getBudget().setDailyTokenLimit(6000);
+        var model=mock(ChatModel.class);
+        var alternate=mock(ChatModel.class);
+        var router=mock(UserAiModelRouter.class);
+        when(router.resolveRoute(any(),any())).thenReturn(new AiRoutePlan(
+                new AiRoutePlan.ModelEndpoint("system","deepseek-flash",model,false,false),List.of(
+                new AiRoutePlan.ModelEndpoint("other","deepseek-chat",alternate,false,true))));
+        when(model.call(any(Prompt.class))).thenThrow(new IllegalStateException("lost response"));
+        var gateway=new AiGatewayService(router,null,null,prices,new AiUsageLedger(db,Optional.empty()),props);
+        ReflectionTestUtils.setField(gateway,"reservations",a);
+        assertThatThrownBy(()->UserContext.callAs(user,()->gateway.call(new Prompt("test"))))
+                .isInstanceOfSatisfying(BusinessException.class,e->assertThat(e.getCode()).isEqualTo(429));
+        verify(alternate,never()).call(any(Prompt.class));
+        assertThat(db.queryForObject("SELECT state FROM ai_budget_reservations",String.class)).isEqualTo("REVIEW");
+        assertThat(db.queryForList("SELECT status FROM ai_usage_events ORDER BY id",String.class))
+                .containsExactly("FAILED","BUDGET_BLOCKED");
+    }
+
+    @Test void anUnsentCallReleasesAndLateDuplicateSettlementIsIgnored() {
+        var id=a.reserve(user,ctx,"deepseek-flash",false,120,80);
+        var event=new UsageEvent(user,null,null,null,"QA",AiPhase.ANSWER,CallType.CHAT,"system",
+                "deepseek-flash",false,false,CallStatus.CIRCUIT_OPEN,TokenUsage.unknown(),null,0L,null,null);
+        a.settle(id,event);
+        b.settle(id,event);
+        assertThat(a.used(user,Instant.EPOCH).totalTokens()).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM ai_usage_events",Integer.class)).isOne();
+    }
+
     @Test void unsubscribedStreamHasNoHoldAndCancellationDoesNotReleaseUnknownSpend() {
         props.getBudget().setDailyTokenLimit(6000);
         var model=mock(ChatModel.class);

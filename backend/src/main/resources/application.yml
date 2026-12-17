@@ -35,6 +35,9 @@ spring:
           multiplier: 2
           max-interval: 10s
   ai:
+    # Retries and provider fallback must remain visible to the gateway's call ledger.
+    retry:
+      max-attempts: 1
     mcp:
       client:
         # External MCP servers are managed lazily by StreamableHttpMcpClientManager so missing sidecars
@@ -160,6 +163,7 @@ echo:
     poll-interval-ms: ${ECHO_OUTBOX_POLL_INTERVAL_MS:2000}
     batch-size: ${ECHO_OUTBOX_BATCH_SIZE:20}
     confirm-timeout-ms: ${ECHO_OUTBOX_CONFIRM_TIMEOUT_MS:5000}
+    max-attempts: ${ECHO_OUTBOX_MAX_ATTEMPTS:12}
   worker:
     enabled: ${ECHO_WORKER_ENABLED:true}
 assistant:

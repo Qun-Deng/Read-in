@@ -256,16 +256,17 @@ public class AiGatewayService {
     private Prompt bounded(ModelEndpoint endpoint,Prompt prompt) {
         if (reservations==null || !reservations.applies(endpoint.byok())) return prompt;
         var options=prompt.getOptions();
-        if (options!=null && options.getMaxTokens()!=null) {
-            if (options.getMaxTokens()<=0) throw new BusinessException(400,"无效的模型输出上限");
+        if (outputBound(options)!=null) {
+            if (outputBound(options)<=0) throw new BusinessException(400,"无效的模型输出上限");
             return prompt;
         }
         var defaults=endpoint.chatModel().getDefaultOptions();
-        int cap=defaults!=null && defaults.getMaxTokens()!=null && defaults.getMaxTokens()>0
-                ? defaults.getMaxTokens() : 4096;
+        Integer configured=outputBound(defaults);
+        int cap=configured!=null && configured>0 ? configured : 4096;
         if (options instanceof OpenAiChatOptions openAi) {
             var copy=openAi.copy();
-            copy.setMaxTokens(cap);
+            if (defaults instanceof OpenAiChatOptions d && d.getMaxCompletionTokens()!=null) copy.setMaxCompletionTokens(cap);
+            else copy.setMaxTokens(cap);
             return new Prompt(prompt.getInstructions(),copy);
         }
         var builder=ToolCallingChatOptions.builder().maxTokens(cap);
@@ -287,6 +288,11 @@ public class AiGatewayService {
         return new Prompt(prompt.getInstructions(),builder.build());
     }
 
+    static Integer outputBound(ChatOptions options) {
+        if (options instanceof OpenAiChatOptions ai && ai.getMaxCompletionTokens()!=null) return ai.getMaxCompletionTokens();
+        return options==null ? null : options.getMaxTokens();
+    }
+
     private UUID reserve(Long user,AiCallContext.Snapshot ctx,ModelEndpoint endpoint,Prompt prompt,
                          CallType type,boolean fallback) {
         if (reservations==null || !reservations.applies(endpoint.byok())) return null;
@@ -294,7 +300,7 @@ public class AiGatewayService {
         if (model==null || model.isBlank()) model=endpoint.model();
         try {
             return reservations.reserve(user,ctx,model,endpoint.byok(),
-                    BudgetReservations.promptBound(prompt),prompt.getOptions().getMaxTokens());
+                    BudgetReservations.promptBound(prompt),outputBound(prompt.getOptions()));
         } catch (BusinessException denied) {
             recordEvent(null,user,ctx,type,endpoint.provider(),model,endpoint.byok(),fallback,
                     CallStatus.BUDGET_BLOCKED,TokenUsage.unknown(),null,0,null,"RESERVATION_DENIED");

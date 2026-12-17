@@ -158,7 +158,8 @@ public class BudgetReservations {
     public void settle(UUID id, UsageEvent event) {
         tx.executeWithoutResult(s->{
             TokenUsage usage=event.usage();
-            boolean actual=usage!=null && usage.source()==UsageSource.ACTUAL && usage.totalTokens()!=null
+            boolean actual=event.status()==AiUsageLedger.CallStatus.SUCCESS && usage!=null
+                    && usage.source()==UsageSource.ACTUAL && usage.totalTokens()!=null
                     && usage.promptTokens()!=null && usage.completionTokens()!=null && event.costUsd()!=null
                     && usage.totalTokens()==(long)usage.promptTokens()+usage.completionTokens();
             int updated=db.update("""

@@ -186,6 +186,9 @@ public class UserAiModelRouter {
         var builder = OpenAiChatModel.builder()
                 .openAiApi(api)
                 .defaultOptions(OpenAiChatOptions.builder().model(chatModel).build());
+        if (gatewayProperties!=null && gatewayProperties.getBudget().isEnabled()) {
+            builder.retryTemplate(org.springframework.retry.support.RetryTemplate.builder().maxAttempts(1).build());
+        }
         if (toolCallingManager != null) {
             builder.toolCallingManager(toolCallingManager);
         }

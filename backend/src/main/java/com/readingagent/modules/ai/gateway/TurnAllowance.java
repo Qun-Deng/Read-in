@@ -24,7 +24,8 @@ public final class TurnAllowance {
     synchronized void reserve(Prompt prompt, String model, AiPricingCatalog pricing) {
         checkActive.run();
         var options = prompt.getOptions();
-        int output = options == null || options.getMaxTokens() == null ? 4096 : options.getMaxTokens();
+        Integer bound = AiGatewayService.outputBound(options);
+        int output = bound == null ? 4096 : bound;
         int input = TokenUsageEstimator.estimatePromptTokens(prompt);
         long tokens = (long) input + output;
         if (callsLeft <= 0 || tokens > tokensLeft) {

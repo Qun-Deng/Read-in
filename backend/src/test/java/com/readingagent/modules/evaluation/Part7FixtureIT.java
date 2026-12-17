@@ -82,7 +82,13 @@ class Part7FixtureIT {
         db = new JdbcTemplate(source);
         assertThat(db.queryForObject("SELECT current_database() || ':' || current_user", String.class))
                 .isEqualTo(name + ":eval_owner");
-        var flyway = Flyway.configure().dataSource(source).load();
+        var config = Flyway.configure().dataSource(source);
+        // Sealed source snapshots stay immutable. The run harness migrates the isolated clone only.
+        if (!action.equals("init") && Integer.valueOf(42).equals(db.queryForObject(
+                "SELECT max(version::int) FROM flyway_schema_history WHERE success",Integer.class))) {
+            config.target("42");
+        }
+        var flyway = config.load();
         if (action.equals("init")) flyway.migrate();
         flyway.validate();
         var properties = new S3StorageProperties(URI.create("http://127.0.0.1:" + (full ? 18338 : 18337)),
