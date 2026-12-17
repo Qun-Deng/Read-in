@@ -41,7 +41,6 @@ public class EpubFileValidator {
     private static final String EPUB_CONTENT_TYPE = "application/epub+zip";
     private static final byte[] EPUB_MIMETYPE = EPUB_CONTENT_TYPE.getBytes(StandardCharsets.US_ASCII);
     private static final byte[] EPUB_MIMETYPE_CRLF = (EPUB_CONTENT_TYPE + "\r\n").getBytes(StandardCharsets.US_ASCII);
-    private static final long MAX_EXPANDED_BYTES = 512L * 1024 * 1024;
     private static final int MAX_CONTAINER_XML_SIZE = 1024 * 1024;
     private static final int MAX_FILENAME_LENGTH = 255;
     private static final int MAX_PACKAGE_DOCUMENT_SIZE = 1024 * 1024;
@@ -112,7 +111,10 @@ public class EpubFileValidator {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] buffer = new byte[8192];
             int read;
+            long bytes=0;
             while ((read = input.read(buffer)) != -1) {
+                bytes+=read;
+                if (bytes>maxFileSize) throw new BusinessException(413,"文件超过服务器上传上限");
                 digest.update(buffer, 0, read);
             }
             return HexFormat.of().formatHex(digest.digest());
@@ -130,11 +132,12 @@ public class EpubFileValidator {
                 new BufferedInputStream(file.getInputStream()))) {
             ZipEntry entry;
             boolean firstEntry = true;
-            int entries = 0;
-            long expanded = 0;
+            var policy=new EpubArchivePolicy();
+            var resources=new java.util.HashSet<String>();
             byte[] buffer = new byte[8192];
             while ((entry = zip.getNextEntry()) != null) {
-                if (++entries > 10_000) throw new BusinessException("EPUB contains too many ZIP entries");
+                policy.register(entry);
+                if (!entry.isDirectory()) resources.add(entry.getName());
                 if (firstEntry && !"mimetype".equals(entry.getName())) {
                     throw new BusinessException("EPUB mimetype entry must be first");
                 }
@@ -143,6 +146,7 @@ public class EpubFileValidator {
                         throw new BusinessException("EPUB mimetype entry is invalid");
                     }
                     byte[] mimetype = readLimited(zip, EPUB_MIMETYPE_CRLF.length);
+                    policy.consume(mimetype.length,mimetype.length);
                     if (!Arrays.equals(EPUB_MIMETYPE, mimetype) && !Arrays.equals(EPUB_MIMETYPE_CRLF, mimetype)) {
                         throw new BusinessException("EPUB mimetype content is invalid");
                     }
@@ -151,17 +155,25 @@ public class EpubFileValidator {
                     if (packageDocumentPath != null || (entry.getSize() > MAX_CONTAINER_XML_SIZE)) {
                         throw new BusinessException("EPUB container metadata is invalid");
                     }
-                    packageDocumentPath = validateContainerXml(readLimited(zip, MAX_CONTAINER_XML_SIZE));
+                    byte[] metadata=readLimited(zip,MAX_CONTAINER_XML_SIZE);
+                    policy.consume(metadata.length,metadata.length);
+                    packageDocumentPath = validateContainerXml(metadata);
                 } else {
                     // getNextEntry would otherwise inflate skipped resources without a bound.
                     int read;
+                    long expanded=0;
                     while ((read = zip.read(buffer)) != -1) {
                         expanded += read;
-                        if (expanded > MAX_EXPANDED_BYTES) throw new BusinessException(413, "EPUB 解压内容过大");
+                        policy.consume(read,expanded);
                     }
+                    policy.finish(entry,expanded);
                 }
                 firstEntry = false;
             }
+            if (packageDocumentPath!=null && (!EpubArchivePolicy.safePath(packageDocumentPath)
+                    || !resources.contains(packageDocumentPath))) throw new BusinessException("EPUB package document is missing");
+        } catch (IllegalArgumentException invalid) {
+            throw new BusinessException("EPUB 资源路径或解压大小不符合限制");
         } catch (ZipException exception) {
             throw new BusinessException("File is not a valid EPUB archive");
         } catch (IOException exception) {

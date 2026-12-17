@@ -38,7 +38,6 @@ public class EpubParserService {
     private static final int MAX_OPF_BYTES = 2 * 1024 * 1024;
     private static final int MAX_CHAPTER_BYTES = 2 * 1024 * 1024;
     private static final int MAX_TOTAL_TEXT_CHARS = 10 * 1024 * 1024;
-    private static final int MAX_ZIP_ENTRIES = 10_000;
     private static final int MAX_SPINE_ITEMS = 500;
     private static final Pattern NUMBERED_CHAPTER = Pattern.compile("^第\\s*[一二三四五六七八九十百千万零〇0-9]+\\s*章.*");
     private static final String TEXT_BLOCKS = "h1, h2, h3, h4, p, li, blockquote, pre";
@@ -106,12 +105,16 @@ public class EpubParserService {
     }
 
     private void validateEntryCount(ZipFile zip) {
-        int count = 0;
+        var policy=new com.readingagent.modules.book.service.EpubArchivePolicy();
         Enumeration<? extends ZipEntry> entries = zip.entries();
         while (entries.hasMoreElements()) {
-            entries.nextElement();
-            if (++count > MAX_ZIP_ENTRIES) {
-                throw new EpubParseException("EPUB contains too many ZIP entries");
+            var entry=entries.nextElement();
+            try {
+                policy.register(entry);
+                policy.consume(entry.getSize(),entry.getSize());
+                policy.finish(entry,entry.getSize());
+            } catch (IllegalArgumentException invalid) {
+                throw new EpubParseException(invalid.getMessage(),invalid);
             }
         }
     }
@@ -166,6 +169,7 @@ public class EpubParserService {
         Map<String, String> tocTitles = loadTocTitles(zip, navEntryPath, ncxEntryPath);
         List<SpineSection> sections = new ArrayList<>();
         int totalTextChars = 0;
+        long htmlRead=0;
         int spineIndex = 0;
         NodeList itemRefs = document.getElementsByTagNameNS("*", "itemref");
         for (int i = 0; i < itemRefs.getLength(); i++) {
@@ -180,6 +184,8 @@ public class EpubParserService {
 
             String entryPath = resolveRelativePath(opfDirectory, item.href());
             byte[] htmlBytes = readEntry(zip, entryPath, MAX_CHAPTER_BYTES);
+            htmlRead+=htmlBytes.length;
+            if (htmlRead>64L*1024*1024) throw new EpubParseException("EPUB spine resources exceed the parser limit");
             String html = new String(htmlBytes, StandardCharsets.UTF_8);
             var htmlDocument = Jsoup.parse(html, "", org.jsoup.parser.Parser.htmlParser());
             String epubTypes = collectEpubTypes(htmlDocument);

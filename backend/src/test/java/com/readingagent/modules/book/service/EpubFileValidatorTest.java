@@ -24,6 +24,20 @@ class EpubFileValidatorTest {
     private final EpubFileValidator validator = new EpubFileValidator(new EpubUploadConfig(new MultipartProperties()));
 
     @Test
+    void archivePolicyRejectsAmbiguousPathsAndLimitsIndividualInflation() {
+        var policy=new EpubArchivePolicy();
+        for (var path:new String[]{"/bad","../bad","a/../b","a//b","a\\b","file:abc","x/./a"}) {
+            assertThatThrownBy(()->policy.register(new ZipEntry(path))).isInstanceOf(IllegalArgumentException.class);
+        }
+        policy.register(new ZipEntry("Text/one.xhtml"));
+        assertThatThrownBy(()->policy.register(new ZipEntry("Text/one.xhtml"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(()->policy.consume(1,64L*1024*1024+1)).isInstanceOf(IllegalArgumentException.class);
+        var entry=new ZipEntry("chapter");
+        entry.setCompressedSize(2000);
+        assertThatThrownBy(()->policy.finish(entry,2L*1024*1024)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void validatesMinimalEpubAndCalculatesContentHash() throws Exception {
         byte[] epub = minimalEpub(false, true);
         var file = new MockMultipartFile(
