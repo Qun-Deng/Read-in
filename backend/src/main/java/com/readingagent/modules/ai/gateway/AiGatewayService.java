@@ -15,6 +15,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -49,6 +51,8 @@ public class AiGatewayService {
     private final AiPricingCatalog pricingCatalog;
     private final AiUsageLedger usageLedger;
     private final AiGatewayProperties properties;
+    @Autowired
+    private BudgetReservations reservations;
 
     public AiGatewayService(
             UserAiModelRouter router,
@@ -84,14 +88,19 @@ public class AiGatewayService {
         for (int i = 0; i < attempts.size(); i++) {
             ModelEndpoint endpoint = attempts.get(i);
             boolean fallbackUsed = i > 0;
-            Prompt effective = adaptPromptForEndpoint(endpoint, prompt, false, properties.isStreamUsageEnabled());
+            Prompt effective = bounded(endpoint,adaptPromptForEndpoint(endpoint, prompt, false, properties.isStreamUsageEnabled()));
             if (ctx.allowance() != null) ctx.allowance().reserve(effective, endpoint.model(), pricingCatalog);
+            UUID callId = reserve(userId,ctx,endpoint,effective,CallType.CHAT,fallbackUsed);
             long startedAt = System.nanoTime();
             try {
+                Supplier<ChatResponse> send = () -> {
+                    if (callId!=null) reservations.dispatch(callId);
+                    return endpoint.chatModel().call(effective);
+                };
                 ChatResponse response = resilienceGuard != null
                         ? resilienceGuard.executeLlmForProvider(
-                                endpoint.provider(), "chat.call", () -> endpoint.chatModel().call(effective))
-                        : endpoint.chatModel().call(effective);
+                                endpoint.provider(), "chat.call", send)
+                        : send.get();
 
                 long latencyMs = elapsedMs(startedAt);
                 String actualModel = resolveResponseModel(response, endpoint.model());
@@ -101,13 +110,13 @@ public class AiGatewayService {
                 TokenUsage usage = TokenUsageEstimator.resolveChat(providerUsage, effective, completionText);
                 BigDecimal costUsd = pricingCatalog.calculateCostUsd(actualModel, usage);
 
-                recordEvent(userId, ctx, CallType.CHAT, endpoint.provider(), actualModel,
+                recordEvent(callId,userId, ctx, CallType.CHAT, endpoint.provider(), actualModel,
                         endpoint.byok(), fallbackUsed, CallStatus.SUCCESS, usage, costUsd, latencyMs, null, null);
                 return response;
             } catch (RuntimeException exception) {
                 long latencyMs = elapsedMs(startedAt);
                 CallStatus status = classifyErrorStatus(exception);
-                recordEvent(userId, ctx, CallType.CHAT, endpoint.provider(), endpoint.model(),
+                recordEvent(callId,userId, ctx, CallType.CHAT, endpoint.provider(), endpoint.model(),
                         endpoint.byok(), fallbackUsed, status, TokenUsage.unknown(), null, latencyMs, null,
                         errorCode(exception));
 
@@ -142,10 +151,11 @@ public class AiGatewayService {
             Prompt originalPrompt) {
         ModelEndpoint endpoint = attempts.get(index);
         boolean fallbackUsed = index > 0;
-        Prompt effective = adaptPromptForEndpoint(endpoint, originalPrompt, true, properties.isStreamUsageEnabled());
+        Prompt effective = bounded(endpoint,adaptPromptForEndpoint(endpoint, originalPrompt, true, properties.isStreamUsageEnabled()));
 
         return Flux.defer(() -> {
             if (ctx.allowance() != null) ctx.allowance().reserve(effective, endpoint.model(), pricingCatalog);
+            UUID callId = reserve(userId,ctx,endpoint,effective,CallType.CHAT_STREAM,fallbackUsed);
             long startedAt = System.nanoTime();
             AtomicReference<Long> firstTokenMs = new AtomicReference<>();
             AtomicReference<Usage> lastUsage = new AtomicReference<>();
@@ -163,15 +173,19 @@ public class AiGatewayService {
                         ? TokenUsage.unknown()
                         : TokenUsageEstimator.resolveChat(lastUsage.get(), effective, outputText.toString());
                 BigDecimal cost = pricingCatalog.calculateCostUsd(model, usage);
-                recordEvent(userId, ctx, CallType.CHAT_STREAM, endpoint.provider(), model,
+                recordEvent(callId,userId, ctx, CallType.CHAT_STREAM, endpoint.provider(), model,
                         endpoint.byok(), fallbackUsed, status, usage, cost, elapsedMs(startedAt), firstTokenMs.get(), code);
             };
             Flux<ChatResponse> source;
             try {
+                Supplier<Flux<ChatResponse>> send = () -> {
+                    if (callId!=null) reservations.dispatch(callId);
+                    return endpoint.chatModel().stream(effective);
+                };
                 source = resilienceGuard != null
                         ? resilienceGuard.executeLlmStreamForProvider(
-                                endpoint.provider(), "chat.stream", () -> endpoint.chatModel().stream(effective))
-                        : endpoint.chatModel().stream(effective);
+                                endpoint.provider(), "chat.stream", send)
+                        : send.get();
             } catch (RuntimeException exception) {
                 settle.accept(classifyErrorStatus(exception), errorCode(exception));
                 if (!endpoint.byok() && index + 1 < attempts.size() && isFallbackEligible(exception)) {
@@ -239,13 +253,62 @@ public class AiGatewayService {
                 List.of());
     }
 
+    private Prompt bounded(ModelEndpoint endpoint,Prompt prompt) {
+        if (reservations==null || !reservations.applies(endpoint.byok())) return prompt;
+        var options=prompt.getOptions();
+        if (options!=null && options.getMaxTokens()!=null) {
+            if (options.getMaxTokens()<=0) throw new BusinessException(400,"无效的模型输出上限");
+            return prompt;
+        }
+        var defaults=endpoint.chatModel().getDefaultOptions();
+        int cap=defaults!=null && defaults.getMaxTokens()!=null && defaults.getMaxTokens()>0
+                ? defaults.getMaxTokens() : 4096;
+        if (options instanceof OpenAiChatOptions openAi) {
+            var copy=openAi.copy();
+            copy.setMaxTokens(cap);
+            return new Prompt(prompt.getInstructions(),copy);
+        }
+        var builder=ToolCallingChatOptions.builder().maxTokens(cap);
+        if (options!=null) {
+            if (options.getModel()!=null) builder.model(options.getModel());
+            if (options.getTemperature()!=null) builder.temperature(options.getTemperature());
+            if (options.getTopP()!=null) builder.topP(options.getTopP());
+            if (options.getTopK()!=null) builder.topK(options.getTopK());
+            if (options.getFrequencyPenalty()!=null) builder.frequencyPenalty(options.getFrequencyPenalty());
+            if (options.getPresencePenalty()!=null) builder.presencePenalty(options.getPresencePenalty());
+            if (options.getStopSequences()!=null) builder.stopSequences(options.getStopSequences());
+            if (options instanceof ToolCallingChatOptions tools) {
+                if (tools.getToolCallbacks()!=null) builder.toolCallbacks(tools.getToolCallbacks());
+                if (tools.getToolNames()!=null) builder.toolNames(tools.getToolNames());
+                if (tools.getToolContext()!=null) builder.toolContext(tools.getToolContext());
+                if (tools.getInternalToolExecutionEnabled()!=null) builder.internalToolExecutionEnabled(tools.getInternalToolExecutionEnabled());
+            }
+        }
+        return new Prompt(prompt.getInstructions(),builder.build());
+    }
+
+    private UUID reserve(Long user,AiCallContext.Snapshot ctx,ModelEndpoint endpoint,Prompt prompt,
+                         CallType type,boolean fallback) {
+        if (reservations==null || !reservations.applies(endpoint.byok())) return null;
+        String model=prompt.getOptions().getModel();
+        if (model==null || model.isBlank()) model=endpoint.model();
+        try {
+            return reservations.reserve(user,ctx,model,endpoint.byok(),
+                    BudgetReservations.promptBound(prompt),prompt.getOptions().getMaxTokens());
+        } catch (BusinessException denied) {
+            recordEvent(null,user,ctx,type,endpoint.provider(),model,endpoint.byok(),fallback,
+                    CallStatus.BUDGET_BLOCKED,TokenUsage.unknown(),null,0,null,"RESERVATION_DENIED");
+            throw denied;
+        }
+    }
+
     private void enforceBudget(Long userId, AiCallContext.Snapshot ctx, ModelEndpoint primary, CallType callType) {
-        if (budgetGuard == null) {
+        if (reservations != null || budgetGuard == null) {
             return;
         }
         BudgetDecision decision = budgetGuard.evaluate(userId, ctx.runId(), ctx.phase(), primary.byok());
         if (!decision.allowed()) {
-            recordEvent(userId, ctx, callType, primary.provider(), primary.model(),
+            recordEvent(null,userId, ctx, callType, primary.provider(), primary.model(),
                     primary.byok(), false, CallStatus.BUDGET_BLOCKED, TokenUsage.unknown(), null, 0L, null,
                     decision.reasonCode());
             throw new BusinessException(429, decision.message());
@@ -253,6 +316,7 @@ public class AiGatewayService {
     }
 
     private void recordEvent(
+            UUID callId,
             Long userId,
             AiCallContext.Snapshot ctx,
             CallType callType,
@@ -269,7 +333,7 @@ public class AiGatewayService {
         if (usageLedger == null) {
             return;
         }
-        usageLedger.record(new UsageEvent(
+        var event = new UsageEvent(
                 userId,
                 ctx.runId(),
                 ctx.sessionId(),
@@ -286,7 +350,9 @@ public class AiGatewayService {
                 costUsd,
                 latencyMs,
                 firstTokenMs,
-                errorCode));
+                errorCode);
+        if (callId==null) usageLedger.record(event);
+        else reservations.recordSafely(callId,event);
     }
 
     public static Prompt adaptPromptForEndpoint(

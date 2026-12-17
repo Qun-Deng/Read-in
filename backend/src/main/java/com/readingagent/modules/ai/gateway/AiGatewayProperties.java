@@ -173,6 +173,13 @@ public class AiGatewayProperties {
     }
 
     public static class Budget {
+        private BigDecimal platformDailyCostUsdLimit = BigDecimal.ZERO;
+        private long platformDailyTokenLimit;
+
+        public BigDecimal getPlatformDailyCostUsdLimit() { return platformDailyCostUsdLimit; }
+        public void setPlatformDailyCostUsdLimit(BigDecimal limit) { platformDailyCostUsdLimit = limit; }
+        public long getPlatformDailyTokenLimit() { return platformDailyTokenLimit; }
+        public void setPlatformDailyTokenLimit(long limit) { platformDailyTokenLimit = limit; }
         private boolean enabled = false;
         private long dailyTokenLimit = 200_000L;
         private BigDecimal dailyCostUsdLimit = new BigDecimal("2.00");

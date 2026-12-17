@@ -3,6 +3,7 @@ package com.readingagent.modules.pipeline.embedding;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.ai.gateway.AiBudgetGuard;
+import com.readingagent.modules.ai.gateway.BudgetReservations;
 import com.readingagent.modules.ai.gateway.AiBudgetGuard.BudgetDecision;
 import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
@@ -55,6 +56,8 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
     private final AiBudgetGuard budgetGuard;
     private final AiPricingCatalog pricingCatalog;
     private final AiUsageLedger usageLedger;
+    @Autowired
+    private BudgetReservations reservations;
     private final AtomicLong unavailableUntilMs = new AtomicLong(0L);
 
     public SpringAiEmbeddingClient(
@@ -109,23 +112,29 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
         }
         Long userId = UserContext.getUserId();
         AiCallContext.Snapshot ctx = AiCallContext.current();
-        if (budgetGuard != null) {
+        if (reservations == null && budgetGuard != null) {
             BudgetDecision decision = budgetGuard.evaluate(userId, ctx.runId(), AiPhase.EMBEDDING, false);
             if (!decision.allowed()) {
-                recordUsage(userId, ctx, modelName, CallStatus.BUDGET_BLOCKED, TokenUsage.unknown(), null, 0L,
+                recordUsage(null,userId, ctx, modelName, CallStatus.BUDGET_BLOCKED, TokenUsage.unknown(), null, 0L,
                         decision.reasonCode());
                 throw new BusinessException(429, decision.message());
             }
         }
 
+        var callId=reservations==null || !reservations.applies(false) ? null
+                : reservations.reserve(userId,ctx.withPhase(AiPhase.EMBEDDING),modelName,false,
+                        BudgetReservations.embeddingBound(texts),0);
         long startedAt = System.nanoTime();
         List<float[]> vectors;
         Usage providerUsage = null;
         String resolvedModel = modelName;
         try {
+            java.util.function.Supplier<EmbedResult> send=()->{
+                if (callId!=null) reservations.dispatch(callId);
+                return invokeEmbedding(texts);
+            };
             EmbedResult callResult = resilienceGuard != null
-                    ? resilienceGuard.executeEmbedding("embedding.batch", () -> invokeEmbedding(texts))
-                    : invokeEmbedding(texts);
+                    ? resilienceGuard.executeEmbedding("embedding.batch", send) : send.get();
             vectors = callResult.vectors();
             providerUsage = callResult.usage();
             resolvedModel = callResult.model();
@@ -133,13 +142,13 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
             long latencyMs = Math.max(0L, (System.nanoTime() - startedAt) / 1_000_000L);
             TokenUsage usage = TokenUsageEstimator.resolveEmbedding(providerUsage, texts);
             BigDecimal costUsd = pricingCatalog.calculateCostUsd(resolvedModel, usage);
-            recordUsage(userId, ctx, resolvedModel, CallStatus.SUCCESS, usage, costUsd, latencyMs, null);
+            recordUsage(callId,userId, ctx, resolvedModel, CallStatus.SUCCESS, usage, costUsd, latencyMs, null);
         } catch (RuntimeException exception) {
             long latencyMs = Math.max(0L, (System.nanoTime() - startedAt) / 1_000_000L);
             CallStatus status = (exception instanceof BusinessException b && b.getCode() == 503)
                     ? CallStatus.CIRCUIT_OPEN
                     : CallStatus.FAILED;
-            recordUsage(userId, ctx, resolvedModel, status, TokenUsage.unknown(), null, latencyMs,
+            recordUsage(callId,userId, ctx, resolvedModel, status, TokenUsage.unknown(), null, latencyMs,
                     exception.getClass().getSimpleName());
             if (isNonTransientUnavailable(exception)) {
                 unavailableUntilMs.set(now + UNAVAILABLE_COOLDOWN_MS);
@@ -180,6 +189,7 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
     }
 
     private void recordUsage(
+            java.util.UUID callId,
             Long userId,
             AiCallContext.Snapshot ctx,
             String resolvedModel,
@@ -191,7 +201,7 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
         if (usageLedger == null) {
             return;
         }
-        usageLedger.record(new UsageEvent(
+        var event = new UsageEvent(
                 userId,
                 ctx.runId(),
                 ctx.sessionId(),
@@ -208,7 +218,9 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
                 costUsd,
                 latencyMs,
                 null,
-                errorCode));
+                errorCode);
+        if (callId==null) usageLedger.record(event);
+        else reservations.recordSafely(callId,event);
     }
 
     private static boolean isNonTransientUnavailable(Throwable error) {

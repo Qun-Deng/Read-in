@@ -251,6 +251,8 @@ ai:
       #   ANSWER: { primary: deepseek/deepseek-v4-pro, fallbacks: [system/gpt-4o-mini] }
     budget:
       enabled: ${AI_GATEWAY_BUDGET_ENABLED:false}
+      platform-daily-token-limit: ${AI_GATEWAY_PLATFORM_DAILY_TOKEN_LIMIT:0}
+      platform-daily-cost-usd-limit: ${AI_GATEWAY_PLATFORM_DAILY_COST_USD_LIMIT:0}
       daily-token-limit: ${AI_GATEWAY_DAILY_TOKEN_LIMIT:200000}
       daily-cost-usd-limit: ${AI_GATEWAY_DAILY_COST_USD_LIMIT:2.00}
       monthly-cost-usd-limit: ${AI_GATEWAY_MONTHLY_COST_USD_LIMIT:20.00}

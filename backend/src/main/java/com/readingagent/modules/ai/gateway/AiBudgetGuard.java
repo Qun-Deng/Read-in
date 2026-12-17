@@ -51,6 +51,8 @@ public class AiBudgetGuard {
     private final AiGatewayProperties properties;
     private final AiUsageLedger ledger;
     private final Clock clock;
+    @Autowired
+    private BudgetReservations reservations;
 
     @Autowired
     public AiBudgetGuard(AiGatewayProperties properties, AiUsageLedger ledger) {
@@ -139,8 +141,10 @@ public class AiBudgetGuard {
         boolean excludeByok = cfg.isByokExempt();
         Instant startOfDay = LocalDate.now(clock).atStartOfDay(ZoneOffset.UTC).toInstant();
         Instant startOfMonth = LocalDate.now(clock).withDayOfMonth(1).atStartOfDay(ZoneOffset.UTC).toInstant();
-        SpendTotals daily = ledger == null ? SpendTotals.zero() : ledger.userSpendSince(userId, startOfDay, excludeByok);
-        SpendTotals monthly = ledger == null ? SpendTotals.zero() : ledger.userSpendSince(userId, startOfMonth, excludeByok);
+        SpendTotals daily = cfg.isEnabled() && reservations!=null ? reservations.used(userId,startOfDay)
+                : ledger == null ? SpendTotals.zero() : ledger.userSpendSince(userId, startOfDay, excludeByok);
+        SpendTotals monthly = cfg.isEnabled() && reservations!=null ? reservations.used(userId,startOfMonth)
+                : ledger == null ? SpendTotals.zero() : ledger.userSpendSince(userId, startOfMonth, excludeByok);
         boolean softDegraded = cfg.isEnabled()
                 && !(userUsingByok && cfg.isByokExempt())
                 && cfg.isSoftDegradeBackground()
@@ -160,7 +164,7 @@ public class AiBudgetGuard {
                 scale(cfg.getPerRunCostUsdLimit()));
     }
 
-    private static boolean isAboveSoftThreshold(SpendTotals daily, AiGatewayProperties.Budget cfg) {
+    static boolean isAboveSoftThreshold(SpendTotals daily, AiGatewayProperties.Budget cfg) {
         double ratio = cfg.getSoftDegradeThresholdRatio();
         if (cfg.getDailyTokenLimit() > 0) {
             long threshold = (long) Math.floor(cfg.getDailyTokenLimit() * ratio);

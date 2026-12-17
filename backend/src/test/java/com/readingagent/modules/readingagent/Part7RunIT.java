@@ -143,6 +143,8 @@ class Part7RunIT {
     @Test
     void run() throws Exception {
         if (!DATABASE.equals(db.queryForObject("SELECT current_database()", String.class))) throw new IllegalStateException();
+        // The sealed dump predates newer operational tables. Migrate only the verified disposable clone.
+        org.flywaydb.core.Flyway.configure().dataSource(db.getDataSource()).load().migrate();
         Path path = Path.of(System.getenv("P7_OUTPUT"));
         plan = json.readTree(path.resolve("plan.json").toFile());
         if (BGE) {

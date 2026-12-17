@@ -155,6 +155,10 @@ public class AiUsageLedger {
     }
 
     public void record(UsageEvent event) {
+        persist(event, null);
+    }
+
+    void persist(UsageEvent event, UUID callId) {
         if (event == null) {
             return;
         }
@@ -183,8 +187,8 @@ public class AiUsageLedger {
                         user_id, run_id, session_id, request_id, task_kind, phase, call_type,
                         provider, model, byok, fallback_used, status, usage_source,
                         prompt_tokens, completion_tokens, total_tokens, cost_usd,
-                        latency_ms, first_token_ms, error_code
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        latency_ms, first_token_ms, error_code, call_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     event.userId(),
                     event.runId(),
@@ -205,8 +209,9 @@ public class AiUsageLedger {
                     event.costUsd(),
                     latencyMs,
                     firstTokenMs,
-                    truncate(event.errorCode(), 64, null));
+                    truncate(event.errorCode(), 64, null), callId);
         } catch (RuntimeException exception) {
+            if (callId != null) throw exception;
             log.warn("AI usage not persisted requestId={} sessionId={} runId={} phase={} status={} cause={}",
                     event.requestId(), event.sessionId(), event.runId(), phase, event.status(),
                     exception.getClass().getSimpleName());
