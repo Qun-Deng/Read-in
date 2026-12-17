@@ -17,6 +17,8 @@ import java.time.ZoneOffset;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class PipelineServiceImpl implements PipelineService {
@@ -50,18 +52,7 @@ public class PipelineServiceImpl implements PipelineService {
         job.setUpdatedAt(now);
         jobMapper.insert(job);
 
-        try {
-            producer.publish(new BookParseMessage(bookId, userId, job.getId()));
-        } catch (RuntimeException exception) {
-            log.error("Unable to publish parse job {}", job.getId(), exception);
-            job.setStatus(ParseJobStatus.FAILED.name());
-            job.setErrorMessage("Unable to queue parse job");
-            jobMapper.update(null, Wrappers.<ParseJob>lambdaUpdate()
-                    .eq(ParseJob::getId, job.getId())
-                    .set(ParseJob::getStatus, ParseJobStatus.FAILED.name())
-                    .set(ParseJob::getErrorMessage, job.getErrorMessage())
-                    .set(ParseJob::getUpdatedAt, now));
-        }
+        publishAfterCommit(new BookParseMessage(bookId,userId,job.getId()));
         return ParseJobVO.from(job);
     }
 
@@ -111,20 +102,27 @@ public class PipelineServiceImpl implements PipelineService {
         if (job == null) {
             throw new BusinessException(404, JOB_NOT_FOUND_MESSAGE);
         }
-        try {
-            producer.publish(new BookParseMessage(bookId, userId, job.getId()));
-        } catch (RuntimeException exception) {
-            log.error("Unable to republish parse job {}", job.getId(), exception);
-            job.setStatus(ParseJobStatus.FAILED.name());
-            job.setErrorMessage("Unable to queue parse job");
-            jobMapper.update(null, Wrappers.<ParseJob>lambdaUpdate()
-                    .eq(ParseJob::getId, job.getId())
-                    .eq(ParseJob::getUserId, userId)
-                    .set(ParseJob::getStatus, ParseJobStatus.FAILED.name())
-                    .set(ParseJob::getErrorMessage, job.getErrorMessage())
-                    .set(ParseJob::getUpdatedAt, now));
-        }
+        publishAfterCommit(new BookParseMessage(bookId,userId,job.getId()));
         return ParseJobVO.from(job);
+    }
+
+    private void publishAfterCommit(BookParseMessage message) {
+        Runnable send=()->{
+            try {
+                producer.publish(message);
+            } catch (RuntimeException failure) {
+                // The durable PENDING row is the recovery source, even if the broker accepted the message.
+                log.warn("Parse dispatch deferred for job {}: {}",message.jobId(),failure.getClass().getSimpleName());
+            }
+        };
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            send.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override public void afterCommit() { send.run(); }
+                });
     }
 
     private void requireOwnedBook(Long userId, Long bookId) {

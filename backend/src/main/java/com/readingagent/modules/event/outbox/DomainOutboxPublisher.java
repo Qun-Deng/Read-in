@@ -7,7 +7,6 @@ import com.readingagent.modules.note.event.NoteCreatedEvent;
 import com.readingagent.modules.pipeline.config.RabbitMqNames;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +17,8 @@ public class DomainOutboxPublisher {
     private final ObjectMapper objectMapper;
     private final NoteCreatedEchoProducer echoProducer;
     private final int batchSize;
+    @Value("${echo.outbox.max-attempts:12}")
+    private int maxAttempts=12;
 
     public DomainOutboxPublisher(
             DomainOutboxMapper outboxMapper,
@@ -30,21 +31,23 @@ public class DomainOutboxPublisher {
         this.batchSize = batchSize;
     }
 
-    @Transactional
+    // Claim and finish are separate atomic statements. Never hold a DB connection waiting for broker ACK.
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public void publishPending() {
-        List<DomainOutboxEvent> events = outboxMapper.findPendingDue(batchSize);
-        for (DomainOutboxEvent event : events) {
-            OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        for (int i=0;i<batchSize;i++) {
+            var event=outboxMapper.claimNext();
+            if (event==null) break;
             try {
                 dispatch(event);
-                outboxMapper.markPublished(event.getId(), now);
             } catch (Exception exception) {
                 int attempts = event.getAttempts() + 1;
                 outboxMapper.markFailed(
-                        event.getId(),
+                        event.getId(),event.getClaimId(),maxAttempts,
                         errorMessage(exception),
-                        now.plusSeconds(Math.min(60, attempts * 5L)));
+                        OffsetDateTime.now(ZoneOffset.UTC).plusSeconds(Math.min(60, attempts * 5L)));
+                continue;
             }
+            outboxMapper.markPublished(event.getId(),event.getClaimId(),OffsetDateTime.now(ZoneOffset.UTC));
         }
     }
 

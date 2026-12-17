@@ -98,6 +98,7 @@ class PipelineIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired FileStorageService storage;
     @Autowired PipelineProcessor processor;
+    @Autowired com.readingagent.modules.pipeline.service.ParseJobRecoveryRunner recovery;
 
     @MockitoBean EmbeddingClient embeddingClient;
     @MockitoSpyBean EpubParserService parser;
@@ -181,6 +182,39 @@ class PipelineIntegrationTest {
         verify(embeddingClient, times(1)).embed(anyList());
         assertThat(objectKey(bookId)).isEqualTo(objectKey);
         assertThat(storedObjectKeys).contains(objectKey);
+    }
+
+    @Test
+    void resumedWorkerCannotReplaceRecoveredIndexEvenAfterLateEmbeddingResponse() throws Exception {
+        var reader=registerAndLogin("pipe_race_"+shortId());
+        long book=uploadBook(reader.token(),"Recovery");
+        long job=parseJobId(book);
+        var message=new BookParseMessage(book,reader.id(),job);
+        var entered=new CountDownLatch(1);
+        var resume=new CountDownLatch(1);
+        when(embeddingClient.embed(anyList())).thenAnswer(invocation->{
+            entered.countDown();
+            assertThat(resume.await(20,TimeUnit.SECONDS)).isTrue();
+            return vectorsFor(invocation.getArgument(0));
+        }).thenAnswer(invocation->vectorsFor(invocation.getArgument(0)));
+        var old=executor.submit(()->processor.process(message));
+        try {
+            await(entered);
+            jdbc.update("UPDATE parse_jobs SET updated_at=now()-interval '1 hour' WHERE id=?",job);
+            processor.renewJobs();
+            assertThat(recovery.recoverStaleJobs()).isZero();
+            jdbc.update("UPDATE parse_jobs SET updated_at=now()-interval '1 hour' WHERE id=?",job);
+            assertThat(recovery.recoverStaleJobs()).isOne();
+            processor.process(message);
+            assertThat(jobStatus(book)).isEqualTo("READY");
+            var ids=jdbc.queryForList("SELECT id FROM book_chunks WHERE book_id=? ORDER BY id",Long.class,book);
+            assertThat(ids).isNotEmpty();
+            resume.countDown();
+            old.get(15,TimeUnit.SECONDS);
+            assertThat(jdbc.queryForList("SELECT id FROM book_chunks WHERE book_id=? ORDER BY id",Long.class,book))
+                    .isEqualTo(ids);
+            assertThat(jdbc.queryForObject("SELECT attempt_count FROM parse_jobs WHERE id=?",Integer.class,job)).isEqualTo(2);
+        } finally { resume.countDown(); }
     }
 
     @Test

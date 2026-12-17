@@ -55,6 +55,12 @@ public class ChunkIndexWriter {
             return 0;
         }
 
+        // Fence destructive replacement before the first DELETE. A recovered worker
+        // may still be running, but no longer owns this attempt or its output.
+        if (jdbcTemplate.queryForList("""
+                SELECT id FROM parse_jobs WHERE id=? AND user_id=? AND book_id=?
+                  AND status='INDEXING' AND attempt_count=? FOR UPDATE
+                """,Long.class,job.getId(),job.getUserId(),job.getBookId(),job.getAttemptCount()).isEmpty()) return 0;
         jdbcTemplate.update("DELETE FROM book_chunks WHERE user_id = ? AND book_id = ?",
                 job.getUserId(), job.getBookId());
         List<Object[]> batch = new ArrayList<>(chunks.size());
@@ -82,6 +88,8 @@ public class ChunkIndexWriter {
                 .eq(ParseJob::getId, job.getId())
                 .eq(ParseJob::getUserId, job.getUserId())
                 .eq(ParseJob::getBookId, job.getBookId())
+                .eq(ParseJob::getStatus, ParseJobStatus.INDEXING.name())
+                .eq(ParseJob::getAttemptCount,job.getAttemptCount())
                 .set(ParseJob::getStatus, ParseJobStatus.READY.name())
                 .set(ParseJob::getTotalChunks, chunks.size())
                 .set(ParseJob::getEmbeddingModel, embeddingModel)

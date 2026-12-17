@@ -87,6 +87,8 @@ public class ParseJobRecoveryRunner {
             try {
                 int claimed = jobMapper.update(null, Wrappers.<ParseJob>lambdaUpdate()
                         .eq(ParseJob::getId, job.getId())
+                        .eq(ParseJob::getUserId,job.getUserId())
+                        .eq(ParseJob::getAttemptCount,job.getAttemptCount())
                         .eq(ParseJob::getStatus, job.getStatus())
                         .lt(ParseJob::getUpdatedAt,
                                 ParseJobStatus.PENDING.name().equals(job.getStatus()) ? pendingCutoff : activeCutoff)

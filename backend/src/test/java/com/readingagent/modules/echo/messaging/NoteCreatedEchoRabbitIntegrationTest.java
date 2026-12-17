@@ -39,6 +39,7 @@ import static org.mockito.Mockito.verify;
 
 @SpringBootTest(properties = {
         "spring.rabbitmq.listener.simple.auto-startup=true",
+        "spring.rabbitmq.template.mandatory=true",
         "spring.rabbitmq.listener.simple.retry.max-attempts=2",
         "spring.rabbitmq.listener.simple.retry.initial-interval=100ms",
         "spring.rabbitmq.listener.simple.retry.max-interval=200ms",
@@ -74,6 +75,7 @@ class NoteCreatedEchoRabbitIntegrationTest {
     }
 
     @Autowired RabbitTemplate rabbitTemplate;
+    @Autowired NoteCreatedEchoProducer producer;
     @Autowired AmqpAdmin amqpAdmin;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean CrossBookEchoService echoService;
@@ -91,6 +93,13 @@ class NoteCreatedEchoRabbitIntegrationTest {
                 DELETE FROM domain_event_consumptions
                 WHERE event_key LIKE 'note-created:3%'
                 """);
+    }
+
+    @Test
+    void exchangeAckCannotHideMissingQueueBinding() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->producer.publish("missing.route",
+                "note-created:305",new NoteCreatedEvent("note-created:305",305L,7L)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("unroutable");
     }
 
     @Test

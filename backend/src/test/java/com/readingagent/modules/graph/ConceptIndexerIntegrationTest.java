@@ -114,6 +114,29 @@ class ConceptIndexerIntegrationTest {
     }
 
     @Test
+    void oldExtractionCannotOverwriteNewerCommittedMentions() throws Exception {
+        long id=note("摘录","旧文本");
+        var entered=new java.util.concurrent.CountDownLatch(1);
+        var resume=new java.util.concurrent.CountDownLatch(1);
+        when(extractor.extract(contains("旧文本"),anyInt())).thenAnswer(inv->{
+            entered.countDown();
+            assertThat(resume.await(15,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            return List.of("旧概念");
+        });
+        when(extractor.extract(contains("新文本"),anyInt())).thenReturn(List.of("新概念"));
+        try (var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var stale=pool.submit(()->indexer.index(user,KnowledgeSourceType.NOTE,id));
+            try {
+                assertThat(entered.await(10,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                jdbc.update("UPDATE reading_notes SET content='新文本' WHERE id=?",id);
+                assertThat(indexer.index(user,KnowledgeSourceType.NOTE,id)).isTrue();
+            } finally { resume.countDown(); }
+            assertThat(stale.get()).isFalse();
+            assertThat(conceptNames()).containsExactly("新概念");
+        }
+    }
+
+    @Test
     void reindexesEditedTextAndDropsOrphanConcepts() {
         long note = note("熵增是时间之箭", null);
         when(extractor.extract(contains("熵增"), anyInt())).thenReturn(List.of("熵"));

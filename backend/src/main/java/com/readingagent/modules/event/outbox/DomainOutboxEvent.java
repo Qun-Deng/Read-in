@@ -11,4 +11,5 @@ public class DomainOutboxEvent {
     private String eventType;
     private String payload;
     private int attempts;
+    private String claimId;
 }

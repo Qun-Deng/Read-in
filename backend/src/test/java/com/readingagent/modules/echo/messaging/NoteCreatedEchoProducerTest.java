@@ -41,6 +41,20 @@ class NoteCreatedEchoProducerTest {
     }
 
     @Test
+    void aReturnedMessageIsNotPublishedEvenWhenExchangeAcknowledgesIt() {
+        doAnswer(invocation -> {
+            CorrelationData correlation = invocation.getArgument(3);
+            correlation.setReturned(new org.springframework.amqp.core.ReturnedMessage(
+                    new org.springframework.amqp.core.Message(new byte[0]),312,"NO_ROUTE","exchange","missing"));
+            correlation.getFuture().complete(new CorrelationData.Confirm(true,null));
+            return null;
+        }).when(rabbitTemplate).convertAndSend(eq(RabbitMqNames.ECHO_EXCHANGE),
+                eq(RabbitMqNames.ECHO_ROUTING_KEY),eq(event),any(CorrelationData.class));
+        assertThatThrownBy(()->new NoteCreatedEchoProducer(rabbitTemplate,1000).publish(event))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("unroutable");
+    }
+
+    @Test
     void rejectsBrokerNack() {
         doAnswer(invocation -> {
             CorrelationData correlation = invocation.getArgument(3);

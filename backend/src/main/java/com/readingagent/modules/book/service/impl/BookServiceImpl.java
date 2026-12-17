@@ -36,6 +36,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
@@ -55,6 +58,8 @@ public class BookServiceImpl implements BookService {
     private final ChapterChunkCache chapterChunkCache;
     private final GraphVersionCache graphVersionCache;
     private ParseJobMapper parseJobMapper;
+    @Autowired
+    private TransactionOperations transactions = TransactionOperations.withoutTransaction();
 
     @Autowired(required = false)
     public void setParseJobMapper(ParseJobMapper parseJobMapper) {
@@ -112,20 +117,27 @@ public class BookServiceImpl implements BookService {
         book.setCreatedAt(now);
         book.setUpdatedAt(now);
 
+        // Register cleanup before the first write. Never delete an object on an ambiguous commit.
+        var managed = new java.util.concurrent.atomic.AtomicBoolean();
         try {
-            bookMapper.insert(book);
-        } catch (DuplicateKeyException exception) {
-            cleanupObject(objectKey);
-            throw duplicateBook();
+            transactions.executeWithoutResult(status -> {
+                if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override public void afterCompletion(int outcome) {
+                            if (outcome == STATUS_ROLLED_BACK) cleanupObject(objectKey);
+                        }
+                    });
+                    managed.set(true);
+                }
+                bookMapper.insert(book);
+                if (book.getId() == null) throw new IllegalStateException("Book insert did not return an ID");
+                pipelineService.enqueueBook(userId, book.getId());
+            });
         } catch (RuntimeException exception) {
-            cleanupObject(objectKey);
+            if (!managed.get()) cleanupObject(objectKey);
+            if (exception instanceof DuplicateKeyException) throw duplicateBook();
             throw exception;
         }
-        if (book.getId() == null) {
-            cleanupObject(objectKey);
-            throw new IllegalStateException("Book insert did not return an ID");
-        }
-        pipelineService.enqueueBook(userId, book.getId());
         return BookVO.from(book, parseStatusFor(userId, book.getId()));
     }
 

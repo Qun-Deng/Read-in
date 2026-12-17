@@ -45,6 +45,19 @@ public class PipelineProcessor {
     private final int batchSize;
     private final String pipelineVersion;
     private final int maxAttempts;
+    private final java.util.Set<ParseJob> active = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay=20000,scheduler="leaseScheduler")
+    public void renewJobs() {
+        for (ParseJob job:active) {
+            jobMapper.update(null, ownedAttempt(job).setSql("updated_at = clock_timestamp()"));
+        }
+    }
+
+    private com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ParseJob> ownedAttempt(ParseJob job) {
+        return Wrappers.<ParseJob>update().eq("id",job.getId()).eq("user_id",job.getUserId())
+                .eq("attempt_count",job.getAttemptCount()).in("status","PARSING","INDEXING");
+    }
 
     public PipelineProcessor(
             ParseJobMapper jobMapper,
@@ -101,6 +114,7 @@ public class PipelineProcessor {
             return;
         }
 
+        active.add(job);
         try {
             List<ParsedChunk> chunks;
             try (StoredObject stored = storage.download(book.getObjectKey())) {
@@ -111,7 +125,8 @@ public class PipelineProcessor {
             List<IndexedChunk> indexed;
             String resolvedEmbeddingModel;
             try {
-                indexed = embedChunks(chunks, book.getTitle());
+                indexed = com.readingagent.common.security.UserContext.callAs(job.getUserId(),
+                        () -> embedChunks(chunks, book.getTitle()));
                 resolvedEmbeddingModel = embeddingClient.modelName();
             } catch (RuntimeException embeddingFailure) {
                 log.warn("Embedding unavailable for book {} (job {}); indexing {} chunks in lexical-only mode: {}",
@@ -124,7 +139,7 @@ public class PipelineProcessor {
             int count = indexWriter.replaceChunks(job, indexed,
                     resolvedEmbeddingModel, pipelineVersion);
             if (count == 0) {
-                log.info("Book {} was deleted before indexing completed", job.getBookId());
+                log.info("Book {} was deleted or indexing ownership changed", job.getBookId());
             }
         } catch (Exception exception) {
             if (isPermanentFailure(exception)) {
@@ -140,6 +155,8 @@ public class PipelineProcessor {
                 markFailed(job, exception);
             }
             rethrow(exception);
+        } finally {
+            active.remove(job);
         }
     }
 
@@ -171,20 +188,25 @@ public class PipelineProcessor {
 
     private boolean claimForParsing(ParseJob job) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        return jobMapper.update(null, Wrappers.<ParseJob>update()
+        int generation=job.getAttemptCount()==null?0:job.getAttemptCount();
+        boolean won=jobMapper.update(null, Wrappers.<ParseJob>update()
                 .eq("id", job.getId())
                 .eq("user_id", job.getUserId())
+                .eq("attempt_count",generation)
                 .eq("status", ParseJobStatus.PENDING.name())
                 .set("status", ParseJobStatus.PARSING.name())
                 .set("started_at", now)
                 .set("updated_at", now)
                 .setSql("attempt_count = attempt_count + 1")) > 0;
+        if (won) job.setAttemptCount(generation+1);
+        return won;
     }
 
     private void markIndexing(ParseJob job) {
         int updated = jobMapper.update(null, Wrappers.<ParseJob>update()
                 .eq("id", job.getId())
                 .eq("user_id", job.getUserId())
+                .eq("attempt_count",job.getAttemptCount())
                 .eq("status", ParseJobStatus.PARSING.name())
                 .set("status", ParseJobStatus.INDEXING.name())
                 .set("updated_at", OffsetDateTime.now(ZoneOffset.UTC)));
@@ -206,9 +228,7 @@ public class PipelineProcessor {
 
     private void markPendingForRetry(ParseJob job, Exception exception) {
         try {
-            jobMapper.update(null, Wrappers.<ParseJob>update()
-                    .eq("id", job.getId())
-                    .eq("user_id", job.getUserId())
+            jobMapper.update(null, ownedAttempt(job)
                     .set("status", ParseJobStatus.PENDING.name())
                     .set("error_message", truncateError(exception))
                     .set("updated_at", OffsetDateTime.now(ZoneOffset.UTC)));
@@ -219,9 +239,7 @@ public class PipelineProcessor {
 
     private void markFailed(ParseJob job, Exception exception) {
         try {
-            jobMapper.update(null, Wrappers.<ParseJob>update()
-                    .eq("id", job.getId())
-                    .eq("user_id", job.getUserId())
+            jobMapper.update(null, ownedAttempt(job)
                     .set("status", ParseJobStatus.FAILED.name())
                     .set("error_message", truncateError(exception))
                     .set("finished_at", OffsetDateTime.now(ZoneOffset.UTC))

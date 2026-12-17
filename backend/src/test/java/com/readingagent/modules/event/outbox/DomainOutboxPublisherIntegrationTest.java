@@ -39,9 +39,48 @@ class DomainOutboxPublisherIntegrationTest {
     }
 
     @Autowired DomainOutboxPublisher publisher;
+    @Autowired DomainOutboxMapper mapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @MockitoBean NoteCreatedEchoProducer producer;
+
+    @Test
+    void onlyCurrentClaimCanFinishAndExhaustedDeliveryIsQuarantined() throws Exception {
+        insert("note-created:203",203L,7L);
+        var first=mapper.claimNext();
+        assertThat(first.getClaimId()).isNotBlank();
+        assertThat(mapper.claimNext()).isNull();
+        jdbc.update("UPDATE domain_outbox SET claim_until=now()-interval '1 second' WHERE id=?",first.getId());
+        var second=mapper.claimNext();
+        assertThat(second.getClaimId()).isNotEqualTo(first.getClaimId());
+        assertThat(mapper.markPublished(first.getId(),first.getClaimId(),OffsetDateTime.now())).isZero();
+        assertThat(mapper.markFailed(second.getId(),second.getClaimId(),1,"unroutable",OffsetDateTime.now())).isOne();
+        assertThat(jdbc.queryForObject("SELECT status FROM domain_outbox WHERE id=?",String.class,first.getId())).isEqualTo("DEAD");
+        assertThat(mapper.claimNext()).isNull();
+    }
+
+    @Test
+    void competingPublisherCannotClaimWhileConfirmIsOutstanding() throws Exception {
+        insert("note-created:204",204L,7L);
+        var sent=new java.util.concurrent.CountDownLatch(1);
+        var ack=new java.util.concurrent.CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(inv->{
+            sent.countDown();
+            assertThat(ack.await(10,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            return null;
+        }).when(producer).publish(any());
+        try(var workers=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var first=workers.submit(publisher::publishPending);
+            try {
+                assertThat(sent.await(10,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(jdbc.queryForObject("SELECT claim_id IS NOT NULL FROM domain_outbox WHERE event_key='note-created:204'",
+                        Boolean.class)).isTrue();
+                publisher.publishPending();
+            } finally { ack.countDown(); }
+            first.get();
+        }
+        verify(producer).publish(new NoteCreatedEvent("note-created:204",204L,7L));
+    }
 
     @Test
     void publishesDueRowsAndSchedulesBrokerFailureForRetry() throws Exception {

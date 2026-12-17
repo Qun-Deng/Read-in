@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.modules.echo.messaging.NoteCreatedEchoProducer;
 import com.readingagent.modules.note.event.NoteCreatedEvent;
 import java.time.OffsetDateTime;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -26,19 +25,19 @@ class DomainOutboxPublisherTest {
     @Test
     void publishesPendingNoteEventAndMarksItPublished() throws Exception {
         DomainOutboxEvent event = event(1L, 0);
-        when(outboxMapper.findPendingDue(20)).thenReturn(List.of(event));
+        when(outboxMapper.claimNext()).thenReturn(event).thenReturn(null);
 
         publisher.publishPending();
 
         verify(producer).publish(new NoteCreatedEvent("note-created:42", 42L, 7L));
-        verify(outboxMapper).markPublished(eq(1L), any(OffsetDateTime.class));
-        verify(outboxMapper, never()).markFailed(any(), any(), any());
+        verify(outboxMapper).markPublished(eq(1L),eq(event.getClaimId()),any(OffsetDateTime.class));
+        verify(outboxMapper, never()).markFailed(any(),any(),eq(12),any(),any());
     }
 
     @Test
     void keepsEventPendingWithBackoffWhenPublishingFails() throws Exception {
         DomainOutboxEvent event = event(1L, 2);
-        when(outboxMapper.findPendingDue(20)).thenReturn(List.of(event));
+        when(outboxMapper.claimNext()).thenReturn(event).thenReturn(null);
         doThrow(new IllegalStateException("broker unavailable"))
                 .when(producer).publish(any(NoteCreatedEvent.class));
         OffsetDateTime before = OffsetDateTime.now().minusSeconds(1);
@@ -46,11 +45,11 @@ class DomainOutboxPublisherTest {
         publisher.publishPending();
 
         ArgumentCaptor<OffsetDateTime> retryAt = ArgumentCaptor.forClass(OffsetDateTime.class);
-        verify(outboxMapper).markFailed(eq(1L),
+        verify(outboxMapper).markFailed(eq(1L),eq(event.getClaimId()),eq(12),
                 org.mockito.ArgumentMatchers.contains("broker unavailable"),
                 retryAt.capture());
         assertThat(retryAt.getValue()).isAfter(before.plusSeconds(15));
-        verify(outboxMapper, never()).markPublished(any(), any());
+        verify(outboxMapper, never()).markPublished(any(),any(),any());
     }
 
     @Test
@@ -63,7 +62,7 @@ class DomainOutboxPublisherTest {
                 {"eventKey":"knowledge-source:note:42:x","sourceType":"NOTE","refId":42,"userId":7}
                 """);
         event.setAttempts(0);
-        when(outboxMapper.findPendingDue(20)).thenReturn(List.of(event));
+        when(outboxMapper.claimNext()).thenReturn(event).thenReturn(null);
 
         publisher.publishPending();
 
@@ -73,18 +72,18 @@ class DomainOutboxPublisherTest {
                 new com.readingagent.modules.graph.index.KnowledgeSourceSavedEvent(
                         "knowledge-source:note:42:x",
                         com.readingagent.modules.graph.index.KnowledgeSourceType.NOTE, 42L, 7L));
-        verify(outboxMapper).markPublished(eq(2L), any(OffsetDateTime.class));
+        verify(outboxMapper).markPublished(eq(2L),eq(event.getClaimId()),any(OffsetDateTime.class));
     }
 
     @Test
     void failsUnknownEventTypesWithoutPublishing() throws Exception {
         DomainOutboxEvent event = event(3L, 0);
         event.setEventType("SOMETHING_ELSE");
-        when(outboxMapper.findPendingDue(20)).thenReturn(List.of(event));
+        when(outboxMapper.claimNext()).thenReturn(event).thenReturn(null);
 
         publisher.publishPending();
 
-        verify(outboxMapper).markFailed(eq(3L), org.mockito.ArgumentMatchers.contains("Unsupported"), any());
+        verify(outboxMapper).markFailed(eq(3L),eq(event.getClaimId()),eq(12), org.mockito.ArgumentMatchers.contains("Unsupported"), any());
         verify(producer, never()).publish(any(NoteCreatedEvent.class));
     }
 

@@ -95,6 +95,13 @@ public class ConceptIndexer {
                 if (!key.isEmpty()) concepts.putIfAbsent(key, name);
             });
         }
+        // A delayed delivery may finish extraction after a newer edit. Recheck under
+        // the source lock instead of replacing the new mentions with the old result.
+        if (jdbc.queryForList("SELECT id FROM knowledge_sources WHERE id=? AND user_id=? FOR UPDATE",
+                Long.class,source.id(),userId).isEmpty()) return false;
+        var latest = load(userId,type,refId);
+        if (latest.isEmpty() || latest.get().id()!=source.id() || !latest.get().text().equals(source.text())) return false;
+        if (latest.get().indexed() && hash.equals(latest.get().contentHash())) return true;
         jdbc.update("DELETE FROM knowledge_mentions WHERE source_id = ?", source.id());
         for (var concept : concepts.entrySet()) {
             long conceptId = resolveConcept(userId, concept.getKey(), concept.getValue());
