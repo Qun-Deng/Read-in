@@ -24,7 +24,7 @@
 
 ## 服务重启
 
-[恢复任务](../backend/src/main/java/com/readingagent/modules/readingagent/service/AgentTurnRecovery.java) 启动后默认 15 秒首次运行，之后每轮结束 60 秒再运行。过期阈值为 `max(5 分钟, 2 × chat.stream.timeout-ms)`。同一数据库的实例应使用相同超时配置。每轮消息和执行各最多 100 条，使用数据库时间与 `FOR UPDATE SKIP LOCKED`，V36 为待处理记录增加局部索引。
+[恢复任务](../backend/src/main/java/com/readingagent/modules/readingagent/service/AgentTurnRecovery.java) 启动后默认 15 秒首次运行，之后每轮结束 60 秒再运行。V44 新回答按数据库时间持有 60 秒执行租约，由原实例默认每 2 秒续约并检查取消。只有旧回答和运行轨迹沿用过期阈值 `max(5 分钟, 2 × chat.stream.timeout-ms)`。每轮消息和执行各最多 100 条，使用 `FOR UPDATE SKIP LOCKED`。跨实例状态、取消和过期提交规则见 [Part 13](part13-reliability.md)。
 
 1. 只有能由请求指纹或关联的 READING_AGENT 执行识别的超时回答才被结算为 FAILED，包括事务已创建问答、尚未写 Trace 时进程退出的情况。
 2. 按用户、会话、请求匹配超时运行。已保存回答恢复为 COMPLETED；断开记录恢复为 CANCELLED；其他失败或已删除会话遗留的运行恢复为 FAILED。仍在等待中的回答由消息批次先处理。

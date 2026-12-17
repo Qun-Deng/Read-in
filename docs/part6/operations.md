@@ -34,7 +34,7 @@ ORDER BY r.id, e.id;
 - 正常的直接统计任务 DIRECT_STATS 明确跳过模型，记 ZERO_CALLS。缺少账本事件、轨迹或 usage 的其他情况不是零费用证据。按调用的 usageSource 区分 ACTUAL、ESTIMATED、UNKNOWN；只有存在定价和可用用量时才有估算金额，PRICED 也不是供应商发票。
 - 成功、失败、取消、预算拦截和熔断都可能留下事件。流中途失败保留已收到的供应商用量，缺失时仅在有部分文本时估算；首字前无用量则未知。已有输出后不拼接备用模型。检查 fallbackUsed，区分同轮不同尝试；BUDGET_BLOCKED 不是供应商调用。
 - 回答快照汇总成功的前台调用。按 run 查询含失败尝试和可能稍后入账的 TITLE、MEMORY 等后台事件；前后台分项有未知价格时可为 null，totalCostUsd 仅累加可用金额。按用户汇总也要结合 unknownUsageCalls 等计数。故障后不补记假用量。不记录正文来复算。
-- 默认 AI_RATE_LIMIT_ENABLED=true，每个实例按用户每分钟 20 次、最多 3 条并发流；多实例不共享计数。预算按已成功入账的调用查询，非原子预扣，UTC 日/月，BYOK 默认豁免；查询失败沿用零值回退并记录警告。并发、延迟入账、失败和未定价调用均可能令其低估。不要把 429 或预算配置当作跨实例硬限额。
+- 默认 AI_RATE_LIMIT_ENABLED=true，每个实例按用户每分钟 20 次、最多 3 条并发流。Part 13 起，所有实例同时启用 AI_RATE_LIMIT_SHARED 可以共享计数。AI_GATEWAY_BUDGET_ENABLED 开启时使用 PostgreSQL 原子预留、UTC 日/月及未知用量隔离，不再靠已成功记录决定放行。参见 [多实例与对账](../part13-reliability.md)。
 
 ## 实验与回退
 

@@ -185,13 +185,16 @@ embeds about one 500-character passage every two seconds, so a 100,000-character
 
 The chat gateway and embedding client record calls in `ai_usage_events`. Provider usage, estimates
 and unknown usage are distinct. A partial failed stream may have incurred costs. Check individual
-events as well as **个人设置 → AI 用量与预算** and reply footers. Per-user rate limiting is local to
-one instance; budget checks read successful ledger entries, not atomic reservations across instances.
+events as well as **个人设置 → AI 用量与预算** and reply footers. With budgets enabled, each provider
+attempt reserves capacity in PostgreSQL before dispatch. The budget view includes unresolved holds;
+the usage ledger reports observations, not those holds. See [Part 13: concurrency and recovery](docs/part13-reliability.md).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AI_GATEWAY_ROUTING_ENABLED` | `false` | Enable `taskKind:phase > phase > default` multi-provider routing and fallback chains |
 | `AI_GATEWAY_BUDGET_ENABLED` | `false` | Check per-run, daily and monthly limits (429; after stream opening this can be an SSE error) |
+| `AI_GATEWAY_PLATFORM_DAILY_TOKEN_LIMIT`, `AI_GATEWAY_PLATFORM_DAILY_COST_USD_LIMIT` | `0`, `0` | Optional shared daily pool for non-BYOK attempts; zero disables the respective limit |
+| `AI_RATE_LIMIT_SHARED` | `false` | PostgreSQL sliding window and concurrent stream leases instead of per-process counters |
 | `AI_GATEWAY_DAILY_TOKEN_LIMIT`, `AI_GATEWAY_DAILY_COST_USD_LIMIT` | `200000`, `2.00` | Per-user daily soft/hard budget limits |
 | `AI_GATEWAY_MONTHLY_COST_USD_LIMIT` | `20.00` | Per-user monthly USD cap |
 | `AI_GATEWAY_PER_RUN_TOKEN_LIMIT`, `AI_GATEWAY_PER_RUN_COST_USD_LIMIT` | `30000`, `0.25` | Single-run token and USD guardrails |
@@ -330,6 +333,8 @@ See [stream lifecycle and failure recovery](docs/agent-lifecycle.md).
 | GET | `/api/ai/usage/summary?days=30` | Authenticated AI Gateway usage, cost, TTFT, and breakdowns by phase, model, and task |
 | GET | `/api/ai/usage/runs/{runId}` | Per-run AI Gateway call breakdown (foreground and async `TITLE`/`MEMORY` attribution) |
 | GET | `/api/ai/budget` | Current user's daily/monthly spend vs configured budget limits and soft-degrade status |
+| GET | `/api/agent/requests/{requestId}` | Read the current user's leased Agent turn state on any node |
+| POST | `/api/agent/requests/{requestId}/cancel` | Idempotently request cancellation; a committed turn remains committed |
 | GET | `/api/ai/gateway/status` | Active routing/budget flags, configured providers, routes, and per-provider circuit breaker states |
 
 Responses use `{code, message, data}`. Registration returns no user data; login returns a token and public user fields.

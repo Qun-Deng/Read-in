@@ -1,0 +1,13 @@
+services:
+  backend:
+    environment: &shared
+      AI_RATE_LIMIT_SHARED: "true"
+      AI_GATEWAY_BUDGET_ENABLED: "true"
+      SPRING_AI_RETRY_MAX_ATTEMPTS: "1"
+  backend-b:
+    extends:
+      file: docker-compose.yml
+      service: backend
+    environment: *shared
+    ports: !override
+      - "127.0.0.1:${BACKEND_B_PORT:-8082}:8080"
