@@ -86,22 +86,22 @@ public class BudgetReservations {
         return tx.execute(status -> {
             // Lock order is global -> user. A waiting transaction takes a fresh snapshot after the lock.
             if (platform) lock("platform");
-            lock("reader:"+user);
-            OffsetDateTime now = db.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
+            OffsetDateTime now = db.queryForObject("""
+                    SELECT clock_timestamp() FROM pg_advisory_xact_lock(hashtextextended(?,13001))
+                    """,OffsetDateTime.class,"reader:"+user);
             var day = now.withOffsetSameInstant(java.time.ZoneOffset.UTC).toLocalDate().atStartOfDay().atOffset(java.time.ZoneOffset.UTC);
             if (platform) check(spend("NOT byok AND created_at>=?", day),tokens,usd,
                     limits.getPlatformDailyTokenLimit(),limits.getPlatformDailyCostUsdLimit(),"平台今日");
-            String reader = "user_id IS NOT DISTINCT FROM ? AND (NOT byok OR ?) ";
-            if (ctx.runId()!=null) check(spend(reader+"AND run_id=?",user,!limits.isByokExempt(),ctx.runId()),
+            var totals=readerTotals(user,ctx.runId(),day);
+            if (ctx.runId()!=null) check(totals.run(),
                     tokens,usd,limits.getPerRunTokenLimit(),limits.getPerRunCostUsdLimit(),"本轮");
-            var daily = spend(reader+"AND created_at>=?",user,!limits.isByokExempt(),day);
+            var daily = totals.day();
             check(daily,tokens,usd,limits.getDailyTokenLimit(),limits.getDailyCostUsdLimit(),"今日");
             if (limits.isSoftDegradeBackground() && ctx.phase().isBackground()
                     && AiBudgetGuard.isAboveSoftThreshold(daily,limits)) {
                 throw new BusinessException(429,"接近每日预算上限，暂停后台任务");
             }
-            if (positive(limits.getMonthlyCostUsdLimit())) check(spend(reader+"AND created_at>=?",
-                    user,!limits.isByokExempt(),day.withDayOfMonth(1)),tokens,usd,0,limits.getMonthlyCostUsdLimit(),"本月");
+            if (positive(limits.getMonthlyCostUsdLimit())) check(totals.month(),tokens,usd,0,limits.getMonthlyCostUsdLimit(),"本月");
             UUID id = UUID.randomUUID();
             db.update("""
                     INSERT INTO ai_budget_reservations(call_id,user_id,run_id,request_id,model,byok,phase,
@@ -110,6 +110,31 @@ public class BudgetReservations {
                     """,id,user,ctx.runId(),ctx.requestId(),model,byok,ctx.phase().name(),tokens,usd,now);
             return id;
         });
+    }
+
+    private record Totals(SpendTotals run,SpendTotals day,SpendTotals month) {}
+
+    // This query must follow (not share a statement snapshot with) lock acquisition.
+    // Runs can cross UTC midnight or month end; include the whole run in that case.
+    private Totals readerTotals(Long user,Long run,OffsetDateTime day) {
+        String owner=user==null ? "user_id IS NULL" : "user_id=?";
+        var month=day.withDayOfMonth(1);
+        var from=positive(limits.getMonthlyCostUsdLimit()) ? month : day;
+        var args=new java.util.ArrayList<Object>();
+        java.util.Collections.addAll(args,run,run,day,day,month);
+        if (user!=null) args.add(user);
+        java.util.Collections.addAll(args,!limits.isByokExempt(),from,run);
+        return db.queryForObject("""
+                SELECT coalesce(sum(tokens) FILTER (WHERE run_id=?),0),
+                       coalesce(sum(usd) FILTER (WHERE run_id=?),0),
+                       coalesce(sum(tokens) FILTER (WHERE created_at>=?),0),
+                       coalesce(sum(usd) FILTER (WHERE created_at>=?),0),
+                       coalesce(sum(usd) FILTER (WHERE created_at>=?),0)
+                FROM ai_budget_spend
+                WHERE %s AND (NOT byok OR ?) AND (created_at>=? OR run_id=?)
+                """.formatted(owner),(rs,i)->new Totals(new SpendTotals(rs.getLong(1),rs.getBigDecimal(2)),
+                        new SpendTotals(rs.getLong(3),rs.getBigDecimal(4)),new SpendTotals(0,rs.getBigDecimal(5))),
+                args.toArray());
     }
 
     private void lock(String key) {

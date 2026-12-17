@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** All SQL, including the forced plan comparison, runs on the disposable fixture. */
 record RetrievalBench(JdbcTemplate db,BookChunkMapper mapper,ObjectMapper json) {
-    private static final String DISTANCE="embedding <=> cast(? as vector)";
+    private static final String DISTANCE="embedding <=> (SELECT cast(? as vector))";
 
     void run(ObjectNode report) throws Exception {
         try (var connection=Objects.requireNonNull(db.getDataSource()).getConnection()) {
@@ -53,9 +53,12 @@ record RetrievalBench(JdbcTemplate db,BookChunkMapper mapper,ObjectMapper json) 
                     long start=System.nanoTime();
                     var gold=local.queryForList(precise,Long.class,args);
                     double ms=millis(start);
+                    // Diagnostic only: make PostgreSQL prefer the existing HNSW index.
+                    local.execute("SET enable_sort=off");
                     start=System.nanoTime();
                     var hits=local.queryForList(approximate,Long.class,args);
                     double annMs=millis(start);
+                    local.execute("RESET enable_sort");
                     start=System.nanoTime();
                     var text=mapper.retrievePgroongaLexical(user,book,"港口","港口",5,n/2);
                     double lexMs=millis(start);
@@ -80,8 +83,10 @@ record RetrievalBench(JdbcTemplate db,BookChunkMapper mapper,ObjectMapper json) 
                 item.set("lexicalMs",json.valueToTree(times(lexical)));
                 item.set("hybridMs",json.valueToTree(times(hybrid)));
                 for(var pair:Map.of("exact",precise,"ann",approximate).entrySet()) {
+                    if (pair.getKey().equals("ann")) local.execute("SET enable_sort=off");
                     String plan=local.queryForObject("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+pair.getValue(),
                             String.class,user,book,n/2,queries.getLast());
+                    local.execute("RESET enable_sort");
                     var root=json.readTree(plan).get(0).path("Plan");
                     item.putObject(pair.getKey()+"Plan").put("hnsw",plan.contains("idx_book_chunks_embedding_hnsw"))
                             .put("sharedHits",root.path("Shared Hit Blocks").asLong())

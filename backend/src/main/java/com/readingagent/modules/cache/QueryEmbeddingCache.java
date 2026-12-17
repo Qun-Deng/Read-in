@@ -9,6 +9,12 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import com.readingagent.common.security.UserContext;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,6 +38,8 @@ public class QueryEmbeddingCache {
 
     private final Cache<CacheKey, String> cache;
     private final Cache<String, Boolean> unavailableModels;
+    private record Flight(Long reader,CacheKey key) {}
+    private final ConcurrentHashMap<Flight,CompletableFuture<String>> inFlight=new ConcurrentHashMap<>();
 
     public QueryEmbeddingCache() {
         this(2000L, 30L);
@@ -64,17 +72,7 @@ public class QueryEmbeddingCache {
         if (trimmed.isEmpty()) {
             throw new IllegalArgumentException("Query must not be blank");
         }
-        String modelName = client.modelName() == null ? "" : client.modelName();
-        String instruction = client.queryInstruction() == null ? "" : client.queryInstruction();
-        CacheKey key = new CacheKey(modelName + "|" + instruction, normalize(trimmed));
-        String cached = cache.getIfPresent(key);
-        if (cached != null) {
-            return cached;
-        }
-        List<float[]> vectors = client.embed(List.of(EmbeddingClient.queryText(client, trimmed)));
-        String vectorJson = formatAndValidate(vectors);
-        cache.put(key, vectorJson);
-        return vectorJson;
+        return embedQueries(client,List.of(trimmed)).getFirst();
     }
 
     /** One provider request for all distinct cache misses, in input order. */
@@ -82,25 +80,64 @@ public class QueryEmbeddingCache {
         if (queries.isEmpty() || queries.size() > 6) throw new IllegalArgumentException("Invalid query count");
         String namespace = java.util.Objects.toString(client.modelName(),"") + "|"
                 + java.util.Objects.toString(client.queryInstruction(),"");
-        var missing = new java.util.LinkedHashMap<CacheKey,String>();
-        var found = new java.util.HashMap<CacheKey,String>();
-        var keys = new java.util.ArrayList<CacheKey>();
+        var keys = new ArrayList<CacheKey>();
+        var distinct=new LinkedHashMap<CacheKey,String>();
         for (String query : queries) {
             if (query == null || query.isBlank()) throw new IllegalArgumentException("Empty query");
             var key = new CacheKey(namespace, normalize(query));
             keys.add(key);
-            String cached = cache.getIfPresent(key);
-            if (cached == null) missing.putIfAbsent(key,EmbeddingClient.queryText(client,query.trim()));
-            else found.put(key,cached);
+            distinct.putIfAbsent(key,query.trim());
         }
-        if (!missing.isEmpty()) {
-            var vectors = client.embed(List.copyOf(missing.values()));
-            if (vectors.size()!=missing.size()) throw new IllegalStateException("Embedding count mismatch");
-            int i=0;
-            for (var key : missing.keySet()) found.put(key,formatAndValidate(List.of(vectors.get(i++))));
-            missing.keySet().forEach(key -> cache.put(key,found.get(key)));
+        Long reader=UserContext.getUserId();
+        var pending=new LinkedHashMap<CacheKey,CompletableFuture<String>>();
+        var owned=new LinkedHashMap<Flight,CompletableFuture<String>>();
+        try {
+            for (var key:distinct.keySet()) {
+                String cached=cache.getIfPresent(key);
+                if (cached!=null) {
+                    pending.put(key,CompletableFuture.completedFuture(cached));
+                    continue;
+                }
+                var flight=new Flight(reader,key);
+                var created=new CompletableFuture<String>();
+                var existing=inFlight.putIfAbsent(flight,created);
+                pending.put(key,existing==null?created:existing);
+                if (existing==null) owned.put(flight,created);
+            }
+            // Finish every key we own before joining any other batch, even if two
+            // concurrent batches requested the same keys in opposite order.
+            var missing=new ArrayList<CacheKey>();
+            owned.forEach((flight,future)->{
+                String cached=cache.asMap().get(flight.key());
+                if (cached==null) missing.add(flight.key());
+                else future.complete(cached);
+            });
+            if (!missing.isEmpty()) {
+                var vectors=client.embed(missing.stream().map(k->EmbeddingClient.queryText(client,distinct.get(k))).toList());
+                if (vectors==null || vectors.size()!=missing.size()) throw new IllegalStateException("Embedding count mismatch");
+                var validated=vectors.stream().map(v->formatAndValidate(java.util.Collections.singletonList(v))).toList();
+                for (int i=0;i<missing.size();i++) {
+                    cache.put(missing.get(i),validated.get(i));
+                    pending.get(missing.get(i)).complete(validated.get(i));
+                }
+            }
+        } catch (RuntimeException | Error failure) {
+            owned.values().forEach(f->f.completeExceptionally(failure));
+            throw failure;
+        } finally {
+            owned.forEach(inFlight::remove);
         }
-        return keys.stream().map(found::get).toList();
+        try {
+            var result=new ArrayList<String>();
+            for (var key:keys) result.add(pending.get(key).get());
+            return List.copyOf(result);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new java.util.concurrent.CancellationException("Embedding wait interrupted");
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof RuntimeException cause) throw cause;
+            throw new IllegalStateException("Embedding batch failed",failed.getCause());
+        }
     }
 
     /**

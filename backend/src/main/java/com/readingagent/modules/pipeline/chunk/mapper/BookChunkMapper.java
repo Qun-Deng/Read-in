@@ -97,7 +97,7 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
                        c.chunk_index, c.content, c.anchor_json AS anchorJson,
                        CASE WHEN strpos(lower(c.content), lower(#{query})) > 0 THEN 1 ELSE 0 END AS literal_hit,
                        word_similarity(lower(#{query}), lower(c.content)) AS trgm_score,
-                       c.embedding &lt;=> CAST(#{embedding} AS vector) AS distance
+                       c.embedding &lt;=> (SELECT CAST(#{embedding} AS vector)) AS distance
                 FROM book_chunks c
                 JOIN books b ON b.id = c.book_id AND b.user_id = c.user_id
                 JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
@@ -180,7 +180,7 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
                 SELECT c.id, c.chunk_index, c.anchor_json ->> 'spineIndex' AS spine_index,
                        CASE WHEN strpos(lower(c.content), lower(#{query})) > 0 THEN 1 ELSE 0 END AS literal_hit,
                        word_similarity(lower(#{query}), lower(c.content)) AS trgm_score,
-                       c.embedding &lt;=> CAST(#{embedding} AS vector) AS distance
+                       c.embedding &lt;=> (SELECT CAST(#{embedding} AS vector)) AS distance
                 FROM book_chunks c
                 JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
                 WHERE c.user_id = #{userId} AND c.book_id = #{bookId}
@@ -247,9 +247,9 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
             <script>
             WITH vec_hits AS (
                 SELECT c.id, c.chunk_index, c.anchor_json ->> 'spineIndex' AS spine_index,
-                       c.embedding &lt;=&gt; CAST(#{embedding} AS vector) AS distance,
+                       c.embedding &lt;=&gt; (SELECT CAST(#{embedding} AS vector)) AS distance,
                        row_number() OVER (
-                           ORDER BY c.embedding &lt;=&gt; CAST(#{embedding} AS vector) ASC, c.chunk_index ASC
+                           ORDER BY c.embedding &lt;=&gt; (SELECT CAST(#{embedding} AS vector)) ASC, c.chunk_index ASC
                        ) AS vec_rank
                 FROM book_chunks c
                 JOIN parse_jobs j ON j.book_id = c.book_id AND j.user_id = c.user_id
@@ -461,9 +461,9 @@ public interface BookChunkMapper extends BaseMapper<BookChunk> {
             WITH vec_hits AS (
                 SELECT c.id AS chunkId, c.book_id AS bookId, b.title AS bookTitle,
                        c.chunk_index, c.content, c.anchor_json AS anchorJson,
-                       c.embedding &lt;=&gt; CAST(#{embedding} AS vector) AS distance,
+                       c.embedding &lt;=&gt; (SELECT CAST(#{embedding} AS vector)) AS distance,
                        row_number() OVER (
-                           ORDER BY c.embedding &lt;=&gt; CAST(#{embedding} AS vector) ASC, c.book_id ASC, c.chunk_index ASC
+                           ORDER BY c.embedding &lt;=&gt; (SELECT CAST(#{embedding} AS vector)) ASC, c.book_id ASC, c.chunk_index ASC
                        ) AS vec_rank
                 FROM book_chunks c
                 JOIN books b ON b.id = c.book_id AND b.user_id = c.user_id

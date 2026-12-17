@@ -112,6 +112,21 @@ class BudgetReservationsIntegrationTest {
         assertThat(b.used(user,Instant.EPOCH).totalTokens()).isEqualTo(42);
     }
 
+    @Test void monthAndRunStillIncludeEarlierDatesAfterCombinedAggregation() {
+        var limit=props.getBudget();
+        limit.setDailyTokenLimit(5000);
+        limit.setPerRunTokenLimit(100);
+        var run=ctx.withRun(7L,2L,UUID.randomUUID());
+        var id=a.reserve(user,run,"deepseek-flash",false,60,40);
+        db.update("UPDATE ai_budget_reservations SET created_at=now()-interval '35 days' WHERE call_id=?",id);
+        assertThatThrownBy(()->b.reserve(user,run,"deepseek-flash",false,1,0))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("本轮");
+        limit.setMonthlyCostUsdLimit(new BigDecimal("0.00001400"));
+        a.reserve(user,ctx,"deepseek-flash",false,100,0);
+        assertThatThrownBy(()->b.reserve(user,ctx,"deepseek-flash",false,1,0))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("本月");
+    }
+
     @Test void currencyBudgetCoversOtherReadersAndRejectsUnknownPrices() {
         props.getBudget().setPlatformDailyCostUsdLimit(new BigDecimal("0.00001400"));
         a.reserve(user,ctx,"deepseek-flash",false,100,0);
