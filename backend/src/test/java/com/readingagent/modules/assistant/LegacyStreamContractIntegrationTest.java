@@ -70,6 +70,7 @@ class LegacyStreamContractIntegrationTest {
     @MockitoBean AssistantSkill skill;
     @MockitoBean AssistantAnswerGenerator generator;
     @MockitoBean AssistantSessionTitleGenerator titles;
+    @MockitoBean com.readingagent.modules.pipeline.embedding.EmbeddingClient embeddings;
 
     private final UUID id = UUID.randomUUID();
     private long user;

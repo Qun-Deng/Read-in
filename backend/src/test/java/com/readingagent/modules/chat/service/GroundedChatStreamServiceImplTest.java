@@ -181,6 +181,18 @@ class GroundedChatStreamServiceImplTest {
     }
 
     @Test
+    void permitIsReleasedOnceEvenWhenCompletionAndDisconnectBothArrive() {
+        var released=new java.util.concurrent.atomic.AtomicInteger();
+        when(contextBuilder.build(10L,"question",10,null)).thenReturn(packet(citation));
+        when(answerGenerator.stream(packet(citation))).thenReturn(Flux.error(new java.util.concurrent.TimeoutException()));
+        service.start(5L,10L,request,released::incrementAndGet);
+        emitter.disconnect();
+        emitter.disconnect();
+        assertThat(released.get()).isOne();
+        verify(chatSessions).failTurn(eq(20L),eq(request.requestId()),eq("Language model request timed out"));
+    }
+
+    @Test
     void clientDisconnectCancelsTheModelSubscription() {
         AtomicBoolean cancelled = new AtomicBoolean();
         when(contextBuilder.build(10L, "question", 10, null)).thenReturn(packet(citation));

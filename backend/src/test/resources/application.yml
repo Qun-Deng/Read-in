@@ -69,6 +69,11 @@ chat:
 
 # Exercise recovery explicitly in integration tests, not from cached contexts after
 # their per-class Testcontainers database has stopped.
+ai:
+  gateway:
+    budget:
+      sweep-ms: 86400000
+
 readingagent:
   recovery:
     initial-delay-ms: 86400000
