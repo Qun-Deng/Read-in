@@ -1,0 +1,435 @@
+{
+  "baseline": {
+    "sse": [
+      {
+        "vus": 10,
+        "duplicate": false,
+        "requests": 30,
+        "done": 30,
+        "conflicts": 0,
+        "invalid": 0,
+        "durationMs": 1303.196502,
+        "completedPerSecond": 23.020319617156247,
+        "httpMs": {
+          "p(95)": 556.4738122,
+          "p(99)": 584.97094746,
+          "max": 596.407685,
+          "med": 366.61334550000004
+        },
+        "peakPool": 9,
+        "peakWaiting": 0,
+        "peakHeapMiB": 185,
+        "jvmCpuMs": 4765,
+        "modelCalls": 30,
+        "pending": 0,
+        "livePermits": 0,
+        "unsettled": 0
+      },
+      {
+        "vus": 50,
+        "duplicate": false,
+        "requests": 150,
+        "done": 150,
+        "conflicts": 0,
+        "invalid": 0,
+        "durationMs": 1781.641738,
+        "completedPerSecond": 84.19201054886827,
+        "httpMs": {
+          "med": 522.6859625,
+          "p(95)": 745.67162105,
+          "p(99)": 816.0131156699996,
+          "max": 841.457276
+        },
+        "peakPool": 12,
+        "peakWaiting": 38,
+        "peakHeapMiB": 249,
+        "jvmCpuMs": 13281,
+        "modelCalls": 150,
+        "pending": 0,
+        "livePermits": 0,
+        "unsettled": 0
+      },
+      {
+        "vus": 100,
+        "duplicate": false,
+        "requests": 300,
+        "done": 300,
+        "conflicts": 0,
+        "invalid": 0,
+        "durationMs": 3561.880845,
+        "completedPerSecond": 84.22516447205858,
+        "httpMs": {
+          "med": 983.5531695,
+          "p(95)": 1619.8785213000006,
+          "p(99)": 1942.213315929999,
+          "max": 2338.806518
+        },
+        "peakPool": 12,
+        "peakWaiting": 89,
+        "peakHeapMiB": 246,
+        "jvmCpuMs": 23500,
+        "modelCalls": 300,
+        "pending": 0,
+        "livePermits": 0,
+        "unsettled": 0
+      },
+      {
+        "vus": 200,
+        "duplicate": false,
+        "requests": 600,
+        "done": 600,
+        "conflicts": 0,
+        "invalid": 0,
+        "durationMs": 5648.664937,
+        "completedPerSecond": 106.21978940012318,
+        "httpMs": {
+          "p(99)": 3011.792785409999,
+          "max": 3288.811241,
+          "med": 1616.7739084999998,
+          "p(95)": 2686.65622815
+        },
+        "peakPool": 12,
+        "peakWaiting": 188,
+        "peakHeapMiB": 270,
+        "jvmCpuMs": 34843,
+        "modelCalls": 600,
+        "pending": 0,
+        "livePermits": 0,
+        "unsettled": 0
+      }
+    ],
+    "idempotency": {
+      "vus": 50,
+      "duplicate": true,
+      "requests": 50,
+      "done": 1,
+      "conflicts": 49,
+      "invalid": 0,
+      "durationMs": 569.061089,
+      "completedPerSecond": 1.7572805790627515,
+      "httpMs": {
+        "med": 279.5463365,
+        "p(95)": 303.09277979999996,
+        "p(99)": 438.6175676599995,
+        "max": 560.028183
+      },
+      "peakPool": 12,
+      "peakWaiting": 38,
+      "peakHeapMiB": 264,
+      "jvmCpuMs": 1437,
+      "modelCalls": 1,
+      "pending": 0,
+      "livePermits": 0,
+      "unsettled": 0
+    },
+    "contention": {
+      "requests": 100,
+      "admitted": 20,
+      "coldLoads": 100,
+      "elapsedMs": 924
+    },
+    "recovery": {
+      "rows": 80,
+      "elapsedMs": 14,
+      "remaining": 0
+    },
+    "pipeline": {
+      "books": 24,
+      "peakQueued": 23,
+      "elapsedMs": 3059,
+      "chunks": 336
+    },
+    "retrieval": [
+      {
+        "bookRows": 1000,
+        "visible": 500,
+        "queries": 20,
+        "annRecall": 1,
+        "annReturned": 100,
+        "exactMs": [
+          96.6326,
+          118.3572
+        ],
+        "annMs": [
+          92.1601,
+          123.5261
+        ],
+        "lexicalMs": [
+          7.0102,
+          13.0416
+        ],
+        "hybridMs": [
+          196.4565,
+          247.2372
+        ],
+        "annPlan": {
+          "hnsw": false,
+          "sharedHits": 1621,
+          "sharedReads": 0
+        },
+        "exactPlan": {
+          "hnsw": false,
+          "sharedHits": 1621,
+          "sharedReads": 0
+        }
+      },
+      {
+        "bookRows": 10000,
+        "visible": 5000,
+        "queries": 20,
+        "annRecall": 1,
+        "annReturned": 100,
+        "exactMs": [
+          1046.0547,
+          1168.5499
+        ],
+        "annMs": [
+          1058.8692,
+          1181.3456
+        ],
+        "lexicalMs": [
+          78.9711,
+          96.1448
+        ],
+        "hybridMs": [
+          2194.4543,
+          2588.9591
+        ],
+        "annPlan": {
+          "hnsw": false,
+          "sharedHits": 16146,
+          "sharedReads": 0
+        },
+        "exactPlan": {
+          "hnsw": false,
+          "sharedHits": 16146,
+          "sharedReads": 0
+        }
+      }
+    ]
+  },
+  "optimized": {
+    "sse": [
+      {
+        "vus": 10,
+        "duplicate": false,
+        "requests": 30,
+        "done": 30,
+        "conflicts": 0,
+        "invalid": 0,
+        "durationMs": 1230.004096,
+        "completedPerSecond": 24.39016268121436,
+        "httpMs": {
+          "med": 346.6279435,
+          "p(95)": 492.8506383999999,
+          "p(99)": 514.01925222,
+          "max": 519.225095
+        },
+        "peakPool": 10,
+        "peakWaiting": 0,
+        "peakHeapMiB": 243,
+        "jvmCpuMs": 4281,
+        "modelCalls": 30,
+        "pending": 0,
+        "livePermits": 0,
+        "unsettled": 0
+      },
+      {
+        "vus": 50,
+        "duplicate": false,
+        "requests": 150,
+        "done": 150,
+        "conflicts": 0,
+        "invalid": 0,
+        "durationMs": 1870.283049,
+        "completedPerSecond": 80.2017641555388,
+        "httpMs": {
+          "p(99)": 857.85446573,
+          "max": 860.421487,
+          "med": 554.5117359999999,
+          "p(95)": 812.1639951
+        },
+        "peakPool": 12,
+        "peakWaiting": 38,
+        "peakHeapMiB": 255,
+        "jvmCpuMs": 13890,
+        "modelCalls": 150,
+        "pending": 0,
+        "livePermits": 0,
+        "unsettled": 0
+      },
+      {
+        "vus": 100,
+        "duplicate": false,
+        "requests": 300,
+        "done": 300,
+        "conflicts": 0,
+        "invalid": 0,
+        "durationMs": 3104.404985,
+        "completedPerSecond": 96.63687613231944,
+        "httpMs": {
+          "p(95)": 1498.3202709000002,
+          "p(99)": 1674.42533661,
+          "max": 1877.543278,
+          "med": 865.314321
+        },
+        "peakPool": 12,
+        "peakWaiting": 88,
+        "peakHeapMiB": 258,
+        "jvmCpuMs": 23296,
+        "modelCalls": 300,
+        "pending": 0,
+        "livePermits": 0,
+        "unsettled": 0
+      },
+      {
+        "vus": 200,
+        "duplicate": false,
+        "requests": 600,
+        "done": 600,
+        "conflicts": 0,
+        "invalid": 0,
+        "durationMs": 5628.258169,
+        "completedPerSecond": 106.60491789533616,
+        "httpMs": {
+          "max": 4008.996461,
+          "med": 1560.1963329999999,
+          "p(95)": 2958.595268349999,
+          "p(99)": 3596.9084812499996
+        },
+        "peakPool": 12,
+        "peakWaiting": 188,
+        "peakHeapMiB": 264,
+        "jvmCpuMs": 35578,
+        "modelCalls": 600,
+        "pending": 0,
+        "livePermits": 0,
+        "unsettled": 0
+      }
+    ],
+    "idempotency": {
+      "vus": 50,
+      "duplicate": true,
+      "requests": 50,
+      "done": 1,
+      "conflicts": 49,
+      "invalid": 0,
+      "durationMs": 587.912957,
+      "completedPerSecond": 1.7009320650165565,
+      "httpMs": {
+        "p(99)": 449.13214327999947,
+        "max": 578.184388,
+        "med": 285.85010850000003,
+        "p(95)": 312.56659564999995
+      },
+      "peakPool": 12,
+      "peakWaiting": 38,
+      "peakHeapMiB": 204,
+      "jvmCpuMs": 1078,
+      "modelCalls": 1,
+      "pending": 0,
+      "livePermits": 0,
+      "unsettled": 0
+    },
+    "contention": {
+      "requests": 100,
+      "admitted": 20,
+      "coldLoads": 1,
+      "elapsedMs": 871
+    },
+    "recovery": {
+      "rows": 80,
+      "elapsedMs": 14,
+      "remaining": 0
+    },
+    "pipeline": {
+      "books": 24,
+      "peakQueued": 23,
+      "elapsedMs": 2859,
+      "chunks": 336
+    },
+    "retrieval": [
+      {
+        "bookRows": 1000,
+        "visible": 500,
+        "queries": 20,
+        "annRecall": 0.97,
+        "annReturned": 100,
+        "exactMs": [
+          5.4892,
+          6.8842
+        ],
+        "annMs": [
+          4.594,
+          5.1632
+        ],
+        "lexicalMs": [
+          6.4583,
+          7.9455
+        ],
+        "hybridMs": [
+          14.5989,
+          20.1789
+        ],
+        "exactPlan": {
+          "hnsw": false,
+          "sharedHits": 1621,
+          "sharedReads": 0
+        },
+        "annPlan": {
+          "hnsw": true,
+          "sharedHits": 1035,
+          "sharedReads": 0
+        }
+      },
+      {
+        "bookRows": 10000,
+        "visible": 5000,
+        "queries": 20,
+        "annRecall": 0.72,
+        "annReturned": 100,
+        "exactMs": [
+          35.027,
+          44.5054
+        ],
+        "annMs": [
+          7.8062,
+          10.0495
+        ],
+        "lexicalMs": [
+          73.6335,
+          97.2985
+        ],
+        "hybridMs": [
+          148.0097,
+          188.6417
+        ],
+        "exactPlan": {
+          "hnsw": false,
+          "sharedHits": 16146,
+          "sharedReads": 0
+        },
+        "annPlan": {
+          "hnsw": true,
+          "sharedHits": 2354,
+          "sharedReads": 2
+        }
+      }
+    ]
+  },
+  "paired": {
+    "rows": 2000,
+    "dimension": 1536,
+    "matchedTop5": 20,
+    "original": {
+      "p50": 441.822,
+      "p95": 483.303,
+      "initPlans": 0
+    },
+    "revised": {
+      "p50": 12.017,
+      "p95": 16.822,
+      "initPlans": 20
+    }
+  }
+}

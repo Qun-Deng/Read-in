@@ -52,11 +52,12 @@ tiered model routing and budget enforcement are experiments, **off by default**.
 
 The optional `mcp-websearch` sidecar runs [Open WebSearch](https://github.com/Aas-ee/open-web-search) in HTTP
 mode. In the `full` profile the backend reaches it at `http://mcp-websearch:3000`; on the host it is exposed at
-`http://127.0.0.1:3010`. Override `MCP_WEBSEARCH_URL` / `MCP_WEBSEARCH_ENDPOINT` for another deployment.
+`http://127.0.0.1:3010`. The host allowlist is loopback or `mcp-websearch`; endpoints are relative paths.
 
 Web tools are bound only when the reader enables **联网查背景** (`allowExternalKnowledge=true`). The agent never
 uses web search as a substitute for book evidence; web results are reported as online sources in the answer basis.
-An optional Tavily key (`TAVILY_API_KEY`) enables the companion Tavily tool. Missing sidecars or keys degrade
+An optional Tavily key (`TAVILY_API_KEY`) enables the companion Tavily tool using a bearer header at
+`https://mcp.tavily.com`, with redirects disabled. Missing sidecars or keys degrade
 cleanly and never block application startup.
 
 ## Requirements
@@ -151,9 +152,11 @@ Set matching environment variables in the shell that starts Compose and Spring B
 An authenticated reader can override the server chat model in **个人设置 → AI 模型**
 with a personal DeepSeek API key. Chat uses the official DeepSeek endpoint; embeddings
 continue using the server's embedding configuration. Removing the key restores system chat.
-Keys are encrypted at rest using a key derived from the backend JWT secret: keep that secret
-stable and backed up. Use HTTPS outside localhost. Changing the secret requires re-entering
-stored keys. Saving a key does not make a billable test call.
+New personal keys require `BYOK_ENCRYPTION_KEY`, an independently generated, Base64-encoded
+32-byte key, **not** `JWT_SECRET`. Without it system chat still works, but new personal keys cannot
+be stored. V2 ciphertext is bound to the user ID. Before changing JWT secrets on an old installation,
+follow the [migration and rotation procedure](docs/part14-performance-security.md). Use HTTPS outside
+localhost. Saving a key does not make a billable test call.
 
 Chat and embeddings use OpenAI-compatible APIs and can come from different providers.
 
@@ -463,6 +466,9 @@ relations, and ignored ones as removed relations; the old `/api/echoes` endpoint
 `cross_book_echoes` is kept read-only for now.
 
 ## Tests
+
+See [isolated k6 and PostgreSQL measurements](eval/results/part14-load-v1.md) for the deterministic
+stream, queue, cache and filtered vector benchmarks. They do not use paid model traffic.
 
 Retrieval quality is measured separately from the test suite; see [`eval/README.md`](eval/README.md).
 Set `RETRIEVAL_PASSAGE_BIGRAMS=true` to expand long Chinese passage queries on PGroonga **only
