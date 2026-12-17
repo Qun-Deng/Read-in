@@ -58,6 +58,19 @@ public class ReadingAgentStreamService {
     private final Optional<AiUsageLedger> usageLedger;
     private final Executor executor;
     private final long timeoutMs;
+    private final java.util.concurrent.ConcurrentMap<Long,AgentSseStream> active =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelayString="${readingagent.heartbeat-ms:2000}",scheduler="leaseScheduler")
+    public void heartbeat() {
+        var snapshot = Map.copyOf(active);
+        if (snapshot.isEmpty()) return;
+        var renewed = store.renew(snapshot.keySet().toArray(Long[]::new));
+        snapshot.forEach((id,stream)->{
+            if (stream.cancelled()) active.remove(id,stream);
+            else if (!renewed.contains(id)) stream.cancelRemotely();
+        });
+    }
 
     public ReadingAgentStreamService(
             AgentConversationStore store,
@@ -92,13 +105,19 @@ public class ReadingAgentStreamService {
 
     public SseEmitter start(long userId, ReadingAgentRequest request, ZoneId zone, Runnable onFinished) {
         SseEmitter emitter = new SseEmitter(timeoutMs);
-        var stream = new AgentSseStream(emitter, "Reading agent", request.requestId(), request.sessionId(), onFinished);
+        var answerId = new AtomicReference<Long>();
+        var stream = new AgentSseStream(emitter, "Reading agent", request.requestId(), request.sessionId(), ()->{
+            Long id=answerId.get();
+            if (id!=null) active.remove(id);
+            if (onFinished!=null) onFinished.run();
+        });
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
-        executor.execute(() -> UserContext.runAs(userId, () -> run(userId, request, zone, stream, deadline)));
+        executor.execute(() -> UserContext.runAs(userId, () -> run(userId, request, zone, stream, deadline, answerId)));
         return emitter;
     }
 
-    private void run(long userId, ReadingAgentRequest request, ZoneId zone, AgentSseStream stream, long deadline) {
+    private void run(long userId, ReadingAgentRequest request, ZoneId zone, AgentSseStream stream, long deadline,
+                     AtomicReference<Long> answerId) {
         if (stream.cancelled()) return;
         ResolvedScope scope;
         AgentConversationStore.Turn turn;
@@ -140,6 +159,9 @@ public class ReadingAgentStreamService {
         stream.onAbort(error -> {
             if (stream.claimTurn()) failTurn(userId, turn, scope, runId, runStart, current.get(), error);
         });
+        answerId.set(turn.answerId());
+        active.put(turn.answerId(),stream);
+        if (stream.cancelled()) active.remove(turn.answerId(),stream);
         AiCallContext.runWith(runContext, () -> {
             try {
                 if (stream.cancelled()) return;

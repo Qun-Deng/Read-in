@@ -24,6 +24,8 @@ public class PlanReplanScheduler {
     private final PlanReplanService replans;
     private final int batchSize;
     private long lastUserId;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.readingagent.common.scheduling.ClusterTasks cluster;
 
     public PlanReplanScheduler(
             ReadingPlanStore store,
@@ -41,6 +43,11 @@ public class PlanReplanScheduler {
             fixedDelayString = "${plan.replan.schedule.interval-ms:3600000}",
             initialDelayString = "${plan.replan.schedule.initial-delay-ms:60000}")
     public void evaluateActivePlans() {
+        if (cluster==null) evaluateBatch();
+        else cluster.exclusive("reading-plan",this::evaluateBatch);
+    }
+
+    private void evaluateBatch() {
         for (Long userId : nextBatch()) {
             try {
                 UserContext.setUserId(userId);

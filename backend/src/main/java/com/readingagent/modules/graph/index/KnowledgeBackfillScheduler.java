@@ -8,6 +8,8 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "graph.backfill.enabled", havingValue = "true", matchIfMissing = true)
 public class KnowledgeBackfillScheduler {
     private final KnowledgeBackfill backfill;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.readingagent.common.scheduling.ClusterTasks cluster;
 
     public KnowledgeBackfillScheduler(KnowledgeBackfill backfill) {
         this.backfill = backfill;
@@ -16,6 +18,6 @@ public class KnowledgeBackfillScheduler {
     @Scheduled(initialDelayString = "${graph.backfill.interval-ms:300000}",
             fixedDelayString = "${graph.backfill.interval-ms:300000}")
     public void run() {
-        backfill.runOnce();
+        cluster.exclusive("knowledge-backfill",backfill::runOnce);
     }
 }

@@ -19,6 +19,8 @@ spring:
     virtual-host: ${RABBITMQ_VHOST:/}
     publisher-confirm-type: correlated
     publisher-returns: true
+    template:
+      mandatory: true
     listener:
       simple:
         acknowledge-mode: auto
@@ -232,6 +234,7 @@ ai:
     base-url: ${AI_DEEPSEEK_BASE_URL:https://api.deepseek.com}
   rate-limit:
     enabled: ${AI_RATE_LIMIT_ENABLED:true}
+    shared: ${AI_RATE_LIMIT_SHARED:false}
     max-requests-per-minute: ${AI_RATE_LIMIT_MAX_PER_MINUTE:20}
     max-concurrent-streams: ${AI_RATE_LIMIT_MAX_CONCURRENT_STREAMS:3}
   gateway:

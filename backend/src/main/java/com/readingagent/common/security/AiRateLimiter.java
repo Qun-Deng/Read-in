@@ -37,6 +37,8 @@ public class AiRateLimiter {
     private final int maxRequestsPerMinute;
     private final int maxConcurrentStreams;
     private final Clock clock;
+    @Autowired(required=false)
+    private SharedAdmission shared;
 
     @Autowired
     public AiRateLimiter(
@@ -57,6 +59,10 @@ public class AiRateLimiter {
         if (!enabled || userId == null) {
             return;
         }
+        if (shared!=null) {
+            shared.admit(userId,maxRequestsPerMinute,maxConcurrentStreams,false);
+            return;
+        }
         long now = clock.millis();
         UserBucket bucket = buckets.computeIfAbsent(userId, ignored -> new UserBucket());
         synchronized (bucket) {
@@ -72,6 +78,7 @@ public class AiRateLimiter {
         if (!enabled || userId == null) {
             return StreamPermit.noop();
         }
+        if (shared!=null) return shared.admit(userId,maxRequestsPerMinute,maxConcurrentStreams,true);
         long now = clock.millis();
         UserBucket bucket = buckets.computeIfAbsent(userId, ignored -> new UserBucket());
         synchronized (bucket) {

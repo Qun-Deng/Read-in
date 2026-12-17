@@ -160,7 +160,7 @@ class ReadingAgentStreamIntegrationTest {
             if ("deleted".equals(scenario)) jdbc.update("DELETE FROM chat_sessions WHERE id = ?", turn.sessionId());
             if ("unrelated".equals(scenario)) jdbc.update("UPDATE chat_messages SET agent_request_hash=NULL WHERE id=?", turn.questionId());
             if (!"fresh".equals(scenario)) {
-                jdbc.update("UPDATE chat_messages SET updated_at=now()-interval '1 hour' WHERE id=? AND status='PENDING'", turn.answerId());
+                jdbc.update("UPDATE chat_messages SET updated_at=now()-interval '1 hour', agent_lease_until=now()-interval '1 minute' WHERE id=? AND status='PENDING'", turn.answerId());
                 jdbc.update("UPDATE agent_runs SET created_at=now()-interval '1 hour' WHERE id=?", run);
             }
             recovery.reconcile();

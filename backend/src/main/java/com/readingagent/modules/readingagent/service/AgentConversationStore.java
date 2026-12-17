@@ -40,6 +40,39 @@ public class AgentConversationStore {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
+    private final UUID owner = UUID.randomUUID();
+    public record TurnStatus(UUID requestId, long sessionId, String state) {}
+
+    public TurnStatus status(long userId, UUID requestId) {
+        var rows = jdbc.query("""
+                SELECT session_id, CASE
+                    WHEN status='PENDING' AND agent_cancel_requested THEN 'CANCELLING'
+                    WHEN status='FAILED' AND (agent_cancel_requested OR error_message='Client disconnected') THEN 'CANCELLED'
+                    ELSE status END AS state
+                FROM chat_messages WHERE user_id=? AND request_id=? AND role='ASSISTANT' AND agent_owner IS NOT NULL
+                """,(rs,i)->new TurnStatus(requestId,rs.getLong("session_id"),rs.getString("state")),userId,requestId);
+        if (rows.isEmpty()) throw new BusinessException(404,"未找到本次问答");
+        return rows.getFirst();
+    }
+
+    @Transactional
+    public TurnStatus cancel(long userId, UUID requestId) {
+        jdbc.update("""
+                UPDATE chat_messages SET agent_cancel_requested=true
+                WHERE user_id=? AND request_id=? AND role='ASSISTANT' AND status='PENDING'
+                  AND agent_owner IS NOT NULL AND NOT agent_cancel_requested
+                """,userId,requestId);
+        return status(userId,requestId);
+    }
+
+    public java.util.Set<Long> renew(Long[] answers) {
+        return new java.util.HashSet<>(jdbc.queryForList("""
+                UPDATE chat_messages SET agent_lease_until=clock_timestamp()+interval '60 seconds'
+                WHERE id=ANY(?) AND agent_owner=? AND role='ASSISTANT' AND status='PENDING'
+                  AND NOT agent_cancel_requested AND agent_lease_until>clock_timestamp()
+                RETURNING id
+                """,Long.class,answers,owner));
+    }
 
     public AgentConversationStore(JdbcTemplate jdbc, ObjectMapper objectMapper) {
         this.jdbc = jdbc;
@@ -153,9 +186,9 @@ public class AgentConversationStore {
                 fingerprintInput, link == null ? null : toJson(link));
 
         long answerId = jdbc.queryForObject("""
-                INSERT INTO chat_messages (session_id, user_id, request_id, role, status)
-                VALUES (?, ?, ?, 'ASSISTANT', 'PENDING') RETURNING id
-                """, Long.class, resolvedSession, userId, requestId);
+                INSERT INTO chat_messages (session_id, user_id, request_id, role, status,agent_owner,agent_lease_until)
+                VALUES (?, ?, ?, 'ASSISTANT', 'PENDING',?,clock_timestamp()+interval '60 seconds') RETURNING id
+                """, Long.class, resolvedSession, userId, requestId,owner);
 
         return new Turn(resolvedSession, requestId, questionId, answerId, expectedSessionScope, null, reply);
     }
@@ -297,10 +330,13 @@ public class AgentConversationStore {
                 UPDATE chat_messages
                 SET status = 'COMPLETED', content = ?, actions = CAST(? AS jsonb), updated_at = now(),
                     agent_usage = CAST(? AS jsonb), agent_clarification = CAST(? AS jsonb)
-                WHERE id = ? AND user_id = ? AND status = 'PENDING'
+                WHERE id = ? AND user_id = ? AND status = 'PENDING' AND agent_owner=?
+                  AND agent_lease_until>clock_timestamp() AND NOT agent_cancel_requested
                 """, content, actions == null || actions.isEmpty() ? null : toJson(actions),
-                usage == null ? null : toJson(usage), pending == null ? null : toJson(pending), turn.answerId(), userId);
+                usage == null ? null : toJson(usage), pending == null ? null : toJson(pending), turn.answerId(), userId,owner);
         if (updated == 0) {
+            if ("CANCELLING".equals(status(userId,turn.requestId()).state()))
+                throw new java.util.concurrent.CancellationException("Turn cancelled");
             throw new BusinessException(409, "Agent turn is no longer pending");
         }
         for (EvidenceItem item : cited) {
@@ -318,8 +354,9 @@ public class AgentConversationStore {
     public boolean fail(long userId, Turn turn, String message) {
         return jdbc.update("""
                 UPDATE chat_messages SET status = 'FAILED', error_message = left(?, 500), updated_at = now()
-                WHERE id = ? AND user_id = ? AND status = 'PENDING'
-                """, message, turn.answerId(), userId) == 1;
+                WHERE id = ? AND user_id = ? AND status = 'PENDING' AND agent_owner=?
+                  AND agent_lease_until>clock_timestamp()
+                """, message, turn.answerId(), userId,owner) == 1;
     }
 
     private List<AssistantCitationVO> loadCitations(long userId, long messageId) {

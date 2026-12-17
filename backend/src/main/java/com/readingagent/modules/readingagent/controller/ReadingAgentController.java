@@ -88,6 +88,22 @@ public class ReadingAgentController {
         return Result.success(true);
     }
 
+    @GetMapping("/requests/{requestId}")
+    public Result<AgentConversationStore.TurnStatus> status(@PathVariable java.util.UUID requestId) {
+        return Result.success(store.status(currentUser(),requestId));
+    }
+
+    @PostMapping("/requests/{requestId}/cancel")
+    public Result<AgentConversationStore.TurnStatus> cancel(@PathVariable java.util.UUID requestId) {
+        return Result.success(store.cancel(currentUser(),requestId));
+    }
+
+    private long currentUser() {
+        Long user=UserContext.getUserId();
+        if (user==null) throw new BusinessException(401,"Unauthorized");
+        return user;
+    }
+
     @PostMapping("/proposals/confirm")
     public Result<ConfirmAgentProposalResponseVO> confirmProposal(
             @Valid @RequestBody ConfirmAgentProposalRequest request) {

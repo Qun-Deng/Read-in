@@ -33,7 +33,8 @@ public class AgentTurnRecovery {
                     JOIN chat_messages q ON q.user_id = a.user_id AND q.request_id = a.request_id
                         AND q.session_id = a.session_id AND q.role = 'USER'
                     WHERE a.role = 'ASSISTANT' AND a.status = 'PENDING'
-                        AND a.updated_at < now() - ? * interval '1 millisecond'
+                        AND ((a.agent_owner IS NULL AND a.updated_at < now() - ? * interval '1 millisecond')
+                            OR a.agent_lease_until<=clock_timestamp())
                         AND (q.agent_request_hash IS NOT NULL OR EXISTS (
                             SELECT FROM agent_runs r WHERE r.user_id = a.user_id AND r.session_id = a.session_id
                                 AND r.request_id = a.request_id AND r.agent_name = 'READING_AGENT'
@@ -41,7 +42,8 @@ public class AgentTurnRecovery {
                     ORDER BY a.updated_at, a.id LIMIT 100 FOR UPDATE OF a SKIP LOCKED
                 )
                 UPDATE chat_messages a
-                SET status = 'FAILED', error_message = 'Agent turn expired', updated_at = now()
+                SET status = 'FAILED', error_message = CASE WHEN agent_cancel_requested THEN 'Client disconnected'
+                    ELSE 'Agent turn expired' END, updated_at = now()
                 FROM stale WHERE a.id = stale.id AND a.status = 'PENDING'
                 """, staleMs);
 

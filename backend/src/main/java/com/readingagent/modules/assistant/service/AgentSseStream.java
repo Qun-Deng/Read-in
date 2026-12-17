@@ -68,6 +68,10 @@ public final class AgentSseStream {
         abort(new CancellationException("Client disconnected"));
     }
 
+    public void cancelRemotely() {
+        if (!turnClaimed.get() && abort(new CancellationException("Turn cancelled"))) emitter.complete();
+    }
+
     // Only the terminal CAS winner calls finish. Fast responses can complete before
     // MVC installs the servlet callbacks, so those callbacks cannot own the permit.
     private void finish() {
@@ -155,6 +159,7 @@ public final class AgentSseStream {
     }
 
     private BusinessException map(Throwable exception) {
+        if (exception instanceof CancellationException) return new BusinessException(409,"本次问答已取消");
         if (exception instanceof BusinessException business) return business;
         if (exception instanceof TimeoutException) {
             return new BusinessException(504, "Language model request timed out");
