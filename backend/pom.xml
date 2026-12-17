@@ -10,7 +10,7 @@
 	</parent>
 	<groupId>com.readingagent</groupId>
 	<artifactId>reading-agent</artifactId>
-	<version>0.0.1-SNAPSHOT</version>
+	<version>0.4.0</version>
 	<name>ReadingAgent</name>
 	<description/>
 	<url/>

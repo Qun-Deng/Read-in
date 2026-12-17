@@ -11,7 +11,7 @@ request. A ready book may use lexical-only retrieval if embeddings were unavaila
 tiered model routing and budget enforcement are experiments, **off by default**.
 
 **Run:** [Requirements](#requirements) · [PowerShell](#run-locally-powershell) ·
-[Linux / macOS](#run-locally-linux--macos) · [Tests](#tests)
+[Linux / macOS](#run-locally-linux--macos) · [Tests](#tests) · [Release notes](CHANGELOG.md)
 
 **交付文档：** [四分钟演示与独立回归](docs/part6/delivery.md) · [架构与时序](docs/part6/architecture.md) ·
 [接口兼容清册](docs/part6/entrypoints.md) · [对账、限制与开关](docs/part6/operations.md) ·
