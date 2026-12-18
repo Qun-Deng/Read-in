@@ -14,7 +14,7 @@
 
 - V39：`reading_notes` 和 `reading_reflections` 新增默认 false 的 `favorite`。检索不依赖向量索引或模型。
 - V40：`reflection_origins` 保存用户、札记、原请求和可选保存 UUID；`reflection_sources` 仅关联原引用 ID，不另存书摘、批注或模型回答。回看时通过原回答和当前用户重新核对，来源删除后仅保留失效位置。删除札记级联清理关联。手写和旧札记不补造来源。
-- 普通保存按回答加行锁，按用户和保存 UUID 去重；重试返回原札记，另建生成新 UUID。卡片按原 `requestId + actionIndex` 重放，首次写入与来源、知识索引 outbox、回执在同一事务。旧四参数构造及旧 JSON 仍可用。
+- 普通保存按回答加行锁，按用户和保存 UUID 去重；重试返回原札记，另建生成新 UUID。卡片按原 `requestId + actionIndex` 重放，首次写入与来源、知识索引 outbox、回执在同一事务。卡片确认不能省略任一编号，见[确认契约](../agent-lifecycle.md)。
 - V41：记忆状态增加 DISABLED；简报增加 manual 标识，已有手工修订按手写保护。旧列表默认只返回活跃记忆，管理页显式请求包含停用项。纯自动简报随用户操作刷新。
 
 ## 验证

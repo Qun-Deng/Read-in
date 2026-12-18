@@ -12,16 +12,16 @@
 
 ## 2. 当前代码从哪里切入
 
-下文 Java 路径均相对于 [modules](../backend/src/main/java/com/readingagent/modules/)。
+下文 Java 路径均相对于 [modules](../../backend/src/main/java/com/readingagent/modules/)。
 
 | 现有位置 | 保留 | 修改 |
 |---|---|---|
-| [ReadingAgentStreamService](../backend/src/main/java/com/readingagent/modules/readingagent/service/ReadingAgentStreamService.java) | 会话、SSE、回放、持久化、Trace | 传入取消与截止信号；流式、完结、持久化统一使用同一份可引证据快照 |
-| [ReadingAgentEngine](../backend/src/main/java/com/readingagent/modules/readingagent/engine/ReadingAgentEngine.java) | 对外入口、现有通用循环作为兼容路径 | 把范围解析、工具批执行、任务策略分离；路由放在召回记忆及首次模型请求之前 |
-| [ScopeAwareToolBinder](../backend/src/main/java/com/readingagent/modules/readingagent/tool/ScopeAwareToolBinder.java) | 服务端白名单、工具定义稳定排序 | 每轮只绑定一次，模型可见列表和实际执行表来自同一份快照；任务策略只能取子集 |
-| [ReadingRetrievalTools](../backend/src/main/java/com/readingagent/modules/readingagent/tool/ReadingRetrievalTools.java) | 原文检索、按书限定、首次提及 | 提取返回结构化结果的共享查询方法；原生 Tool 负责将结果转成卡片，不让程序解析英文提示语 |
-| [EvidenceRegistry](../backend/src/main/java/com/readingagent/modules/readingagent/context/EvidenceRegistry.java) | 证据去重、标签、原文与卡片分层 | 增加调用与证据的对应关系；按请求顺序合并并行结果，不以线程完成顺序分配优先级 |
-| [GranularContextAssembler](../backend/src/main/java/com/readingagent/modules/readingagent/context/GranularContextAssembler.java) | 作用域模板、分书配额、Token 估算 | 先放各项必需证据，再放笔记和补充材料；装配后复核覆盖，不以检索命中数代替最终覆盖 |
+| [ReadingAgentStreamService](../../backend/src/main/java/com/readingagent/modules/readingagent/service/ReadingAgentStreamService.java) | 会话、SSE、回放、持久化、Trace | 传入取消与截止信号；流式、完结、持久化统一使用同一份可引证据快照 |
+| [ReadingAgentEngine](../../backend/src/main/java/com/readingagent/modules/readingagent/engine/ReadingAgentEngine.java) | 对外入口、现有通用循环作为兼容路径 | 把范围解析、工具批执行、任务策略分离；路由放在召回记忆及首次模型请求之前 |
+| [ScopeAwareToolBinder](../../backend/src/main/java/com/readingagent/modules/readingagent/tool/ScopeAwareToolBinder.java) | 服务端白名单、工具定义稳定排序 | 每轮只绑定一次，模型可见列表和实际执行表来自同一份快照；任务策略只能取子集 |
+| [ReadingRetrievalTools](../../backend/src/main/java/com/readingagent/modules/readingagent/tool/ReadingRetrievalTools.java) | 原文检索、按书限定、首次提及 | 提取返回结构化结果的共享查询方法；原生 Tool 负责将结果转成卡片，不让程序解析英文提示语 |
+| [EvidenceRegistry](../../backend/src/main/java/com/readingagent/modules/readingagent/context/EvidenceRegistry.java) | 证据去重、标签、原文与卡片分层 | 增加调用与证据的对应关系；按请求顺序合并并行结果，不以线程完成顺序分配优先级 |
+| [GranularContextAssembler](../../backend/src/main/java/com/readingagent/modules/readingagent/context/GranularContextAssembler.java) | 作用域模板、分书配额、Token 估算 | 先放各项必需证据，再放笔记和补充材料；装配后复核覆盖，不以检索命中数代替最终覆盖 |
 
 ## 3. 把权限、任务、决策分开
 
@@ -56,14 +56,14 @@ enum Next { SEARCH, REFINE, ANSWER, PARTIAL, CLARIFY, ABSTAIN, CANCEL }
 | `LIBRARY`，纯统计，如“我今天读了几分钟” | 后续 DIRECT：用时区和统计服务直接渲染数字 | 将“今天读多久合适”误判为查数字；为一次查数生成计划提案 |
 | `TRACE_EARLIER`、出题、复盘、计划变更、普通自由提问等 | 首版 LEGACY：当前受控 Tool Calling | 因为某个 hint 自动取得写权限或联网权限 |
 
-`intentHint` 不是授权。选区来自 [HighlightPopover](../frontend/src/features/reader/components/HighlightPopover.vue)，自定义问题也可能带选区；书架的 `IDEA_SYNTHESIS` 只是回答倾向，不等于指定两本书。首次仅对明确书名（如两个《书名》）做本人书架匹配。重名或无法唯一定位时列出可选版本；跨书请求来自锁书入口时提示切换范围，绝不自动升级。
+`intentHint` 不是授权。选区来自 [HighlightPopover](../../frontend/src/features/reader/components/HighlightPopover.vue)，自定义问题也可能带选区；书架的 `IDEA_SYNTHESIS` 只是回答倾向，不等于指定两本书。首次仅对明确书名（如两个《书名》）做本人书架匹配。重名或无法唯一定位时列出可选版本；跨书请求来自锁书入口时提示切换范围，绝不自动升级。
 
 ## 4. 两条可实现的决策路径
 
 ### 4.1 人物回查
 
 1. 从选区取原词，保留原文；仅归一化空白、标点和明确的书写变体。选中代词时优先从允许的邻文消歧，仍不明确则问“你指的是哪一位？”。选区只提供指向，不自行分配书证标签。
-2. 复用 [findFirstMentions](../backend/src/main/java/com/readingagent/modules/rag/service/RagRetrievalService.java) 的最早和最近匹配，各取至多两条。排除目录、前言等非正文；现有登记路径的 sectionRole 可能为空，需要从索引元数据补齐。只查“上次”时严格排除当前位置及其后片段，不能定位时不声称是上次。
+2. 复用 [findFirstMentions](../../backend/src/main/java/com/readingagent/modules/rag/service/RagRetrievalService.java) 的最早和最近匹配，各取至多两条。排除目录、前言等非正文；现有登记路径的 sectionRole 可能为空，需要从索引元数据补齐。只查“上次”时严格排除当前位置及其后片段，不能定位时不声称是上次。
 3. 先检查是否确有姓名、是否只命中选区自身、是否有说明人物关系的上下文。对简单情况直接以命中材料生成一次；提示词要求把原文事实和推断分开。单纯同名只能证明提及，不能自动认定同一人。
 4. 无有效前文时，在同一本书和同一上界内做一次混合检索，使用邻文里的称谓、别名或相关事件；没有新关键词则不重复调用。有歧义时展示两个候选请读者确认。索引未就绪返回可重试状态，不说“书里没有”。
 5. 目标：正常路径 0 次模型规划、1 次回答；空结果可直接渲染提示。不要把 Embedding、标题、摘要等额外调用记作免费。
@@ -119,9 +119,9 @@ resolveScope -> startOrReplay -> route -> loadAllowedContext
 
 **防剧透。** 工具查询前限制范围，工具结果进入决策模型前再过滤，最终装配再校验。不要等 SSE 输出后才补救。
 
-- [ReadingPositionResolver](../backend/src/main/java/com/readingagent/modules/retrieval/service/ReadingPositionResolver.java) 在部分定位失败场景返回 null 或章末，而检索的 null 表示不限。显式区分 `UNBOUNDED`、`VERIFIED_PREFIX`、`UNKNOWN`。防剧透且位置不明时只用已确认前章及本次选句，无可确认前章就只用选句。当前命中 chunk 可能含本页之后的文字，无法精确裁剪时排除该块。客户端上界只能收紧已核实范围。
+- [ReadingPositionResolver](../../backend/src/main/java/com/readingagent/modules/retrieval/service/ReadingPositionResolver.java) 在部分定位失败场景返回 null 或章末，而检索的 null 表示不限。显式区分 `UNBOUNDED`、`VERIFIED_PREFIX`、`UNKNOWN`。防剧透且位置不明时只用已确认前章及本次选句，无可确认前章就只用选句。当前命中 chunk 可能含本页之后的文字，无法精确裁剪时排除该块。客户端上界只能收紧已核实范围。
 - 当前章未读完，不使用整章摘要；按已完成章节取缓存摘要。无法定位到已读片段的同章笔记、札记和图谱事实不进入防剧透回答。锁书范围始终校验 bookId，与是否开启防剧透无关。
-- [AgentConversationStore.history](../backend/src/main/java/com/readingagent/modules/readingagent/service/AgentConversationStore.java) 需按 requestId 配对问答。短期对防剧透请求排除无法证明范围的旧问答；后续持久化书籍版本和证据上界，仅复用当前允许范围内的完整轮次。回翻、全书切回已读、重新索引均需重验。无来源的跨会话摘要不得补回。
+- [AgentConversationStore.history](../../backend/src/main/java/com/readingagent/modules/readingagent/service/AgentConversationStore.java) 需按 requestId 配对问答。短期对防剧透请求排除无法证明范围的旧问答；后续持久化书籍版本和证据上界，仅复用当前允许范围内的完整轮次。回翻、全书切回已读、重新索引均需重验。无来源的跨会话摘要不得补回。
 - 兼容路径的零工具直答只能用于无需书证的场景。明确的书内事实题若无证据，不直接透传决策模型的自由文本。书外知识即使启用，也不充当书内情节证据。
 
 **可引用集合。** 当前流式与完结校验取 `registry.allEvidence()`，这大于实际送入最终模型的集合。改为冻结通过范围校验的 `PromptEnvelope.hydratedEvidence()`，保留实际装配的截断内容，供 `drainCompleteText`、`flushPending`、`apply` 和保存引用共用。装配时保护支持引文所在的窗口，装配后再次验证支持句仍在。无模型的模板答案也要显式提供实际展示的材料集合。对比较任务，先验证支持项再开始流式输出；禁止把已经发出的文本当作可撤回。若需要严格控制结论和出处，先生成结构化对比要点再由服务端渲染，普通问答仍走流式。
@@ -159,7 +159,7 @@ Agent 决定“要做什么、还值得继续吗”；网关决定“用什么�
 
 ### 首批测试数据与观察项
 
-先用仓库 [demo EPUB](../infra/demo/books/) 和可控测试片段构造 30 题：选句 4、人物 8、两书比较 8、范围切换 6、兼容与动作 4。另设并发、断连、超时和流式拆分等基础设施测试。每题记录问题、scope、历史、期望来源与禁用材料、允许的终态、调用上限。用稳定书籍别名和原句定位，不硬编码每次导入变化的数据库 ID。现有 [检索集](../eval/README.md) 中的“哪本书里……”是找书任务，不能直接当指定两书比较。
+先用仓库 [demo EPUB](../../infra/demo/books/) 和可控测试片段构造 30 题：选句 4、人物 8、两书比较 8、范围切换 6、兼容与动作 4。另设并发、断连、超时和流式拆分等基础设施测试。每题记录问题、scope、历史、期望来源与禁用材料、允许的终态、调用上限。用稳定书籍别名和原句定位，不硬编码每次导入变化的数据库 ID。现有 [检索集](../../eval/README.md) 中的“哪本书里……”是找书任务，不能直接当指定两书比较。
 
 - **CI**：脚本模型 + 真实策略，断言工具参数、顺序约束、上限、可见上下文、回放与终态。扩展已有 `ReadingAgentEngineTest`、`SpoilerBoundaryTest`、`EvidenceRegistryAndAssemblerTest`、`ReadingAgentStreamIntegrationTest`。另用可控延迟验证并行顺序不影响证据覆盖。
 - **离线真模型**：固定模型及提示词版本，旧路径和新路径各跑同一批题，人工核对支持关系和是否恰当拒答。把“正确部分回答”和“完整解决”分别报告。样本小先报分子/分母，不承诺提升幅度。

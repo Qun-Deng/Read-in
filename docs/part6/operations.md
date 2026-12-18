@@ -38,7 +38,7 @@ ORDER BY r.id, e.id;
 
 ## 实验与回退
 
-核对来源：[application.yml](../../backend/src/main/resources/application.yml)、[Compose](../../docker-compose.yml)、[TaskRouter](../../backend/src/main/java/com/readingagent/modules/readingagent/task/TaskRouter.java)。以下实验均默认 false，不要求更改生产配置。每次只验证一个变量，在隔离环境重启对应进程；关闭后重启并用新请求复测，旧号重放不反映新路由。
+核对来源：[application.yml](../../backend/src/main/resources/application.yml)、[Compose](../../docker-compose.yml)、[TaskRouter](../../backend/src/main/java/com/readingagent/modules/readingagent/task/TaskRouter.java)。下表中 READING_AGENT_EXPLAIN_SELECTION 和 READING_AGENT_DIRECT_STATS 默认 true，其他列出的开关默认 false。每次只验证一个变量，在隔离环境重启对应进程；关闭后重启并用新请求复测，旧号重放不反映新路由。
 
 | 开关 | 启用条件与验证 | 关闭后的路径 / 清理门槛 |
 |---|---|---|
@@ -50,4 +50,4 @@ ORDER BY r.id, e.id;
 | AI_GATEWAY_ROUTING_ENABLED | 另配可用提供商、路由和备用项，验证首字前降级、BYOK 隔离 | 默认系统路由；确认所有任务有可用替代且不串用户后再清理配置 |
 | AI_GATEWAY_BUDGET_ENABLED | 账本和价格可用，测试单轮、日、月及后台软降级 | 关闭预算拒绝，不停账本和限流；验证误拦与漏记后再评估 |
 
-预算默认单轮 30,000 tokens / 0.25 USD，每日 200,000 tokens / 2 USD，每月 20 USD，后台软降级阈值 80%。AI_GATEWAY_STREAM_USAGE_ENABLED 默认 true，不兼容时可关闭供应商流用量请求并核对估算比例。MCP_ENABLED 在独立后端默认 false、full Compose 默认 true；还需可用的工具服务及用户显式联网许可。Tavily 另需密钥。无联网仍应能用本地书籍。测试的 guided 路由不代表生产默认开启。评测结论与容量数字留给 Part 7。
+预算启用后的默认限额为单轮 30,000 tokens / 0.25 USD，每日 200,000 tokens / 2 USD，每月 20 USD，后台软降级阈值 80%。AI_GATEWAY_STREAM_USAGE_ENABLED 默认 true，不兼容时可关闭供应商流用量请求并核对估算比例。MCP_ENABLED 在独立后端默认 false、full Compose 默认 true；还需可用的工具服务及用户显式联网许可。Tavily 另需密钥。关闭 MCP 不是模型网络隔离。见[运行与演示](../run-and-demo.md)。

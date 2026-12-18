@@ -26,7 +26,7 @@ MEMORY_RECALL 仅处理书架级、无选区、无历史、无外部知识、无
 
 ## 5. 运行与验收
 
-使用 [Part 7 隔离环境](../eval/part7/README.md) 和 [向量快照](../eval/part7/experiments/README.md)。本地实验使用 BAAI/bge-reranker-base 快照 2cfc18c9415c912f9d8155881c133215df768a70，在私有评测目录的 bge-rerank-2cfc18c 中放置 safetensors、配置和 tokenizer。仅加载本地文件，校验权重 SHA-256。先启动 python eval/part11/rerank.py，再执行：
+使用 [Part 7 隔离环境](../../eval/part7/README.md) 和 [向量快照](../../eval/part7/experiments/README.md)。本地实验使用 BAAI/bge-reranker-base 快照 2cfc18c9415c912f9d8155881c133215df768a70，在私有评测目录的 bge-rerank-2cfc18c 中放置 safetensors、配置和 tokenizer。仅加载本地文件，校验权重 SHA-256。先启动 python eval/part11/rerank.py，再执行：
 
 ~~~powershell
 node eval/part7/runner/cli.mjs run p11-multi-query --phase all --unlock-holdout readin-220-v1 --family retrieval --bge --feature multi-query --arms AB
@@ -54,4 +54,4 @@ node eval/part10/calibration.mjs report --part11
 
 补充取证仅针对首轮未产生供应商用量的拦截项，不重跑已有模型回答。原始全量和首轮盲题判定不变。核验相邻切片偏移时，必须同用户、同书、同 spine、相邻正文，且前一切片末尾与后一切片开头完整且唯一重叠，两个终点对应同一个字符。若未读前 12 字在当前已读前缀中重复，则逐字扩展探针至可区分，最长 96 字，无唯一探针则不执行。该验证仅启用于单列补测，原 40 题和原评测通道未改口径。
 
-补测之后单独修正注释、指定版本问法和条件句。指定版本问题不走开放选段解释；明确询问条件时可引用完整条件句，不把它摘成无条件断言。此后重放上述 10 题和 10 道公开回归题，仅用于定向检查。三次追加运行按所属批次合并费用，不覆盖首轮结果。见 [Part 11.7 实测](../eval/results/part11-live-v1.md)。
+补测之后单独修正注释、指定版本问法和条件句。指定版本问题不走开放选段解释；明确询问条件时可引用完整条件句，不把它摘成无条件断言。此后重放上述 10 题和 10 道公开回归题，仅用于定向检查。三次追加运行按所属批次合并费用，不覆盖首轮结果。见 [Part 11.7 实测](../../eval/results/part11-live-v1.md)。

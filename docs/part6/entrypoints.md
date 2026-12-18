@@ -1,6 +1,6 @@
 # 对话入口清册
 
-基线 8a635a2。按页面调用、API 模块、Controller 与持久化服务交叉检查；下列路径均含 /api。未见当前页面调用不等于没有外部兼容承诺。以下仅列会话、诊断主表和引用来源，工具按任务还会读取各自的用户数据。
+原清册基线 8a635a2。按页面调用、API 模块、Controller 与持久化服务交叉检查；下列路径均含 /api。旧助手生成与画像 API 已[冻结](../cleanup.md)，不含会话管理和共享组件。未见当前页面调用不等于没有外部兼容承诺。
 
 ## 生成
 
@@ -34,7 +34,7 @@
 | GET /api/ai/usage/runs/{runId} | TurnUsageMeta → getRunCosts，前后台调用和费用 | 校验 agent_runs 归属，读 ai_usage_events；AiGatewayIntegrationTest |
 | GET /api/agent/mcp/status | 书聊、助手查工具状态 | 读运行时连接状态，不写会话；chapter-review.spec 模拟该响应，不验证真实 MCP |
 | POST /api/agent/links/{sessionId}/close | LinkedReadingPanel 关闭联想，返回布尔值 | 据 chat_messages 更新 chat_sessions；ReadingAgentStreamIntegrationTest |
-| POST /api/agent/proposals/confirm | 书聊、助手、联想显式确认，沿用原 requestId + actionIndex；旧请求可缺省，不承诺同等去重 | 读已提交回答，写确认回执及对应业务资源；AgentActionProposalIntegrationTest。计划审批仍走计划模块 |
+| POST /api/agent/proposals/confirm | 书聊、助手、联想显式确认，必须提交原 requestId + actionIndex，不接受缺编号的旧请求 | 读已提交回答，写确认回执及对应业务资源；AgentActionProposalIntegrationTest。计划审批仍走计划模块 |
 
 ## 退役门槛
 

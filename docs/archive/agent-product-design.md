@@ -57,9 +57,9 @@ Read/In 的读者在读自己的 EPUB，而不是在一个空白聊天框里向�
 
 | 可以沿用的基础 | 真正缺的契约 | 责任边界 |
 | --- | --- | --- |
-| [阅读器事件与目录](../frontend/src/features/reader/engine/EpubEngine.ts)、[单书检索](../backend/src/main/java/com/readingagent/modules/rag/service/RagRetrievalService.java)、[索引锚点](../backend/src/main/java/com/readingagent/modules/pipeline/parser/SourceAnchor.java) | EPUB 的 CFI/选文、目录目标与书籍版本能对应到可检索文本范围；块内截止位置也能处理。不能用阅读百分比估算唯一段落。 | 阅读器捕捉意图与位置；索引层建立映射；检索层强制边界；助手不计算权限或猜位置。旧索引不能精确定位时提供有标识的降级。 |
-| [全库助手](../backend/src/main/java/com/readingagent/modules/assistant/agent/AssistantSkill.java)、[图谱入口](../frontend/src/features/graph/graphApi.ts) | 传所选对象的类型及 ID，区分原文/笔记/推断关系，保留来源与位置；图谱摘要若无法按边界裁剪，就不进受限问答。 | 图谱维护关系；助手消费关系作为线索，再核对原始材料。无笔记、无图谱不影响单书阅读。 |
-| [阅读计划](../backend/src/main/java/com/readingagent/modules/plan/service/PlanProposalGenerator.java)、[重排请求](../backend/src/main/java/com/readingagent/modules/plan/model/dto/CreateReplanProposalRequest.java) | 从“是否重排”升级为经校验的目标日期/时长等约束，返回可接受、需澄清或不支持。 | 对话理解请求，不直接写活动计划；确认沿用领域服务。 |
+| [阅读器事件与目录](../../frontend/src/features/reader/engine/EpubEngine.ts)、[单书检索](../../backend/src/main/java/com/readingagent/modules/rag/service/RagRetrievalService.java)、[索引锚点](../../backend/src/main/java/com/readingagent/modules/pipeline/parser/SourceAnchor.java) | EPUB 的 CFI/选文、目录目标与书籍版本能对应到可检索文本范围；块内截止位置也能处理。不能用阅读百分比估算唯一段落。 | 阅读器捕捉意图与位置；索引层建立映射；检索层强制边界；助手不计算权限或猜位置。旧索引不能精确定位时提供有标识的降级。 |
+| [全库助手](../../backend/src/main/java/com/readingagent/modules/assistant/agent/AssistantSkill.java)、[图谱入口](../../frontend/src/features/graph/graphApi.ts) | 传所选对象的类型及 ID，区分原文/笔记/推断关系，保留来源与位置；图谱摘要若无法按边界裁剪，就不进受限问答。 | 图谱维护关系；助手消费关系作为线索，再核对原始材料。无笔记、无图谱不影响单书阅读。 |
+| [阅读计划](../../backend/src/main/java/com/readingagent/modules/plan/service/PlanProposalGenerator.java)、[重排请求](../../backend/src/main/java/com/readingagent/modules/plan/model/dto/CreateReplanProposalRequest.java) | 从“是否重排”升级为经校验的目标日期/时长等约束，返回可接受、需澄清或不支持。 | 对话理解请求，不直接写活动计划；确认沿用领域服务。 |
 | 现有书聊、全库会话、画像和记忆 | 一轮记录其有效范围；旧历史、个人札记及记忆可能含后文，范围收窄时不盲目复用。 | 共享任务与引用语义，不等于合并数据库、全部会话、控制器或提示词。 |
 
 ## 6. 验证顺序：先证明必要，再扩大范围
