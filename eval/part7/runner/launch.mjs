@@ -108,7 +108,7 @@ export async function runPrepared(name, options, batch, version) {
   if (feature==='child-encoder') base.push('child-windows')
   if (options.part12) {
     assert.ok(options.bge && feature==='multi-query' && !options.ablate)
-    base.push('evidence-plan','parent-context','independent-needs')
+    base.push(options.rebuild ? 'query-frame' : 'evidence-plan','parent-context','independent-needs')
     if (options.encoder) base.push('child-windows','local-ranker')
   }
   const config={release:version,mode:live?'live':'offline',caps:live?.caps ?? null,fixture:batch.fixture,feature,

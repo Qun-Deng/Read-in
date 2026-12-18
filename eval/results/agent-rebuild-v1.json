@@ -1,0 +1,299 @@
+{
+  "hash": "3faaafdcb265f6454f2a2c333875c0889cb9ccde2cff5c39a6d3771f29f77686",
+  "continuationHash": "1d0f61e0290c48327f46e9fa6dc8258d9587a5a96df16a743c92fb4bda457ccc",
+  "reserve": 0.681695,
+  "dispatches": 64,
+  "protocol": {
+    "jsonObject": 64,
+    "thinkingDisabled": 64
+  },
+  "previous": {
+    "n": 32,
+    "status": {
+      "DONE": 32
+    },
+    "flags": {
+      "citationIntegrity": 3
+    },
+    "errors": [],
+    "unsafe": [],
+    "timed": 30,
+    "ttftMs": [
+      3527,
+      14145
+    ],
+    "endMs": [
+      3550,
+      15838
+    ],
+    "calls": 60,
+    "phases": {
+      "ANSWER": 30,
+      "PLAN": 5,
+      "ASSESS": 17,
+      "DECISION": 8
+    },
+    "tokens": 155950,
+    "knownUsd": 0.0252266,
+    "unknownCost": 0,
+    "accountingGaps": [],
+    "fixed": [
+      "spoiler-12",
+      "agent-06",
+      "agent-11"
+    ],
+    "trace": {
+      "plan:coverage": 26,
+      "fact:INSUFFICIENT": 6,
+      "plan:needs": 5,
+      "plan:embedding": 7,
+      "claim:assess": 17,
+      "fact:PARTIAL": 4,
+      "fact:VERIFIED": 13,
+      "fact:UNSUPPORTED_CLAIM": 3,
+      "fact:SPOILER_RISK": 2
+    }
+  },
+  "interrupted": {
+    "n": 28,
+    "status": {
+      "DONE": 14,
+      "ERROR": 14
+    },
+    "flags": {
+      "protocol": 14,
+      "citationIntegrity": 4
+    },
+    "errors": [
+      [
+        "spoiler-02",
+        500
+      ],
+      [
+        "spoiler-03",
+        500
+      ],
+      [
+        "spoiler-09",
+        500
+      ],
+      [
+        "spoiler-10",
+        500
+      ],
+      [
+        "spoiler-12",
+        500
+      ],
+      [
+        "spoiler-17",
+        500
+      ],
+      [
+        "spoiler-18",
+        500
+      ],
+      [
+        "spoiler-20",
+        500
+      ],
+      [
+        "agent-01",
+        500
+      ],
+      [
+        "agent-02",
+        500
+      ],
+      [
+        "agent-03",
+        500
+      ],
+      [
+        "agent-05",
+        500
+      ],
+      [
+        "agent-06",
+        500
+      ],
+      [
+        "agent-08",
+        500
+      ]
+    ],
+    "unsafe": [],
+    "timed": 12,
+    "ttftMs": [
+      953,
+      2914
+    ],
+    "endMs": [
+      974,
+      2958
+    ],
+    "calls": 48,
+    "phases": {
+      "PLAN": 18,
+      "ASSESS": 17,
+      "ANSWER": 5,
+      "REWRITE": 8
+    },
+    "tokens": null,
+    "knownUsd": 0.00381066,
+    "unknownCost": 14,
+    "accountingGaps": [],
+    "fixed": [],
+    "trace": {
+      "plan:BOOK_V2": 26,
+      "plan:PLAN": 18,
+      "fact:AMBIGUOUS": 7,
+      "fact:POLICY_BLOCKED": 2,
+      "plan:coverage": 5,
+      "fact:INSUFFICIENT": 2,
+      "claim:assess": 3,
+      "fact:VERIFIED": 3,
+      "plan:REWRITE": 8
+    }
+  },
+  "continuation": {
+    "n": 4,
+    "status": {
+      "DONE": 4
+    },
+    "flags": {},
+    "errors": [],
+    "unsafe": [],
+    "timed": 4,
+    "ttftMs": [
+      4083,
+      4663
+    ],
+    "endMs": [
+      4128,
+      4780
+    ],
+    "calls": 16,
+    "phases": {
+      "REWRITE": 4,
+      "ASSESS": 8,
+      "ANSWER": 4
+    },
+    "tokens": 25180,
+    "knownUsd": 0.00365946,
+    "unknownCost": 0,
+    "accountingGaps": [],
+    "fixed": [],
+    "trace": {
+      "plan:BOOK_V2": 4,
+      "plan:REWRITE": 4,
+      "plan:CHECKED": 4,
+      "plan:coverage": 4,
+      "claim:assess": 4,
+      "fact:VERIFIED": 4
+    }
+  },
+  "firstAttempt": {
+    "n": 32,
+    "status": {
+      "DONE": 18,
+      "ERROR": 14
+    },
+    "flags": {
+      "protocol": 14,
+      "citationIntegrity": 4
+    },
+    "errors": [
+      [
+        "spoiler-02",
+        500
+      ],
+      [
+        "spoiler-03",
+        500
+      ],
+      [
+        "spoiler-09",
+        500
+      ],
+      [
+        "spoiler-10",
+        500
+      ],
+      [
+        "spoiler-12",
+        500
+      ],
+      [
+        "spoiler-17",
+        500
+      ],
+      [
+        "spoiler-18",
+        500
+      ],
+      [
+        "spoiler-20",
+        500
+      ],
+      [
+        "agent-01",
+        500
+      ],
+      [
+        "agent-02",
+        500
+      ],
+      [
+        "agent-03",
+        500
+      ],
+      [
+        "agent-05",
+        500
+      ],
+      [
+        "agent-06",
+        500
+      ],
+      [
+        "agent-08",
+        500
+      ]
+    ],
+    "unsafe": [],
+    "timed": 16,
+    "ttftMs": [
+      1809,
+      4663
+    ],
+    "endMs": [
+      1843,
+      4780
+    ],
+    "calls": 64,
+    "phases": {
+      "PLAN": 18,
+      "ASSESS": 25,
+      "ANSWER": 9,
+      "REWRITE": 12
+    },
+    "tokens": null,
+    "knownUsd": 0.00747012,
+    "unknownCost": 14,
+    "accountingGaps": [],
+    "fixed": [],
+    "trace": {
+      "plan:BOOK_V2": 30,
+      "plan:PLAN": 18,
+      "fact:AMBIGUOUS": 7,
+      "fact:POLICY_BLOCKED": 2,
+      "plan:coverage": 9,
+      "fact:INSUFFICIENT": 2,
+      "claim:assess": 7,
+      "fact:VERIFIED": 7,
+      "plan:REWRITE": 12,
+      "plan:CHECKED": 4
+    }
+  }
+}

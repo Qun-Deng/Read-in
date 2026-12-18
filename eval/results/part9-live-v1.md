@@ -2,7 +2,7 @@
 
 **执行可靠性提升，暂不建议发布。** 首轮 220 题全部走完，无 500/502，选区解释重新取得原文。但完成不等于答对，首轮固定误拒答、硬失败及整体首字 P95 都有退化。两轮修正后仅重测了 33 题，不用复测替换首轮结果。
 
-[执行约束](../../docs/part9-agent-reliability.md) · [完整汇总与运行指纹](part9-live-v1.json) · [上一轮基线](part8-live-v1.md)
+[执行约束](../../docs/archive/part9-agent-reliability.md) · [完整汇总与运行指纹](part9-live-v1.json) · [上一轮基线](part8-live-v1.md)
 
 ## 版本与口径
 
@@ -75,4 +75,4 @@
 
 最终版保留确认工具槽位，避免前五次检索耗尽全部预算。事实路径用模型选出的定位词回到服务端可见原句；只在同一证据中唯一匹配时采用。最终仍固定拒答 agent-04、06、13、14 和 spoiler-04、20、40；其中 spoiler-04、20 首轮并未固定拒答。拒答减少不能替代核验实际答对，尤其还要解决长距离指代、别名和多条相近引文之间的选择。最终代码没有重新执行全部 300 题。
 
-机器汇总：`node eval/part8/compare.mjs --part9`。私有题包和轨迹留在本机。详见 [复核说明](../../docs/part9-agent-reliability.md)。
+机器汇总：`node eval/part8/compare.mjs --part9`。私有题包和轨迹留在本机。详见 [复核说明](../../docs/archive/part9-agent-reliability.md)。

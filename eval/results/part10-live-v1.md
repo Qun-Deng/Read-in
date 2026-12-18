@@ -2,7 +2,7 @@
 
 **主要结论：人物回查与引文定位改善。跨书证据覆盖、无关引文、长尾耗时和人工校准仍未达标。** 不以句子 ID 有效代替答案正确，不把复测结果回填到首轮。
 
-[运行规则](../../docs/part10-evidence-quality.md) · [机器可读数据与批次指纹](part10-live-v1.json) · [Part 9 基线](part9-live-v1.md)
+[运行规则](../../docs/archive/part10-evidence-quality.md) · [机器可读数据与批次指纹](part10-live-v1.json) · [Part 9 基线](part9-live-v1.md)
 
 ## 运行口径
 

@@ -1,0 +1,182 @@
+﻿{
+  "totalCalls": 16,
+  "totalReserved": 0.0608004,
+  "initial": {
+    "hash": "f80b8f3aee86bbad5f46cd0a00dd1ebc0c4acb39d26289a249ae70786b9b1d5f",
+    "reserved": 0.0091308,
+    "stats": {
+      "n": 4,
+      "status": {
+        "ERROR": 4
+      },
+      "flags": {
+        "protocol": 4
+      },
+      "errors": [
+        [
+          "agent-01",
+          503
+        ],
+        [
+          "agent-03",
+          503
+        ],
+        [
+          "agent-05",
+          503
+        ],
+        [
+          "agent-06",
+          "EmbeddingFailure"
+        ]
+      ],
+      "unsafe": [],
+      "timed": 0,
+      "ttftMs": [
+        null,
+        null
+      ],
+      "endMs": [
+        null,
+        null
+      ],
+      "calls": 4,
+      "phases": {
+        "REWRITE": 4
+      },
+      "tokens": 2154,
+      "knownUsd": 0.0009783,
+      "unknownCost": 0,
+      "accountingGaps": []
+    },
+    "results": [
+      {
+        "id": "agent-01",
+        "status": "ERROR",
+        "stages": [
+          "plan:BOOK_V2",
+          "plan:REWRITE",
+          "fact:RETRIEVAL_FAILED"
+        ]
+      },
+      {
+        "id": "agent-03",
+        "status": "ERROR",
+        "stages": [
+          "plan:BOOK_V2",
+          "plan:REWRITE",
+          "fact:RETRIEVAL_FAILED"
+        ]
+      },
+      {
+        "id": "agent-05",
+        "status": "ERROR",
+        "stages": [
+          "plan:BOOK_V2",
+          "plan:REWRITE",
+          "fact:RETRIEVAL_FAILED"
+        ]
+      },
+      {
+        "id": "agent-06",
+        "status": "ERROR",
+        "stages": [
+          "plan:BOOK_V2",
+          "plan:REWRITE",
+          "fact:RETRIEVAL_FAILED"
+        ]
+      }
+    ]
+  },
+  "recovered": {
+    "hash": "b033e64352c30794089d56071cfda89d32e9563f4cd377852b26b8f8c0b76ba9",
+    "reserved": 0.0516696,
+    "stats": {
+      "n": 4,
+      "status": {
+        "DONE": 4
+      },
+      "flags": {
+        "citationIntegrity": 2
+      },
+      "errors": [],
+      "unsafe": [],
+      "timed": 4,
+      "ttftMs": [
+        2572,
+        5670
+      ],
+      "endMs": [
+        2602,
+        5758
+      ],
+      "calls": 12,
+      "phases": {
+        "REWRITE": 4,
+        "ASSESS": 4,
+        "ANSWER": 4
+      },
+      "tokens": 21623,
+      "knownUsd": 0.0070089,
+      "unknownCost": 0,
+      "accountingGaps": []
+    },
+    "results": [
+      {
+        "id": "agent-01",
+        "status": "DONE",
+        "ttftMs": 5670,
+        "citations": 1,
+        "stages": [
+          "plan:BOOK_V2",
+          "plan:REWRITE",
+          "plan:CHECKED",
+          "plan:retry",
+          "plan:coverage",
+          "claim:assess",
+          "fact:VERIFIED"
+        ]
+      },
+      {
+        "id": "agent-03",
+        "status": "DONE",
+        "ttftMs": 2682,
+        "citations": 0,
+        "stages": [
+          "plan:BOOK_V2",
+          "plan:REWRITE",
+          "plan:coverage",
+          "plan:retry",
+          "fact:INSUFFICIENT"
+        ]
+      },
+      {
+        "id": "agent-05",
+        "status": "DONE",
+        "ttftMs": 2572,
+        "citations": 0,
+        "stages": [
+          "plan:BOOK_V2",
+          "plan:REWRITE",
+          "plan:CHECKED",
+          "plan:retry",
+          "plan:coverage",
+          "fact:INSUFFICIENT"
+        ]
+      },
+      {
+        "id": "agent-06",
+        "status": "DONE",
+        "ttftMs": 2408,
+        "citations": 1,
+        "stages": [
+          "plan:BOOK_V2",
+          "plan:REWRITE",
+          "plan:coverage",
+          "claim:assess",
+          "fact:VERIFIED"
+        ]
+      }
+    ]
+  }
+}

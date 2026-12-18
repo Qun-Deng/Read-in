@@ -1,5 +1,13 @@
 # Part 12.13 复核
 
+## 重构后的独立批次
+
+原版脚本及报告是历史依据。重构版新增 `node eval/part12/rebuild.mjs --check`（核对封存和题号）与 `--report`（本地结果、重试记录和预留对账）。两者均不发模型请求。原始输出保存在私有评测目录，不能加入 Git。
+
+首次执行 `--live` 只接受官方 `deepseek-flash`、32 个固定 ID、总计最多 140 请求及 4 USD 保守预留。中断后不允许覆盖旧记录。已用独立 continuation 目录补齐 4 道未提交题，该续测入口已封存。仅经另行同意才可执行 `--recover-errors`，限定为已发生补查故障的 14 题，校验两批指纹、题号、总请求数和已预留费用。独占目录只允许启动一次，剩余最多 76 次、3.31 USD。没有自动补跑和新的独立预算。
+
+必须分列第一次运行、首次回答机会、修复后续测、逐题最新可得结果与所有尝试的总消耗。不得按最佳答案取舍，不将多版本拼成同一版本的全量成绩。核验阶段 `grounded`、`relevant`、`safe`、`complete` 为机器自检，仍需人审。
+
 仅处理私有评测目录中的已授权 EPUB、三套账号、快照和轨迹，不读取正式数据库。原文、账号、问题包、回答及人工复核表不进入仓库。没有私有夹具时只能运行普通回归测试，不能还原完整实验。
 
 ## 样本与冻结
@@ -16,7 +24,7 @@
 
 ## 复核顺序
 
-按 [隔离环境](../part7/README.md) 和 [真实向量](../part7/experiments/README.md) 准备 dev / full 快照与回环嵌入服务。先验证模型权重和本地 GPU，再按 [Part 11](../../docs/part11-evidence-plan.md) 启动本机重排 worker。正式评测前固定代码和题包，测试与实验不要同时重新编译同一个 Maven target。
+按 [隔离环境](../part7/README.md) 和 [真实向量](../part7/experiments/README.md) 准备 dev / full 快照与回环嵌入服务。先验证模型权重和本地 GPU，再按 [Part 11](../../docs/archive/part11-evidence-plan.md) 启动本机重排 worker。正式评测前固定代码和题包，测试与实验不要同时重新编译同一个 Maven target。
 
 ~~~powershell
 node --test "eval/**/*.test.mjs"

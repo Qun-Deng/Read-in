@@ -1,0 +1,220 @@
+{
+  "poolSize": 20,
+  "sse": [
+    {
+      "vus": 10,
+      "duplicate": false,
+      "requests": 30,
+      "done": 30,
+      "conflicts": 0,
+      "invalid": 0,
+      "rejected": 0,
+      "timedOut": 0,
+      "durationMs": 1518.736503,
+      "completedPerSecond": 19.7532619652851,
+      "httpMs": {
+        "p(99)": 665.12829114,
+        "max": 666.924416,
+        "med": 382.1265285,
+        "p(95)": 653.7436104999999
+      },
+      "peakPool": 9,
+      "peakWaiting": 8,
+      "peakHeapMiB": 285,
+      "jvmCpuMs": 6187,
+      "modelCalls": 30,
+      "pending": 0,
+      "livePermits": 0,
+      "unsettled": 0
+    },
+    {
+      "vus": 50,
+      "duplicate": false,
+      "requests": 150,
+      "done": 150,
+      "conflicts": 0,
+      "invalid": 0,
+      "rejected": 0,
+      "timedOut": 0,
+      "durationMs": 1979.393841,
+      "completedPerSecond": 75.78077535303395,
+      "httpMs": {
+        "p(99)": 893.4670862099997,
+        "max": 907.279172,
+        "med": 581.269442,
+        "p(95)": 842.97030135
+      },
+      "peakPool": 20,
+      "peakWaiting": 40,
+      "peakHeapMiB": 281,
+      "jvmCpuMs": 14531,
+      "modelCalls": 150,
+      "pending": 0,
+      "livePermits": 0,
+      "unsettled": 0
+    },
+    {
+      "vus": 100,
+      "duplicate": false,
+      "requests": 300,
+      "done": 300,
+      "conflicts": 0,
+      "invalid": 0,
+      "rejected": 0,
+      "timedOut": 0,
+      "durationMs": 3153.715041,
+      "completedPerSecond": 95.12590582847146,
+      "httpMs": {
+        "med": 853.727556,
+        "p(95)": 1485.8947911,
+        "p(99)": 1573.32346226,
+        "max": 1621.358898
+      },
+      "peakPool": 20,
+      "peakWaiting": 44,
+      "peakHeapMiB": 307,
+      "jvmCpuMs": 22453,
+      "modelCalls": 300,
+      "pending": 0,
+      "livePermits": 0,
+      "unsettled": 0
+    },
+    {
+      "vus": 200,
+      "duplicate": false,
+      "requests": 600,
+      "done": 600,
+      "conflicts": 0,
+      "invalid": 0,
+      "rejected": 0,
+      "timedOut": 0,
+      "durationMs": 5713.545197,
+      "completedPerSecond": 105.01360876869248,
+      "httpMs": {
+        "med": 1793.6622355,
+        "p(95)": 1984.9947193,
+        "p(99)": 2049.3422338200003,
+        "max": 2187.877001
+      },
+      "peakPool": 20,
+      "peakWaiting": 44,
+      "peakHeapMiB": 333,
+      "jvmCpuMs": 38062,
+      "modelCalls": 600,
+      "pending": 0,
+      "livePermits": 0,
+      "unsettled": 0
+    }
+  ],
+  "idempotency": {
+    "vus": 50,
+    "duplicate": true,
+    "requests": 50,
+    "done": 1,
+    "conflicts": 49,
+    "invalid": 0,
+    "rejected": 0,
+    "timedOut": 0,
+    "durationMs": 558.51461,
+    "completedPerSecond": 1.7904634580642396,
+    "httpMs": {
+      "med": 263.4053265,
+      "p(95)": 340.33942229999997,
+      "p(99)": 451.9654966299996,
+      "max": 548.859769
+    },
+    "peakPool": 20,
+    "peakWaiting": 30,
+    "peakHeapMiB": 315,
+    "jvmCpuMs": 1812,
+    "modelCalls": 1,
+    "pending": 0,
+    "livePermits": 0,
+    "unsettled": 0
+  },
+  "contention": {
+    "requests": 100,
+    "admitted": 20,
+    "coldLoads": 1,
+    "elapsedMs": 848
+  },
+  "recovery": {
+    "rows": 80,
+    "elapsedMs": 14,
+    "remaining": 0
+  },
+  "pipeline": {
+    "books": 24,
+    "peakQueued": 23,
+    "elapsedMs": 2965,
+    "chunks": 336
+  },
+  "retrieval": [
+    {
+      "bookRows": 1000,
+      "visible": 500,
+      "queries": 20,
+      "annRecall": 0.98,
+      "annReturned": 100,
+      "exactMs": [
+        5.911699,
+        7.887201
+      ],
+      "annMs": [
+        4.4163,
+        5.125299
+      ],
+      "lexicalMs": [
+        6.1812,
+        7.7038
+      ],
+      "hybridMs": [
+        14.9976,
+        21.000001
+      ],
+      "exactPlan": {
+        "hnsw": false,
+        "sharedHits": 1621,
+        "sharedReads": 0
+      },
+      "annPlan": {
+        "hnsw": true,
+        "sharedHits": 1050,
+        "sharedReads": 0
+      }
+    },
+    {
+      "bookRows": 10000,
+      "visible": 5000,
+      "queries": 20,
+      "annRecall": 0.73,
+      "annReturned": 100,
+      "exactMs": [
+        32.681499,
+        40.5817
+      ],
+      "annMs": [
+        8.3049,
+        11.8426
+      ],
+      "lexicalMs": [
+        69.6574,
+        91.157901
+      ],
+      "hybridMs": [
+        139.081499,
+        178.243501
+      ],
+      "exactPlan": {
+        "hnsw": false,
+        "sharedHits": 16146,
+        "sharedReads": 0
+      },
+      "annPlan": {
+        "hnsw": true,
+        "sharedHits": 2360,
+        "sharedReads": 7
+      }
+    }
+  ]
+}

@@ -47,6 +47,9 @@ export function fingerprint(config) {
   if (config.arms?.B?.includes('evidence-plan')) {
     files.push('eval/part11/rerank.py','eval/part12/run.mjs','eval/part12/sets.mjs')
   }
+  if (config.arms?.B?.includes('query-frame')) {
+    files.push('eval/part11/rerank.py','eval/part12/rebuild.mjs','eval/part12/metrics.mjs','eval/part12/closure.mjs')
+  }
   if (config.ids.some(id=>['cross-25','permission-07'].includes(id))) {
     visit('frontend/src')
     files.push('frontend/package-lock.json')

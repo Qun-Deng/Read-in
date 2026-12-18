@@ -2,7 +2,7 @@
 
 **结论：明确偏好走直答有收益；检索精排在独立实验中有收益。整条问答路径没有稳定优于 Part 10，不能据此宣称可发布。**
 
-[实现和复核](../../docs/part11-evidence-plan.md) · [机器可读报告](part11-live-v1.json) · [Part 10 基线](part10-live-v1.md)
+[实现和复核](../../docs/archive/part11-evidence-plan.md) · [机器可读报告](part11-live-v1.json) · [Part 10 基线](part10-live-v1.md)
 
 ## 主回归
 

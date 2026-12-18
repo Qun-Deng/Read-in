@@ -6,6 +6,8 @@ const fixture = __FIXTURE__
 const done = new Counter('completed')
 const conflict = new Counter('conflict')
 const invalid = new Counter('invalid')
+const rejected = new Counter('rejected')
+const timedOut = new Counter('timed_out')
 export const options = {
   scenarios: {load:{executor:'per-vu-iterations',vus:fixture.vus,iterations:fixture.iterations,maxDuration:'120s'}},
   summaryTrendStats: ['med','p(95)','p(99)','max']
@@ -26,11 +28,14 @@ export default function () {
   done.add(ok?1:0)
   conflict.add(busy?1:0)
   invalid.add(!ok&&!busy?1:0)
+  rejected.add(res.status===429 || text.includes('"code":429') ? 1 : 0)
+  timedOut.add(res.error_code===1050 || res.status===504 || text.includes('"code":504') ? 1 : 0)
 }
 export function handleSummary(data) {
   const m=data.metrics,elapsed=data.state.testRunDurationMs
   return {stdout:'P14 '+JSON.stringify({vus:fixture.vus,duplicate:fixture.duplicate,requests:m.http_reqs.values.count,
     done:m.completed.values.count,conflicts:m.conflict.values.count,invalid:m.invalid.values.count,
+    rejected:m.rejected.values.count,timedOut:m.timed_out.values.count,
     durationMs:elapsed,completedPerSecond:m.completed.values.count*1000/elapsed,
     httpMs:m.http_req_duration.values})+'\n'}
 }

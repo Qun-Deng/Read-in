@@ -2,7 +2,7 @@
 
 **决策：不把整套实验编排切成生产默认。** 主检索和执行完成率改善，但引用门槛、已读后拒答、跨书证据匹配没有同步改善。版本保持可退回原路径；此后优先验证后端并发和一致性。
 
-[实现与开关](../../docs/part12-agent-rag.md) · [运行与封存](../part12/README.md) · [聚合数据](part12-live-v1.json) · [Part 11 基线](part11-live-v1.md)
+[实现与开关](../../docs/archive/part12-agent-rag.md) · [运行与封存](../part12/README.md) · [聚合数据](part12-live-v1.json) · [Part 11 基线](part11-live-v1.md)
 
 ## 版本与口径
 

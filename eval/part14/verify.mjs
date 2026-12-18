@@ -2,7 +2,17 @@ import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 
 const data=JSON.parse(readFileSync(new URL('../results/part14-load-v1.json',import.meta.url)))
-for (const arm of [data.baseline,data.optimized]) {
+const rebuild=JSON.parse(readFileSync(new URL('../results/part14-load-rebuild.json',import.meta.url)))
+assert.equal(rebuild.poolSize,20)
+assert.equal(rebuild.contention.coldLoads,1)
+assert.equal(rebuild.sse.reduce((n,row)=>n+row.requests,0),1080)
+for (const r of [...rebuild.sse,rebuild.idempotency]) {
+  assert.equal(r.rejected,0)
+  assert.equal(r.timedOut,0)
+  assert.equal(r.done,r.duplicate?1:r.vus*3)
+  assert.equal(r.conflicts,r.duplicate?49:0)
+}
+for (const arm of [data.baseline,data.optimized,rebuild]) {
   assert.deepEqual(arm.sse.map(r=>r.vus),[10,50,100,200])
   for (const r of [...arm.sse,arm.idempotency]) {
     assert.equal(r.invalid,0)
