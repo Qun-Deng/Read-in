@@ -88,7 +88,7 @@ class BudgetReservationsIntegrationTest {
             assertThatThrownBy(()->b.dispatch(id)).isInstanceOf(BusinessException.class);
             var event = new UsageEvent(user,null,null,null,"QA",AiPhase.ANSWER,CallType.CHAT,"system",
                     "deepseek-flash",false,false,CallStatus.SUCCESS,new TokenUsage(40,10,50,UsageSource.ACTUAL),
-                    new BigDecimal("0.0000084"),1L,null,null);
+                    new BigDecimal("0.000024"),1L,null,null);
             var one=pool.submit(()->a.settle(id,event));
             var two=pool.submit(()->b.settle(id,event));
             one.get();
@@ -112,6 +112,23 @@ class BudgetReservationsIntegrationTest {
         assertThat(b.used(user,Instant.EPOCH).totalTokens()).isEqualTo(42);
     }
 
+    @Test void mismatchedReceiptsKeepTheHoldAndReconciliationNeverRepricesTheReservation() {
+        var id = a.reserve(user,ctx,"deepseek-flash",false,120,80);
+        a.dispatch(id);
+        var wrongRate = new UsageEvent(user,null,null,null,"QA",AiPhase.ANSWER,CallType.CHAT,"system",
+                "deepseek-flash",false,false,CallStatus.SUCCESS,new TokenUsage(40,10,50,UsageSource.ACTUAL),
+                BigDecimal.ZERO,1L,null,null);
+        a.settle(id,wrongRate);
+        assertThat(b.used(user,Instant.EPOCH).totalTokens()).isEqualTo(200);
+        assertThat(b.used(user,Instant.EPOCH).totalCostUsd()).isEqualByComparingTo("0.00013200");
+        assertThat(b.reconcile(id,50,new BigDecimal("0.00000840"),"verified")).isTrue();
+        assertThat(a.used(user,Instant.EPOCH).totalTokens()).isEqualTo(50);
+        assertThat(db.queryForObject("SELECT reserved_usd FROM ai_budget_reservations WHERE call_id=?",
+                BigDecimal.class,id)).isEqualByComparingTo("0.00013200");
+        assertThat(db.queryForObject("SELECT reserved_tokens FROM ai_budget_reservations WHERE call_id=?",
+                Long.class,id)).isEqualTo(200);
+    }
+
     @Test void monthAndRunStillIncludeEarlierDatesAfterCombinedAggregation() {
         var limit=props.getBudget();
         limit.setDailyTokenLimit(5000);
@@ -121,18 +138,42 @@ class BudgetReservationsIntegrationTest {
         db.update("UPDATE ai_budget_reservations SET created_at=now()-interval '35 days' WHERE call_id=?",id);
         assertThatThrownBy(()->b.reserve(user,run,"deepseek-flash",false,1,0))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("本轮");
-        limit.setMonthlyCostUsdLimit(new BigDecimal("0.00001400"));
+        limit.setMonthlyCostUsdLimit(new BigDecimal("0.00003000"));
         a.reserve(user,ctx,"deepseek-flash",false,100,0);
         assertThatThrownBy(()->b.reserve(user,ctx,"deepseek-flash",false,1,0))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("本月");
     }
 
     @Test void currencyBudgetCoversOtherReadersAndRejectsUnknownPrices() {
-        props.getBudget().setPlatformDailyCostUsdLimit(new BigDecimal("0.00001400"));
+        props.getBudget().setPlatformDailyCostUsdLimit(new BigDecimal("0.00003000"));
         a.reserve(user,ctx,"deepseek-flash",false,100,0);
         assertThatThrownBy(()->b.reserve(null,ctx,"deepseek-flash",false,1,0)).isInstanceOf(BusinessException.class);
         assertThatThrownBy(()->b.reserve(user,ctx,"unknown",false,1,0)).isInstanceOf(BusinessException.class);
         assertThat(a.reserve(user,ctx,"unknown",true,5000,5000)).isNull();
+    }
+
+    @Test void matchedTokenizerReducesTheActualHoldWithoutWeakeningEitherCap() {
+        var model = mock(ChatModel.class);
+        var router = mock(UserAiModelRouter.class);
+        when(router.resolveRoute(any(),any())).thenReturn(new AiRoutePlan(
+                new AiRoutePlan.ModelEndpoint("system","gpt-4o",model,false,false), List.of()));
+        when(model.call(any(Prompt.class))).thenThrow(new IllegalStateException("response lost"));
+        var gateway = new AiGatewayService(router,null,null,prices,new AiUsageLedger(db,Optional.empty()),props);
+        ReflectionTestUtils.setField(gateway,"reservations",a);
+        var prompt = new Prompt("中文".repeat(100),
+                org.springframework.ai.openai.OpenAiChatOptions.builder().maxTokens(10).build());
+        props.getBudget().setDailyTokenLimit(270);
+        props.getBudget().setDailyCostUsdLimit(new BigDecimal("0.00074999"));
+        assertThatThrownBy(() -> UserContext.callAs(user, () -> gateway.call(prompt))).isInstanceOf(BusinessException.class);
+        props.getBudget().setDailyCostUsdLimit(new BigDecimal("0.00075000"));
+        props.getBudget().setDailyTokenLimit(269);
+        assertThatThrownBy(() -> UserContext.callAs(user, () -> gateway.call(prompt))).isInstanceOf(BusinessException.class);
+        verify(model, never()).call(any(Prompt.class));
+        props.getBudget().setDailyTokenLimit(270);
+        assertThatThrownBy(() -> UserContext.callAs(user, () -> gateway.call(prompt))).isInstanceOf(IllegalStateException.class);
+        assertThat(b.used(user,Instant.EPOCH).totalTokens()).isEqualTo(270);
+        assertThat(b.used(user,Instant.EPOCH).totalCostUsd()).isEqualByComparingTo("0.00075000");
+        verify(model).call(any(Prompt.class));
     }
 
     @Test void fallbackMustObtainNewQuotaAndCannotReuseAnAmbiguousAttempt() {
@@ -177,7 +218,8 @@ class BudgetReservationsIntegrationTest {
         assertThat(a.used(user,Instant.EPOCH).totalTokens()).isZero();
         var subscription=flux.subscribe();
         subscription.dispose();
-        assertThat(db.queryForObject("SELECT state FROM ai_budget_reservations",String.class)).isEqualTo("REVIEW");
+        org.awaitility.Awaitility.await().atMost(5,TimeUnit.SECONDS).untilAsserted(() ->
+                assertThat(db.queryForObject("SELECT state FROM ai_budget_reservations",String.class)).isEqualTo("REVIEW"));
         assertThat(b.used(user,Instant.EPOCH).totalTokens()).isGreaterThan(4096);
         assertThatThrownBy(()->flux.blockLast(java.time.Duration.ofSeconds(4))).isInstanceOf(BusinessException.class);
         verify(model,times(1)).stream(any(Prompt.class));

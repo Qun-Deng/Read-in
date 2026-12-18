@@ -43,7 +43,10 @@ import org.springframework.stereotype.Service;
  * StateGraph-orchestrated bounded agent loop for 伴读助手:
  * load_memory_profile → plan_and_route → execute_tools (parallel virtual threads)
  * → reflect_and_refine (bounded conditional re-query loop) → finalize_context.
+ *
+ * @deprecated Frozen for the legacy assistant stream. New tasks belong in the reading agent.
  */
+@Deprecated
 @Service
 public class AssistantSkill {
     static final int NOTE_LIMIT = 6;

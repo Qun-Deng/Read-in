@@ -1,9 +1,16 @@
 package com.readingagent.modules.ai.gateway;
 
+import com.knuddels.jtokkit.Encodings;
+import com.knuddels.jtokkit.api.Encoding;
+import com.knuddels.jtokkit.api.EncodingType;
 import java.util.List;
+import java.util.Locale;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
 /**
  * Extracts actual token usage from provider metadata or falls back to a deterministic
@@ -26,18 +33,58 @@ public final class TokenUsageEstimator {
         public static TokenUsage unknown() {
             return new TokenUsage(null, null, null, UsageSource.UNKNOWN);
         }
+
+        boolean completeReceipt() {
+            return source == UsageSource.ACTUAL && promptTokens != null && promptTokens > 0
+                    && completionTokens != null && completionTokens >= 0 && totalTokens != null
+                    && totalTokens == (long) promptTokens + completionTokens;
+        }
     }
 
     private TokenUsageEstimator() {
     }
 
+    // No matching local DeepSeek tokenizer: do not present OpenAI BPE counts as provider usage.
+    enum Estimator {
+        O200K_BASE, CJK_HEURISTIC;
+
+        static Estimator forModel(String model) {
+            String key = model == null ? "" : model.trim().toLowerCase(Locale.ROOT);
+            // Restrict OpenAI's tiktoken/model.py mapping to supported chat families and snapshots.
+            return key.matches("gpt-(4o(-mini)?|4\\.1(-mini|-nano)?)(-\\d{4}-\\d{2}-\\d{2})?")
+                    ? O200K_BASE : CJK_HEURISTIC;
+        }
+
+        int count(String text) {
+            if (text == null || text.isEmpty()) return 0;
+            return this == O200K_BASE ? OpenAiEncoding.VALUE.countTokensOrdinary(text) : estimateTextTokens(text);
+        }
+    }
+
+    private static final class OpenAiEncoding {
+        static final Encoding VALUE = Encodings.newLazyEncodingRegistry().getEncoding(EncodingType.O200K_BASE);
+    }
+
     public static TokenUsage resolveChat(Usage providerUsage, Prompt prompt, String completionText) {
+        return resolveChat(providerUsage, prompt, completionText, null);
+    }
+
+    static TokenUsage resolveChat(Usage providerUsage, Prompt prompt, String completionText, String model) {
         TokenUsage actual = fromProviderUsage(providerUsage);
         if (actual != null) {
             return actual;
         }
-        int promptEst = estimatePromptTokens(prompt);
-        int completionEst = estimateTextTokens(completionText);
+        Estimator estimator = Estimator.forModel(model);
+        int promptEst;
+        int completionEst;
+        try {
+            promptEst = estimatePromptTokens(prompt, estimator);
+            completionEst = estimator.count(completionText);
+        } catch (RuntimeException | LinkageError unavailable) {
+            if (estimator != Estimator.O200K_BASE) throw unavailable;
+            promptEst = estimatePromptTokens(prompt);
+            completionEst = estimateTextTokens(completionText);
+        }
         if (promptEst == 0 && completionEst == 0) {
             return TokenUsage.unknown();
         }
@@ -79,13 +126,15 @@ public final class TokenUsageEstimator {
         if (!hasPrompt && !hasCompletion && !hasTotal) {
             return null;
         }
-        int resolvedPrompt = prompt == null ? 0 : prompt;
-        int resolvedCompletion = completion == null ? 0 : completion;
-        int resolvedTotal = hasTotal ? total : (resolvedPrompt + resolvedCompletion);
-        return new TokenUsage(resolvedPrompt, resolvedCompletion, resolvedTotal, UsageSource.ACTUAL);
+        // Missing directions or totals are not receipts for zero-cost tokens.
+        return new TokenUsage(prompt, completion, total, UsageSource.ACTUAL);
     }
 
     public static int estimatePromptTokens(Prompt prompt) {
+        return estimatePromptTokens(prompt, Estimator.CJK_HEURISTIC);
+    }
+
+    static int estimatePromptTokens(Prompt prompt, Estimator estimator) {
         if (prompt == null || prompt.getInstructions() == null || prompt.getInstructions().isEmpty()) {
             return 0;
         }
@@ -94,10 +143,27 @@ public final class TokenUsageEstimator {
             if (message == null) {
                 continue;
             }
-            int msgTokens = estimateTextTokens(message.getText());
+            int msgTokens = estimator.count(message.getText());
+            if (message instanceof AssistantMessage assistant) {
+                for (var call : assistant.getToolCalls()) {
+                    msgTokens += estimator.count(call.id()) + estimator.count(call.name()) + estimator.count(call.arguments());
+                }
+            }
+            if (message instanceof ToolResponseMessage tools) {
+                for (var result : tools.getResponses()) {
+                    msgTokens += estimator.count(result.id()) + estimator.count(result.name()) + estimator.count(result.responseData());
+                }
+            }
             if (msgTokens > 0) {
                 // Small per-message framing overhead.
                 total += msgTokens + 4;
+            }
+        }
+        if (prompt.getOptions() instanceof ToolCallingChatOptions tools && tools.getToolCallbacks() != null) {
+            for (var tool : tools.getToolCallbacks()) {
+                var def = tool.getToolDefinition();
+                if (def == null) continue;
+                total += estimator.count(def.name()) + estimator.count(def.description()) + estimator.count(def.inputSchema());
             }
         }
         return total;

@@ -1,6 +1,7 @@
 package com.readingagent.modules.plan.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.common.security.AiRateLimiter;
 import com.readingagent.modules.plan.model.dto.CreatePlanProposalRequest;
 import com.readingagent.modules.plan.model.dto.CreateReplanProposalRequest;
 import com.readingagent.modules.plan.model.vo.PlanProposalVO;
@@ -22,12 +23,15 @@ public class PlanController {
     private final PlanProposalService plans;
     private final PlanReplanService replans;
     private final int bookLimit;
+    private final AiRateLimiter rateLimiter;
 
     public PlanController(PlanProposalService plans, PlanReplanService replans,
-                          @Value("${plan.agent.book-limit:10}") int bookLimit) {
+                          @Value("${plan.agent.book-limit:10}") int bookLimit,
+                          AiRateLimiter rateLimiter) {
         this.plans = plans;
         this.replans = replans;
         this.bookLimit = bookLimit;
+        this.rateLimiter = rateLimiter;
     }
 
     @GetMapping("/book-limit")
@@ -38,6 +42,7 @@ public class PlanController {
     @PostMapping("/proposals")
     public Result<PlanProposalVO> createProposal(
             @Valid @RequestBody CreatePlanProposalRequest request) {
+        rateLimiter.checkCurrentUserRequest();
         return Result.success(plans.create(request));
     }
 
@@ -49,11 +54,13 @@ public class PlanController {
     @PostMapping("/replan-proposals")
     public Result<PlanProposalVO> createReplan(
             @Valid @RequestBody CreateReplanProposalRequest request) {
+        rateLimiter.checkCurrentUserRequest();
         return Result.success(replans.createManual(request));
     }
 
     @PostMapping("/proposals/{proposalId}/confirm")
     public Result<ReadingPlanVO> confirm(@PathVariable Long proposalId) {
+        rateLimiter.checkCurrentUserRequest();
         return Result.success(plans.confirm(proposalId));
     }
 

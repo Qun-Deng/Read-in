@@ -1,6 +1,7 @@
 package com.readingagent.modules.assistant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -128,11 +129,12 @@ class LegacyStreamContractIntegrationTest {
         }
         async.complete();
         assertThat(cancelled.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(jdbc.queryForList("""
+        // Cancellation wakes the delivery worker; the servlet callback no longer writes to JDBC.
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertThat(jdbc.queryForList("""
                 SELECT a.status || ':' || r.status FROM chat_messages a
                 JOIN agent_runs r USING (user_id, session_id, request_id)
                 WHERE a.user_id=? AND a.request_id=? AND a.role='ASSISTANT'
-                """, String.class, user, id)).containsExactly(timeout ? "FAILED:FAILED" : "FAILED:CANCELLED");
+                """, String.class, user, id)).containsExactly(timeout ? "FAILED:FAILED" : "FAILED:CANCELLED"));
         assertThat(response()).contains("event:error", "409").doesNotContain("event:done");
         verify(generator).stream(anyString(), anyList(), any());
     }

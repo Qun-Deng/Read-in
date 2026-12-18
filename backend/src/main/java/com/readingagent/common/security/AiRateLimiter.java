@@ -55,6 +55,12 @@ public class AiRateLimiter {
         this.clock = clock;
     }
 
+    public void checkCurrentUserRequest() {
+        Long userId = UserContext.getUserId();
+        if (userId == null) throw new BusinessException(401, "Unauthorized");
+        checkRequest(userId);
+    }
+
     public void checkRequest(Long userId) {
         if (!enabled || userId == null) {
             return;

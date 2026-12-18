@@ -4,14 +4,25 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.modules.ai.gateway.AiUsageLedger.SpendTotals;
 import com.readingagent.modules.ai.gateway.AiUsageLedger.UsageEvent;
 import com.readingagent.modules.ai.gateway.TokenUsageEstimator.TokenUsage;
-import com.readingagent.modules.ai.gateway.TokenUsageEstimator.UsageSource;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.ModelOptionsUtils;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.openai.api.ResponseFormat;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -22,6 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Admission and settlement commit independently of the enclosing business transaction. */
 @Service
 public class BudgetReservations {
+    private static final Logger log = LoggerFactory.getLogger(BudgetReservations.class);
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
     private final AiGatewayProperties.Budget limits;
@@ -44,24 +56,114 @@ public class BudgetReservations {
         return limits.isEnabled() && !(byok && limits.isByokExempt());
     }
 
+    enum InputPolicy { O200K_TEXT, DEEPSEEK_UTF8, FULL_BYTES }
+    private static final Set<String> DEEPSEEK_TEXT = Set.of(
+            "deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner");
+
+    /** countedText excludes framing. estimatedInput is diagnostic, never used for admission. */
+    record PromptBudget(TokenUsageEstimator.Estimator estimator, Integer countedText, int estimatedInput,
+                        int inputLimit, int outputLimit, InputPolicy policy, int byteEnvelope) {
+        long authorizedTokens() {
+            return (long) inputLimit + outputLimit;
+        }
+    }
+
+    static PromptBudget promptBudget(Prompt prompt, String model) {
+        return promptBudget(prompt, model, null);
+    }
+
+    static PromptBudget promptBudget(Prompt prompt, String model, ChatOptions defaults) {
+        Integer max = AiGatewayService.outputBound(prompt.getOptions());
+        if (max != null && max <= 0) throw new BusinessException(400, "无效的模型输出上限");
+        int output = max == null ? 4096 : max;
+        var estimator = TokenUsageEstimator.Estimator.forModel(model);
+        int messagesBound = messageBound(prompt);
+        int envelope = Math.toIntExact(messagesBound + optionBytes(prompt.getOptions()) + optionBytes(defaults));
+        if (model != null && DEEPSEEK_TEXT.contains(model) && !prompt.getInstructions().isEmpty()
+                && plainText(prompt) && textOptions(prompt.getOptions(), true) && textOptions(defaults, true)) {
+            // Same envelope as plain chat: JSON_OBJECT and thinking.disabled are fixed
+            // protocol switches, not schema/prompt text. Never discount a single content byte.
+            return new PromptBudget(estimator, null, TokenUsageEstimator.estimatePromptTokens(prompt),
+                    messagesBound, output, InputPolicy.DEEPSEEK_UTF8, envelope);
+        }
+        if (estimator == TokenUsageEstimator.Estimator.O200K_BASE && plainText(prompt)
+                && textOptions(prompt.getOptions(), false) && textOptions(defaults, false)) {
+            try {
+                long count = 0;
+                for (var message : prompt.getInstructions()) count += estimator.count(message.getText());
+                int messages = prompt.getInstructions().size();
+                // Keep the previous 128/request + 32/message envelope, replace only the text bytes.
+                return new PromptBudget(estimator, Math.toIntExact(count), Math.toIntExact(count + 4L * messages),
+                        Math.toIntExact(count + 128 + 32L * messages), output, InputPolicy.O200K_TEXT, envelope);
+            } catch (RuntimeException | LinkageError unavailable) {
+                log.warn("Tokenizer unavailable, retaining byte authorization cause={}", unavailable.getClass().getSimpleName());
+            }
+        }
+        return new PromptBudget(TokenUsageEstimator.Estimator.CJK_HEURISTIC, null,
+                TokenUsageEstimator.estimatePromptTokens(prompt), envelope, output, InputPolicy.FULL_BYTES, envelope);
+    }
+
+    private static boolean plainText(Prompt prompt) {
+        return prompt.getInstructions().stream().allMatch(message -> message.getText() != null && (
+                message instanceof SystemMessage
+                || message instanceof UserMessage user && user.getMedia().isEmpty()
+                || message instanceof AssistantMessage assistant && assistant.getToolCalls().isEmpty()
+                    && assistant.getMedia().isEmpty()));
+    }
+
+    private static boolean textOptions(ChatOptions options, boolean allowFixedControls) {
+        if (options == null) return true;
+        if (options instanceof ToolCallingChatOptions tools
+                && (tools.getToolNames() != null && !tools.getToolNames().isEmpty()
+                || tools.getToolCallbacks() != null && !tools.getToolCallbacks().isEmpty())) return false;
+        if (!(options instanceof OpenAiChatOptions ai)) return true;
+        var format = ai.getResponseFormat();
+        var body = ai.getExtraBody();
+        return (format == null || allowFixedControls && format.getType() == ResponseFormat.Type.JSON_OBJECT
+                    && format.getJsonSchema() == null && format.getSchema() == null)
+                && (body == null || body.isEmpty()
+                    || allowFixedControls && Map.of("thinking", Map.of("type", "disabled")).equals(body))
+                && (ai.getTools() == null || ai.getTools().isEmpty()) && ai.getToolChoice() == null
+                && ai.getWebSearchOptions() == null && ai.getOutputAudio() == null;
+    }
+
     public static int promptBound(Prompt prompt) {
+        return Math.toIntExact(messageBound(prompt) + optionBytes(prompt.getOptions()));
+    }
+
+    private static int messageBound(Prompt prompt) {
         long bytes = 128;
         for (var message : prompt.getInstructions()) {
             bytes += 32L + size(message.getText());
-            if (message instanceof org.springframework.ai.chat.messages.AssistantMessage assistant) {
-                for (var call : assistant.getToolCalls()) bytes += 64L + size(call.arguments()) + size(call.name());
+            if (message instanceof AssistantMessage assistant) {
+                for (var call : assistant.getToolCalls()) {
+                    bytes += 64L + size(call.id()) + size(call.arguments()) + size(call.name());
+                }
             }
-            if (message instanceof org.springframework.ai.chat.messages.ToolResponseMessage tools) {
-                for (var result : tools.getResponses()) bytes += 64L + size(result.responseData());
-            }
-        }
-        if (prompt.getOptions() instanceof ToolCallingChatOptions tools && tools.getToolCallbacks()!=null) {
-            for (var tool : tools.getToolCallbacks()) {
-                var def = tool.getToolDefinition();
-                bytes += 64L + size(def.name()) + size(def.description()) + size(def.inputSchema());
+            if (message instanceof ToolResponseMessage tools) {
+                for (var result : tools.getResponses()) {
+                    bytes += 64L + size(result.id()) + size(result.name()) + size(result.responseData());
+                }
             }
         }
         return Math.toIntExact(bytes);
+    }
+
+    private static long optionBytes(ChatOptions options) {
+        long bytes = 0;
+        if (options instanceof ToolCallingChatOptions tools && tools.getToolCallbacks()!=null) {
+            for (var tool : tools.getToolCallbacks()) {
+                var def = tool.getToolDefinition();
+                if (def == null) throw new BusinessException(400, "无法确定工具定义的预算");
+                bytes += 64L + size(def.name()) + size(def.description()) + size(def.inputSchema());
+            }
+        }
+        if (options instanceof OpenAiChatOptions ai) {
+            if (ai.getTools() != null && !ai.getTools().isEmpty()) bytes += size(ModelOptionsUtils.toJsonString(ai.getTools()));
+            if (ai.getResponseFormat() != null) bytes += size(ModelOptionsUtils.toJsonString(ai.getResponseFormat()));
+            if (ai.getExtraBody() != null && !ai.getExtraBody().isEmpty()) bytes += size(ModelOptionsUtils.toJsonString(ai.getExtraBody()));
+        }
+        return bytes;
     }
 
     public static int embeddingBound(List<String> texts) {
@@ -69,7 +171,12 @@ public class BudgetReservations {
     }
 
     private static int size(String text) {
-        return text == null ? 0 : text.getBytes(StandardCharsets.UTF_8).length;
+        if (text == null) return 0;
+        // String.getBytes replaces lone surrogates with a single '?', not UTF-8 U+FFFD.
+        if (!StandardCharsets.UTF_8.newEncoder().canEncode(text)) {
+            throw new BusinessException(400, "模型输入包含无效的 Unicode 字符");
+        }
+        return text.getBytes(StandardCharsets.UTF_8).length;
     }
 
     public UUID reserve(Long user, AiCallContext.Snapshot ctx, String model, boolean byok, int input, int output) {
@@ -79,7 +186,7 @@ public class BudgetReservations {
         boolean money = (!byok && positive(limits.getPlatformDailyCostUsdLimit()))
                 || positive(limits.getDailyCostUsdLimit()) || positive(limits.getMonthlyCostUsdLimit())
                 || positive(limits.getPerRunCostUsdLimit());
-        BigDecimal cost = prices.calculateCostUsd(model, new TokenUsage(input,output,null,UsageSource.ESTIMATED));
+        BigDecimal cost = prices.costForTokens(model, input, output);
         if (cost==null && money) throw new BusinessException(429,"模型价格未知，无法预留费用");
         BigDecimal usd = cost==null ? BigDecimal.ZERO : cost;
         long tokens = (long)input+output;
@@ -175,7 +282,7 @@ public class BudgetReservations {
             settle(id,event);
         } catch (RuntimeException failure) {
             // Never replay a completed provider operation on ledger failure. Keep the hold.
-            org.slf4j.LoggerFactory.getLogger(BudgetReservations.class).error(
+            log.error(
                     "AI settlement requires reconciliation callId={} cause={}",id,failure.getClass().getSimpleName());
         }
     }
@@ -183,19 +290,30 @@ public class BudgetReservations {
     public void settle(UUID id, UsageEvent event) {
         tx.executeWithoutResult(s->{
             TokenUsage usage=event.usage();
-            boolean actual=event.status()==AiUsageLedger.CallStatus.SUCCESS && usage!=null
-                    && usage.source()==UsageSource.ACTUAL && usage.totalTokens()!=null
-                    && usage.promptTokens()!=null && usage.completionTokens()!=null && event.costUsd()!=null
-                    && usage.totalTokens()==(long)usage.promptTokens()+usage.completionTokens();
-            int updated=db.update("""
+            boolean actual=event.status()==AiUsageLedger.CallStatus.SUCCESS && usage!=null && usage.completeReceipt()
+                    && event.costUsd()!=null && prices.resolve(event.model()).isPresent()
+                    && prices.calculateCostUsd(event.model(),usage).compareTo(event.costUsd())==0;
+            var updated=db.query("""
                     UPDATE ai_budget_reservations
                     SET state=CASE WHEN state='RESERVED' THEN 'RELEASED' WHEN ? THEN 'SETTLED' ELSE 'REVIEW' END,
                         charged_tokens=CASE WHEN ? THEN CAST(? AS bigint) END, charged_usd=CASE WHEN ? THEN CAST(? AS numeric) END,
                         settled_at=clock_timestamp()
                     WHERE call_id=? AND user_id IS NOT DISTINCT FROM ? AND state IN ('RESERVED','IN_FLIGHT','REVIEW')
                         AND settled_at IS NULL
-                    """,actual,actual,actual?usage.totalTokens():null,actual,event.costUsd(),id,event.userId());
-            if (updated==1) ledger.persist(event,id);
+                    RETURNING reserved_tokens, reserved_usd
+                    """, (rs,i) -> new SpendTotals(rs.getLong(1),rs.getBigDecimal(2)),
+                    actual,actual,actual?usage.totalTokens():null,actual,event.costUsd(),id,event.userId());
+            if (updated.isEmpty()) return;
+            ledger.persist(event,id);
+            var hold = updated.getFirst();
+            if (actual && (usage.totalTokens() > hold.totalTokens() || event.costUsd().compareTo(hold.totalCostUsd()) > 0)) {
+                // Charge the full receipt, not a clipped value, and preserve the original reservation.
+                log.error("AI receipt exceeds authorization callId={} reservedTokens={} chargedTokens={} reservedUsd={} chargedUsd={}",
+                        id, hold.totalTokens(), usage.totalTokens(), hold.totalCostUsd(), event.costUsd());
+            }
+            log.debug("AI receipt callId={} status={} source={} input={} output={} usd={} settled={}",
+                    id, event.status(), usage == null ? null : usage.source(), usage == null ? null : usage.promptTokens(),
+                    usage == null ? null : usage.completionTokens(), event.costUsd(), actual);
         });
     }
 

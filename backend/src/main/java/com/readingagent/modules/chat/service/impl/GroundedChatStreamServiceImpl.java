@@ -1,13 +1,14 @@
 package com.readingagent.modules.chat.service.impl;
 
 import com.readingagent.common.exception.BusinessException;
-import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.ai.gateway.AiCallContext;
+import com.readingagent.modules.assistant.service.AgentSseStream;
+import com.readingagent.modules.assistant.service.LegacyStreamDelivery;
 import com.readingagent.modules.chat.generation.StreamingAnswerGenerator;
 import com.readingagent.modules.chat.model.dto.ChatQuestionRequest;
-import com.readingagent.modules.assistant.service.AgentSseStream;
-import com.readingagent.modules.chat.model.vo.ChatTurnVO;
+import com.readingagent.modules.chat.model.vo.ChatCitationVO;
 import com.readingagent.modules.chat.model.vo.ChatStreamMeta;
+import com.readingagent.modules.chat.model.vo.ChatTurnVO;
 import com.readingagent.modules.chat.model.vo.GroundedAnswerVO;
 import com.readingagent.modules.chat.service.ChatSessionService;
 import com.readingagent.modules.chat.service.GroundedChatStreamService;
@@ -16,22 +17,17 @@ import com.readingagent.modules.rag.citation.ValidatedAnswer;
 import com.readingagent.modules.rag.context.ContextPacket;
 import com.readingagent.modules.rag.context.ConversationMessage;
 import com.readingagent.modules.rag.context.RagContextBuilder;
-import com.readingagent.modules.chat.model.vo.ChatCitationVO;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import reactor.core.publisher.BaseSubscriber;
-import reactor.core.publisher.Flux;
 
 @Service
 public class GroundedChatStreamServiceImpl implements GroundedChatStreamService {
@@ -70,8 +66,8 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
         SseEmitter emitter = createEmitter();
         String chain = request.reviewSpineIndex() == null ? "BOOK_CHAT" : "CHAPTER_REVIEW";
         var stream = new AgentSseStream(emitter, chain, request.requestId(), request.sessionId(), onFinished);
-        var session = new StreamSession(userId, stream);
-        executor.execute(() -> UserContext.runAs(userId, () -> prepare(userId, bookId, request, session)));
+        LegacyStreamDelivery.submit(executor, userId, stream, timeoutMs,
+                delivery -> prepare(bookId, request, stream, delivery));
         return emitter;
     }
 
@@ -79,172 +75,91 @@ public class GroundedChatStreamServiceImpl implements GroundedChatStreamService 
         return new SseEmitter(timeoutMs);
     }
 
-    private void prepare(
-            Long userId, Long bookId, ChatQuestionRequest request, StreamSession session) {
-        try {
-            var turn = chatSessions.startTurn(bookId, request);
-            if (turn.answer() == null) {
-                session.trackPendingTurn(turn);
-            }
-            session.meta(turn.sessionId(), turn.requestId());
-            if (session.cancelled()) {
-                session.releasePendingTurn("Client disconnected");
+    private void prepare(Long bookId, ChatQuestionRequest request, AgentSseStream stream,
+                         LegacyStreamDelivery delivery) {
+        var turn = chatSessions.startTurn(bookId, request);
+        stream.bind(turn.sessionId(), null);
+        if (turn.answer() != null) {
+            stream.send("meta", new ChatStreamMeta(turn.sessionId(), turn.requestId()));
+            stream.stage(AgentSseStream.Stage.REPLAY);
+            if (!"COMPLETED".equals(turn.answer().status())) {
+                stream.fail(new BusinessException(409, "Chat turn is already in progress"));
                 return;
             }
-            if (turn.answer() != null) {
-                session.stream.stage(AgentSseStream.Stage.REPLAY);
-                if (!"COMPLETED".equals(turn.answer().status())) {
-                    session.fail(new BusinessException(409, "Chat turn is already in progress"));
-                    return;
-                }
-                session.done(new GroundedAnswerVO(
-                        turn.sessionId(),
-                        turn.requestId(),
-                        turn.answer().content(),
-                        chatSessions.listAnswerCitations(turn.answer().id()).stream()
-                                .map(com.readingagent.modules.chat.model.vo.ChatCitationVO::from)
-                                .toList()));
-                return;
-            }
-
-            List<ConversationMessage> history = chatSessions.recentCompletedMessages(
-                    turn.sessionId(), turn.question().id(), 4);
-            ContextPacket context = history.isEmpty()
-                    ? contextBuilder.build(
-                            bookId, request.question(), request.maxChunkIndex(), request.reviewSpineIndex())
-                    : contextBuilder.build(
-                            bookId, request.question(), request.maxChunkIndex(),
-                            request.reviewSpineIndex(), history);
-            if (session.cancelled()) {
-                session.releasePendingTurn("Client disconnected");
-                return;
-            }
-            if (context.citations().isEmpty()) {
-                if (!session.beginCommit()) return;
-                var answer = chatSessions.completeTurn(
-                        turn.sessionId(), request.requestId(), EMPTY_CONTEXT_ANSWER, java.util.List.of());
-                session.token(EMPTY_CONTEXT_ANSWER);
-                session.done(new GroundedAnswerVO(turn.sessionId(), turn.requestId(),
-                        answer.content(), List.of()));
-                return;
-            }
-            // This endpoint has a persisted turn but no agent_runs row.
-            var correlation = AiCallContext.current().withRun(null, turn.sessionId(), turn.requestId());
-            AiCallContext.runWith(correlation, () -> streamModel(userId, turn, context, session));
-        } catch (Throwable exception) {
-            session.fail(exception);
-        }
-    }
-
-    private void streamModel(
-            Long userId, ChatTurnVO turn,
-            ContextPacket context, StreamSession session) {
-        StringBuilder answer = new StringBuilder();
-        StringBuilder pending = new StringBuilder();
-        Flux<String> stream = answerGenerator.stream(context)
-                .timeout(Duration.ofMillis(timeoutMs))
-                .filter(token -> token != null && !token.isEmpty());
-        var subscriber = new BaseSubscriber<String>() {
-            @Override protected void hookOnNext(String token) {
-                answer.append(token);
-                String text = citationValidator.drainCompleteText(context, pending.append(token));
-                if (!text.isEmpty()) session.token(text);
-            }
-            @Override protected void hookOnError(Throwable error) { session.fail(error); }
-            @Override protected void hookOnComplete() {
-                if (!pending.isEmpty()) session.token(pending.toString());
-                UserContext.runAs(userId, () -> finish(turn, context, answer.toString(), session));
-            }
-        };
-        session.stream.stage(AgentSseStream.Stage.ANSWER);
-        session.stream.subscription(subscriber);
-        if (!session.cancelled()) stream.subscribe(subscriber);
-    }
-
-    private void finish(
-            ChatTurnVO turn,
-            ContextPacket context,
-            String rawAnswer,
-            StreamSession session) {
-        if (session.cancelled()) {
+            delivery.checkActive();
+            stream.done(new GroundedAnswerVO(turn.sessionId(), turn.requestId(), turn.answer().content(),
+                    chatSessions.listAnswerCitations(turn.answer().id()).stream().map(ChatCitationVO::from).toList()));
             return;
         }
-        try {
-            ValidatedAnswer validated = citationValidator.validate(context, rawAnswer);
-            if (validated.citations().isEmpty()) {
-                session.fail(new BusinessException(502, "Answer did not include valid citations"));
+
+        // This endpoint has a persisted turn but no agent_runs row.
+        var correlation = AiCallContext.current().withRun(null, turn.sessionId(), turn.requestId());
+        AiCallContext.runWith(correlation, () -> {
+            GroundedAnswerVO result;
+            try {
+                stream.send("meta", new ChatStreamMeta(turn.sessionId(), turn.requestId()));
+                result = answer(bookId, request, turn, stream, delivery);
+            } catch (Throwable error) {
+                failTurn(turn, stream, delivery.failure(error));
                 return;
             }
-            if (!session.beginCommit()) return;
-            var answer = chatSessions.completeTurn(
-                    turn.sessionId(), turn.requestId(), validated.text(), validated.citations());
-            session.done(new GroundedAnswerVO(
-                    turn.sessionId(),
-                    turn.requestId(),
-                    answer.content(),
-                    validated.citations().stream()
-                            .map(ChatCitationVO::from)
-                            .toList()));
-        } catch (Throwable exception) {
-            session.fail(exception);
-        }
+            if (result.citations().isEmpty()) stream.send("token", Map.of("text", EMPTY_CONTEXT_ANSWER));
+            stream.done(result);
+        });
     }
 
-    /** Persistence and citation formats stay local, transport termination is shared. */
-    private final class StreamSession {
-        private final Long userId;
-        private final AgentSseStream stream;
-        private final AtomicReference<ChatTurnVO> pendingTurn = new AtomicReference<>();
-
-        private StreamSession(Long userId, AgentSseStream stream) {
-            this.userId = userId;
-            this.stream = stream;
-        }
-
-        void trackPendingTurn(ChatTurnVO turn) {
-            pendingTurn.set(turn);
-            stream.onAbort(error -> {
-                if (stream.claimTurn()) releasePendingTurn(error instanceof TimeoutException
-                        ? "Chat stream timed out" : "Chat stream cancelled");
-            });
-        }
-
-        void releasePendingTurn(String reason) {
-            var turn = pendingTurn.getAndSet(null);
-            if (turn == null) return;
-            try {
-                UserContext.runAs(userId, () -> chatSessions.failTurn(turn.sessionId(), turn.requestId(), reason));
-            } catch (RuntimeException error) {
-                log.warn("Cannot settle chat requestId={} cause={}", turn.requestId(), error.getClass().getSimpleName());
-            }
-        }
-
-        void meta(Long sessionId, UUID requestId) {
-            stream.bind(sessionId, null);
-            stream.send("meta", new ChatStreamMeta(sessionId, requestId));
-        }
-
-        void token(String text) { stream.send("token", Map.of("text", text)); }
-
-        boolean beginCommit() {
-            if (!stream.claimTurn()) return false;
+    private GroundedAnswerVO answer(Long bookId, ChatQuestionRequest request, ChatTurnVO turn,
+                                    AgentSseStream stream, LegacyStreamDelivery delivery) {
+        delivery.checkActive();
+        List<ConversationMessage> history = chatSessions.recentCompletedMessages(
+                turn.sessionId(), turn.question().id(), 4);
+        delivery.checkActive();
+        ContextPacket context = history.isEmpty()
+                ? contextBuilder.build(bookId, request.question(), request.maxChunkIndex(), request.reviewSpineIndex())
+                : contextBuilder.build(bookId, request.question(), request.maxChunkIndex(),
+                        request.reviewSpineIndex(), history);
+        delivery.checkActive();
+        if (context.citations().isEmpty()) {
+            delivery.beginCommit();
             stream.stage(AgentSseStream.Stage.COMMIT);
-            return true;
+            var answer = chatSessions.completeTurn(turn.sessionId(), turn.requestId(), EMPTY_CONTEXT_ANSWER, List.of());
+            return new GroundedAnswerVO(turn.sessionId(), turn.requestId(), answer.content(), List.of());
         }
 
-        void done(GroundedAnswerVO answer) {
-            pendingTurn.set(null);
-            stream.done(answer);
+        stream.stage(AgentSseStream.Stage.ANSWER);
+        StringBuilder raw = new StringBuilder();
+        StringBuilder pending = new StringBuilder();
+        delivery.consume(answerGenerator.stream(context), token -> {
+            raw.append(token);
+            String text = citationValidator.drainCompleteText(context, pending.append(token));
+            if (!text.isEmpty()) stream.send("token", Map.of("text", text));
+        });
+        if (!pending.isEmpty()) stream.send("token", Map.of("text", pending.toString()));
+        stream.stage(AgentSseStream.Stage.VALIDATION);
+        ValidatedAnswer validated = citationValidator.validate(context, raw.toString());
+        if (validated.citations().isEmpty()) {
+            throw new BusinessException(502, "Answer did not include valid citations");
         }
+        delivery.beginCommit();
+        stream.stage(AgentSseStream.Stage.COMMIT);
+        var answer = chatSessions.completeTurn(
+                turn.sessionId(), turn.requestId(), validated.text(), validated.citations());
+        return new GroundedAnswerVO(turn.sessionId(), turn.requestId(), answer.content(),
+                validated.citations().stream().map(ChatCitationVO::from).toList());
+    }
 
-        void fail(Throwable error) {
-            var failure = error instanceof BusinessException business ? business
-                    : error instanceof TimeoutException ? new BusinessException(504, "Language model request timed out")
-                    : new BusinessException(500, "Chat stream failed");
-            releasePendingTurn(failure.getMessage());
-            stream.fail(error instanceof TimeoutException ? error : failure);
+    private void failTurn(ChatTurnVO turn, AgentSseStream stream, Throwable error) {
+        var failure = error instanceof BusinessException business ? business
+                : error instanceof TimeoutException ? new BusinessException(504, "Language model request timed out")
+                : new BusinessException(500, "Chat stream failed");
+        String reason = error instanceof CancellationException ? "Chat stream cancelled"
+                : stream.cancelled() && error instanceof TimeoutException ? "Chat stream timed out"
+                : failure.getMessage();
+        try {
+            chatSessions.failTurn(turn.sessionId(), turn.requestId(), reason);
+        } catch (RuntimeException exception) {
+            log.warn("Cannot settle chat requestId={} cause={}", turn.requestId(), exception.getClass().getSimpleName());
         }
-
-        boolean cancelled() { return stream.cancelled(); }
+        stream.fail(error instanceof TimeoutException ? error : failure);
     }
 }

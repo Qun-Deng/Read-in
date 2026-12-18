@@ -8,6 +8,8 @@ import com.readingagent.modules.agent.tool.CrossBookChunkRow;
 import com.readingagent.modules.cache.QueryEmbeddingCache;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.pipeline.embedding.EmbeddingFailures;
+import com.readingagent.modules.pipeline.embedding.QueryVector;
 import com.readingagent.modules.pipeline.parser.SourceAnchor;
 import com.readingagent.modules.retrieval.model.PassageMatch;
 import java.util.List;
@@ -25,7 +27,6 @@ import org.springframework.stereotype.Service;
 @Service
 public class LibraryPassageRetrievalService {
     private static final Logger log = LoggerFactory.getLogger(LibraryPassageRetrievalService.class);
-    private static final int VECTOR_DIMENSIONS = 1536;
 
     private final BookChunkMapper chunkMapper;
     private final Optional<EmbeddingClient> embeddingClient;
@@ -92,15 +93,10 @@ public class LibraryPassageRetrievalService {
             if (queryEmbeddingCache != null) {
                 vectorJson = queryEmbeddingCache.embedQueryVectorJson(client, query);
             } else {
-                List<float[]> vectors = client.embed(List.of(EmbeddingClient.queryText(client, query)));
-                if (vectors.size() != 1 || vectors.getFirst().length != VECTOR_DIMENSIONS) {
-                    throw new IllegalStateException("Expected one 1536-dimensional query embedding");
-                }
-                vectorJson = vectorJson(vectors.getFirst());
+                vectorJson = QueryVector.embed(client, List.of(query)).getFirst();
             }
-        } catch (IllegalStateException exception) {
-            throw exception;
         } catch (RuntimeException exception) {
+            if (!EmbeddingFailures.allowsLexicalFallback(exception)) throw exception;
             log.warn("Cross-book query embedding failed, falling back to lexical search: {}",
                     exception.getClass().getSimpleName());
             return mapRows(lexicalSearch(userId, excludeBookId, query, limit, usePgroonga));
@@ -138,24 +134,6 @@ public class LibraryPassageRetrievalService {
                         row.content(),
                         anchor(row.anchorJson())))
                 .toList();
-    }
-
-    private String vectorJson(float[] vector) {
-        boolean nonzero = false;
-        for (float value : vector) {
-            if (!Float.isFinite(value)) {
-                throw new IllegalStateException("Query embedding contains a non-finite value");
-            }
-            nonzero |= value != 0;
-        }
-        if (!nonzero) {
-            throw new IllegalStateException("Query embedding must be nonzero for cosine search");
-        }
-        try {
-            return objectMapper.writeValueAsString(vector);
-        } catch (JsonProcessingException exception) {
-            throw new IllegalStateException("Unable to serialize query embedding", exception);
-        }
     }
 
     private SourceAnchor anchor(String json) {

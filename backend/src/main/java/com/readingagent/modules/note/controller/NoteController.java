@@ -1,6 +1,7 @@
 package com.readingagent.modules.note.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.common.security.AiRateLimiter;
 import com.readingagent.common.result.PageResult;
 import com.readingagent.modules.note.model.dto.CreateNoteRequest;
 import com.readingagent.modules.note.model.vo.NoteVO;
@@ -24,15 +25,18 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/books/{bookId}/notes")
 public class NoteController {
     private final NoteService noteService;
+    private final AiRateLimiter rateLimiter;
 
-    public NoteController(NoteService noteService) {
+    public NoteController(NoteService noteService, AiRateLimiter rateLimiter) {
         this.noteService = noteService;
+        this.rateLimiter = rateLimiter;
     }
 
     @PostMapping
     public Result<NoteVO> create(
             @PathVariable Long bookId,
             @Valid @RequestBody CreateNoteRequest request) {
+        rateLimiter.checkCurrentUserRequest();
         return Result.success(noteService.createNote(bookId, request));
     }
 

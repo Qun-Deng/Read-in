@@ -1,5 +1,7 @@
 package com.readingagent.modules.memory.service;
 
+import com.readingagent.common.scheduling.TaskCancellation;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.security.UserContext;
@@ -101,6 +103,7 @@ public class SpringAiMemoryConsolidator implements MemoryConsolidator {
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException(exception);
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
             log.warn("Conversation summary consolidation skipped: {}", exception.getMessage());
             return Optional.empty();
         }
@@ -145,6 +148,7 @@ public class SpringAiMemoryConsolidator implements MemoryConsolidator {
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException(exception);
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
             log.warn("Episodic memory extraction skipped: {}", exception.getMessage());
             return Optional.empty();
         }
@@ -218,6 +222,7 @@ public class SpringAiMemoryConsolidator implements MemoryConsolidator {
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException(exception);
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
             log.warn("Mem0 memory resolution fell back to ADD: {}", exception.getMessage());
             return new ResolutionDecision(MemoryOperation.ADD, null, candidate.content(), candidate.salience());
         }
@@ -260,6 +265,7 @@ public class SpringAiMemoryConsolidator implements MemoryConsolidator {
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException(exception);
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
             log.warn("Pre-compaction memory flush skipped: {}", exception.getMessage());
             return List.of();
         }

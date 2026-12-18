@@ -80,6 +80,7 @@ class AssistantIntegrationTest {
     @MockitoBean AssistantPlanner planner;
     @MockitoBean AssistantAnswerGenerator generator;
     @MockitoBean AssistantSessionTitleGenerator titleGenerator;
+    @MockitoBean com.readingagent.modules.cache.QueryEmbeddingCache queryEmbeddings;
     @MockitoBean com.readingagent.modules.plan.replan.PlanReplanService replans;
 
     @Test

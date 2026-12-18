@@ -20,7 +20,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -31,7 +31,6 @@ import static org.mockito.Mockito.when;
 
 @SpringBootTest
 @Testcontainers
-@Transactional
 class CrossBookEchoSkillIntegrationTest {
     private static final String MODEL = "test-embedding";
     private static final SecretKey JWT_KEY = Jwts.SIG.HS256.key().build();
@@ -82,7 +81,10 @@ class CrossBookEchoSkillIntegrationTest {
         UserContext.setUserId(user);
         when(embeddingClient.modelName()).thenReturn(MODEL);
         when(embeddingClient.dimensions()).thenReturn(1536);
-        when(embeddingClient.embed(anyList())).thenReturn(List.of(vector(1, 0)));
+        when(embeddingClient.embed(anyList())).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return List.of(vector(1, 0));
+        });
 
         EchoEvidenceBundle evidence = skill.collect(sourceNote);
 

@@ -13,6 +13,9 @@ import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.assistant.model.EvidenceItem;
 import com.readingagent.modules.assistant.model.ToolResult;
 import com.readingagent.modules.assistant.tool.ConceptGraphTool;
+import com.readingagent.modules.graph.community.CommunitySummarizer.CommunitySummary;
+import com.readingagent.modules.graph.community.GraphCommunityService;
+import com.readingagent.modules.graph.GraphWork;
 import io.jsonwebtoken.Jwts;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -31,6 +34,8 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -56,11 +61,36 @@ class GraphCommunityIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired GraphWork work;
     @Autowired ConceptGraphTool conceptGraphTool;
 
     @AfterEach
     void clearContext() {
         UserContext.clear();
+    }
+
+    @Test
+    void staleCommunityDraftLeavesLastCommittedSummaryIntact() throws Exception {
+        long user = registerAndLogin("stale_" + shortId()).id();
+        long book = seedBook(user, "Book");
+        long note = seedNote(user, book, "quote", "initial");
+        long source = seedSource(user, book, note);
+        seedMention(user, source, seedConcept(user, "first"));
+        seedMention(user, source, seedConcept(user, "second"));
+        UserContext.setUserId(user);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var service = new GraphCommunityService(new NamedParameterJdbcTemplate(jdbc), work, input -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            if (calls.incrementAndGet() == 1) return new CommunitySummary("first", "committed");
+            jdbc.update("UPDATE reading_notes SET content='changed again' WHERE id=?", note);
+            return new CommunitySummary("second", "obsolete");
+        }, 1.0, java.util.Optional.empty());
+        var original = service.rebuildForUser(user).getFirst();
+        jdbc.update("UPDATE reading_notes SET content='edited' WHERE id=?", note);
+        var persisted = service.rebuildForUser(user).getFirst();
+        assertThat(calls.get()).isEqualTo(2);
+        assertThat(persisted.id()).isEqualTo(original.id());
+        assertThat(persisted.summary()).isEqualTo("committed");
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.readingagent.modules.graph.index;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.scheduling.TaskCancellation;
 import com.readingagent.common.security.UserContext;
 import java.util.List;
 import org.slf4j.Logger;
@@ -37,6 +38,7 @@ public class KnowledgeBackfill {
 
     /** @return how many sources were indexed in this run. */
     public int runOnce() {
+        TaskCancellation.check();
         List<Pending> pending = jdbc.query("""
                 SELECT user_id, source_type, COALESCE(note_id, reflection_id) AS ref_id
                 FROM knowledge_sources
@@ -47,6 +49,7 @@ public class KnowledgeBackfill {
                 KnowledgeSourceType.valueOf(rs.getString("source_type")), rs.getLong("ref_id")), GRACE, batchSize);
         int indexed = 0;
         for (Pending source : pending) {
+            TaskCancellation.check();
             try {
                 if (UserContext.callAs(source.userId(),
                         () -> indexer.index(source.userId(), source.type(), source.refId()))) {
@@ -60,6 +63,7 @@ public class KnowledgeBackfill {
                 }
                 log.warn("Knowledge backfill skipped {} {}: {}", source.type(), source.refId(), exception.getMessage());
             } catch (RuntimeException exception) {
+                TaskCancellation.propagate(exception);
                 log.warn("Knowledge backfill skipped {} {}", source.type(), source.refId(), exception);
             }
         }

@@ -1,8 +1,6 @@
 package com.readingagent.modules.ai.gateway;
 
 import com.readingagent.common.exception.BusinessException;
-import com.readingagent.modules.ai.gateway.TokenUsageEstimator.TokenUsage;
-import com.readingagent.modules.ai.gateway.TokenUsageEstimator.UsageSource;
 import java.math.BigDecimal;
 import org.springframework.ai.chat.prompt.Prompt;
 
@@ -21,18 +19,24 @@ public final class TurnAllowance {
         this.maxUsd = maxUsd;
     }
 
-    synchronized void reserve(Prompt prompt, String model, AiPricingCatalog pricing) {
+    /** Scheduling hint only. Each actual provider attempt must still reserve atomically. */
+    public synchronized boolean hasCalls(int required) {
         checkActive.run();
-        var options = prompt.getOptions();
-        Integer bound = AiGatewayService.outputBound(options);
-        int output = bound == null ? 4096 : bound;
-        int input = TokenUsageEstimator.estimatePromptTokens(prompt);
-        long tokens = (long) input + output;
+        return callsLeft >= required;
+    }
+
+    void reserve(Prompt prompt, String model, AiPricingCatalog pricing) {
+        reserve(BudgetReservations.promptBudget(prompt, model), model, pricing);
+    }
+
+    synchronized void reserve(BudgetReservations.PromptBudget budget, String model, AiPricingCatalog pricing) {
+        checkActive.run();
+        long tokens = budget.authorizedTokens();
         if (callsLeft <= 0 || tokens > tokensLeft) {
             throw new BusinessException(429, "本次问答已达到调用或用量上限，请缩小问题范围。");
         }
         if (maxUsd.signum() > 0) {
-            var cost = pricing.calculateCostUsd(model, new TokenUsage(input, output, null, UsageSource.ESTIMATED));
+            var cost = pricing.costForTokens(model, budget.inputLimit(), budget.outputLimit());
             if (cost == null || reserved.add(cost).compareTo(maxUsd) > 0) {
                 throw new BusinessException(429, "无法在本次问答费用预算内继续生成。");
             }

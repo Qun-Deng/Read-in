@@ -10,7 +10,10 @@ import java.util.function.Function;
 /**
  * Lightweight, type-safe directed StateGraph engine with deterministic conditional routing,
  * cycle protection, per-node timing and live step callbacks.
+ *
+ * @deprecated Frozen for the legacy AssistantSkill, not a new reading agent execution path.
  */
+@Deprecated
 public final class AgentStateGraph<S> {
     public static final String END = "__END__";
     static final int DEFAULT_MAX_TRANSITIONS = 20;

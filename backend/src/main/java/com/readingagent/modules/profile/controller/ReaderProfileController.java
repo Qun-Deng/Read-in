@@ -1,6 +1,7 @@
 package com.readingagent.modules.profile.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.common.security.AiRateLimiter;
 import com.readingagent.modules.profile.advisor.ProfileAdviceVO;
 import com.readingagent.modules.profile.advisor.UserProfileAdvisor;
 import com.readingagent.modules.profile.model.dto.CreatePreferenceRequest;
@@ -20,20 +21,25 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** @deprecated Frozen profile API for existing settings and demo clients. */
+@Deprecated
 @RestController
 @RequestMapping("/api/profile")
 public class ReaderProfileController {
     private final ReaderProfileService profileService;
     private final ReaderProfileInferenceService inferenceService;
     private final UserProfileAdvisor advisor;
+    private final AiRateLimiter rateLimiter;
 
     public ReaderProfileController(
             ReaderProfileService profileService,
             ReaderProfileInferenceService inferenceService,
-            UserProfileAdvisor advisor) {
+            UserProfileAdvisor advisor,
+            AiRateLimiter rateLimiter) {
         this.profileService = profileService;
         this.inferenceService = inferenceService;
         this.advisor = advisor;
+        this.rateLimiter = rateLimiter;
     }
 
     @GetMapping
@@ -60,6 +66,7 @@ public class ReaderProfileController {
 
     @PostMapping("/refresh")
     public Result<ReaderProfileVO> refresh(@Valid @RequestBody RefreshProfileRequest request) {
+        rateLimiter.checkCurrentUserRequest();
         return Result.success(inferenceService.refresh(request.requestId()));
     }
 

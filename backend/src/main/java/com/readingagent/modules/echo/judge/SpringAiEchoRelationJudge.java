@@ -3,6 +3,7 @@ package com.readingagent.modules.echo.judge;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.scheduling.TaskCancellation;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
@@ -82,14 +83,13 @@ public class SpringAiEchoRelationJudge implements EchoRelationJudge {
                     .timeout(Duration.ofMillis(timeoutMs))
                     .onErrorMap(TimeoutException.class,
                             error -> new BusinessException(504, "Echo relation judgement timed out"))
-                    .onErrorMap(error -> !(error instanceof BusinessException),
-                            error -> new BusinessException(502, "Echo relation judgement failed"))
                     .block();
             return response == null || response.suggestions() == null
                     ? List.of() : response.suggestions();
         } catch (BusinessException exception) {
             throw exception;
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
             throw new BusinessException(502, "Echo relation judgement failed");
         }
     }

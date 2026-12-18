@@ -1,5 +1,7 @@
 package com.readingagent.modules.echo;
 
+import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.scheduling.TaskCancellation;
 import com.readingagent.modules.agent.budget.AgentBudgetExceededException;
 import com.readingagent.modules.agent.budget.AgentBudgetSpec;
 import com.readingagent.modules.agent.budget.AgentRunBudget;
@@ -11,6 +13,7 @@ import com.readingagent.modules.echo.tool.CrossBookNoteSearchInput;
 import com.readingagent.modules.echo.tool.CrossBookNoteSearchTool;
 import com.readingagent.modules.echo.tool.SourceNoteInput;
 import com.readingagent.modules.echo.tool.SourceNoteTool;
+import com.readingagent.modules.graph.GraphWork;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +51,7 @@ public class CrossBookEchoSkill {
     }
 
     public EchoEvidenceBundle collect(Long sourceNoteId) {
+        GraphWork.requireOutsideTransaction();
         AgentRunBudget run = new AgentRunBudget(budget);
         var source = run.call(sourceNoteTool, new SourceNoteInput(sourceNoteId));
         String query = String.join(" ",
@@ -59,12 +63,15 @@ public class CrossBookEchoSkill {
         var sameBookNotes = run.call(noteSearchTool,
                 new CrossBookNoteSearchInput(query, source.noteId(), source.bookId(), SAME_BOOK_NOTE_LIMIT, true));
         List<RelatedChunkEvidence> chunks;
+        TaskCancellation.check();
         try {
             chunks = run.call(chunkSearchTool,
                     new CrossBookChunkSearchInput(query, source.bookId(), CHUNK_EVIDENCE_LIMIT));
         } catch (AgentBudgetExceededException exception) {
             throw exception;
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
+            if (!(exception instanceof BusinessException business) || business.getCode() != 503) throw exception;
             log.warn("Cross-book chunk search degraded during echo collection: {}",
                     exception.getClass().getSimpleName());
             chunks = List.of();

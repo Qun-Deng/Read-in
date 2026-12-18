@@ -56,6 +56,8 @@ public class AssistantController {
         this.defaultZone = ZoneId.of(defaultZone);
     }
 
+    /** @deprecated Frozen compatibility stream. New clients use {@code POST /api/agent/stream}. */
+    @Deprecated
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(
             @Valid @RequestBody AssistantQuestionRequest request,

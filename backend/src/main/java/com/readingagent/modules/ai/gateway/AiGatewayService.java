@@ -13,17 +13,17 @@ import com.readingagent.modules.ai.routing.UserAiModelRouter;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Supplier;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -32,9 +32,12 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.openai.api.ResponseFormat;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Central AI Gateway orchestrating model routing, budget enforcement, per-provider circuit
@@ -88,9 +91,11 @@ public class AiGatewayService {
         for (int i = 0; i < attempts.size(); i++) {
             ModelEndpoint endpoint = attempts.get(i);
             boolean fallbackUsed = i > 0;
-            Prompt effective = bounded(endpoint,adaptPromptForEndpoint(endpoint, prompt, false, properties.isStreamUsageEnabled()));
-            if (ctx.allowance() != null) ctx.allowance().reserve(effective, endpoint.model(), pricingCatalog);
-            UUID callId = reserve(userId,ctx,endpoint,effective,CallType.CHAT,fallbackUsed);
+            Prompt effective = bounded(endpoint, adaptPromptForEndpoint(
+                    endpoint, prompt, false, properties.isStreamUsageEnabled(), properties), ctx);
+            String requestedModel = requestedModel(endpoint, effective);
+            var authorization = reserve(userId,ctx,endpoint,effective,CallType.CHAT,fallbackUsed);
+            UUID callId = authorization.id();
             long startedAt = System.nanoTime();
             try {
                 Supplier<ChatResponse> send = () -> {
@@ -99,16 +104,17 @@ public class AiGatewayService {
                 };
                 ChatResponse response = resilienceGuard != null
                         ? resilienceGuard.executeLlmForProvider(
-                                endpoint.provider(), "chat.call", send)
+                                endpoint.provider(), endpoint.byok(), "chat.call", send)
                         : send.get();
 
                 long latencyMs = elapsedMs(startedAt);
-                String actualModel = resolveResponseModel(response, endpoint.model());
+                String actualModel = resolveResponseModel(response, requestedModel);
                 Usage providerUsage = response == null || response.getMetadata() == null
                         ? null : response.getMetadata().getUsage();
                 String completionText = extractText(response);
-                TokenUsage usage = TokenUsageEstimator.resolveChat(providerUsage, effective, completionText);
+                TokenUsage usage = TokenUsageEstimator.resolveChat(providerUsage, effective, completionText, actualModel);
                 BigDecimal costUsd = pricingCatalog.calculateCostUsd(actualModel, usage);
+                calibrate(authorization, actualModel, usage, costUsd);
 
                 recordEvent(callId,userId, ctx, CallType.CHAT, endpoint.provider(), actualModel,
                         endpoint.byok(), fallbackUsed, CallStatus.SUCCESS, usage, costUsd, latencyMs, null, null);
@@ -116,7 +122,7 @@ public class AiGatewayService {
             } catch (RuntimeException exception) {
                 long latencyMs = elapsedMs(startedAt);
                 CallStatus status = classifyErrorStatus(exception);
-                recordEvent(callId,userId, ctx, CallType.CHAT, endpoint.provider(), endpoint.model(),
+                recordEvent(callId,userId, ctx, CallType.CHAT, endpoint.provider(), requestedModel,
                         endpoint.byok(), fallbackUsed, status, TokenUsage.unknown(), null, latencyMs, null,
                         errorCode(exception));
 
@@ -136,106 +142,91 @@ public class AiGatewayService {
     public Flux<ChatResponse> stream(Prompt prompt) {
         Long userId = UserContext.getUserId();
         AiCallContext.Snapshot ctx = AiCallContext.current();
-        AiRoutePlan plan = resolvePlan(userId, ctx);
-        enforceBudget(userId, ctx, plan.primary(), CallType.CHAT_STREAM);
-
-        List<ModelEndpoint> attempts = attemptChain(plan);
-        return streamAttempt(userId, ctx, attempts, 0, prompt);
+        return Flux.defer(() -> {
+            var cancelled = new AtomicBoolean();
+            Flux<ChatResponse> attempt = Flux.defer(() -> {
+                AiRoutePlan plan = resolvePlan(userId, ctx);
+                enforceBudget(userId, ctx, plan.primary(), CallType.CHAT_STREAM);
+                return streamAttempt(userId, ctx, attemptChain(plan), 0, prompt, cancelled);
+            });
+            // Route lookup, admission and dispatch may also use JDBC.
+            if (Schedulers.isInNonBlockingThread()) attempt = attempt.subscribeOn(Schedulers.boundedElastic());
+            return attempt.doOnCancel(() -> cancelled.set(true));
+        });
     }
 
     private Flux<ChatResponse> streamAttempt(
-            Long userId,
-            AiCallContext.Snapshot ctx,
-            List<ModelEndpoint> attempts,
-            int index,
-            Prompt originalPrompt) {
+            Long userId, AiCallContext.Snapshot ctx, List<ModelEndpoint> attempts, int index, Prompt originalPrompt,
+            AtomicBoolean cancelled) {
+        if (cancelled.get()) return Flux.empty();
         ModelEndpoint endpoint = attempts.get(index);
         boolean fallbackUsed = index > 0;
-        Prompt effective = bounded(endpoint,adaptPromptForEndpoint(endpoint, originalPrompt, true, properties.isStreamUsageEnabled()));
+        Prompt effective = bounded(endpoint, adaptPromptForEndpoint(
+                endpoint, originalPrompt, true, properties.isStreamUsageEnabled(), properties), ctx);
+        String requestedModel = requestedModel(endpoint, effective);
+        var authorization = reserve(userId, ctx, endpoint, effective, CallType.CHAT_STREAM, fallbackUsed);
+        UUID callId = authorization.id();
+        long startedAt = System.nanoTime();
+        AtomicReference<Long> firstTokenMs = new AtomicReference<>();
+        AtomicReference<Usage> lastUsage = new AtomicReference<>();
+        AtomicReference<String> actualModel = new AtomicReference<>(requestedModel);
+        StringBuffer outputText = new StringBuffer();
 
-        return Flux.defer(() -> {
-            if (ctx.allowance() != null) ctx.allowance().reserve(effective, endpoint.model(), pricingCatalog);
-            UUID callId = reserve(userId,ctx,endpoint,effective,CallType.CHAT_STREAM,fallbackUsed);
-            long startedAt = System.nanoTime();
-            AtomicReference<Long> firstTokenMs = new AtomicReference<>();
-            AtomicReference<Usage> lastUsage = new AtomicReference<>();
-            AtomicReference<String> actualModel = new AtomicReference<>(endpoint.model());
-            StringBuffer outputText = new StringBuffer();
-            AtomicBoolean emittedAnyToken = new AtomicBoolean(false);
-            AtomicBoolean recorded = new AtomicBoolean(false);
+        Supplier<Flux<ChatResponse>> send = () -> UserContext.callAs(userId, () -> AiCallContext.callWith(ctx, () -> {
+            if (cancelled.get()) throw new CancellationException();
+            if (callId != null) reservations.dispatch(callId);
+            return endpoint.chatModel().stream(effective);
+        }));
+        Flux<ChatResponse> source = Flux.defer(() -> resilienceGuard == null ? send.get()
+                : resilienceGuard.executeLlmStreamForProvider(endpoint.provider(), endpoint.byok(), "chat.stream", send))
+                .doOnNext(chunk -> {
+                    actualModel.set(resolveResponseModel(chunk, actualModel.get()));
+                    Usage usage = chunk.getMetadata() == null ? null : chunk.getMetadata().getUsage();
+                    if (TokenUsageEstimator.fromProviderUsage(usage) != null) lastUsage.set(usage);
+                    String text = extractText(chunk);
+                    if (!text.isEmpty()) {
+                        firstTokenMs.compareAndSet(null, elapsedMs(startedAt));
+                        outputText.append(text);
+                    }
+                });
 
-            // A provider can report usage before an error. Keep that evidence, or estimate
-            // only when some output was observed. Cancellation and completion may race.
-            BiConsumer<CallStatus, String> settle = (status, code) -> {
-                if (!recorded.compareAndSet(false, true)) return;
-                String model = actualModel.get();
-                TokenUsage usage = status != CallStatus.SUCCESS && outputText.isEmpty() && lastUsage.get() == null
+        BiFunction<CallStatus, String, Mono<Void>> settle = (status, code) -> {
+            long latency = elapsedMs(startedAt);
+            String model = actualModel.get();
+            Usage observed = lastUsage.get();
+            Long ttft = firstTokenMs.get();
+            return Mono.<Void>fromRunnable(() -> {
+                TokenUsage usage = status != CallStatus.SUCCESS && ttft == null && observed == null
                         ? TokenUsage.unknown()
-                        : TokenUsageEstimator.resolveChat(lastUsage.get(), effective, outputText.toString());
-                BigDecimal cost = pricingCatalog.calculateCostUsd(model, usage);
-                recordEvent(callId,userId, ctx, CallType.CHAT_STREAM, endpoint.provider(), model,
-                        endpoint.byok(), fallbackUsed, status, usage, cost, elapsedMs(startedAt), firstTokenMs.get(), code);
-            };
-            Flux<ChatResponse> source;
-            try {
-                Supplier<Flux<ChatResponse>> send = () -> {
-                    if (callId!=null) reservations.dispatch(callId);
-                    return endpoint.chatModel().stream(effective);
-                };
-                source = resilienceGuard != null
-                        ? resilienceGuard.executeLlmStreamForProvider(
-                                endpoint.provider(), "chat.stream", send)
-                        : send.get();
-            } catch (RuntimeException exception) {
-                settle.accept(classifyErrorStatus(exception), errorCode(exception));
-                if (!endpoint.byok() && index + 1 < attempts.size() && isFallbackEligible(exception)) {
-                    log.warn("AI Gateway stream setup {}/{} failed ({}); falling back to {}/{}",
-                            endpoint.provider(), endpoint.model(), errorCode(exception),
-                            attempts.get(index + 1).provider(), attempts.get(index + 1).model());
-                    return streamAttempt(userId, ctx, attempts, index + 1, originalPrompt);
-                }
-                return Flux.error(exception);
-            }
+                        : TokenUsageEstimator.resolveChat(observed, effective, outputText.toString(), model);
+                var cost = pricingCatalog.calculateCostUsd(model, usage);
+                if (status == CallStatus.SUCCESS) calibrate(authorization, model, usage, cost);
+                recordEvent(callId, userId, ctx, CallType.CHAT_STREAM, endpoint.provider(), model,
+                        endpoint.byok(), fallbackUsed, status, usage, cost,
+                        latency, ttft, code);
+            }).subscribeOn(Schedulers.boundedElastic()).onErrorResume(failure -> {
+                // Never replay a provider call on settlement/scheduling failure. Retain the hold.
+                log.error("Stream settlement requires reconciliation callId={} requestId={} cause={}",
+                        callId, ctx.requestId(), errorCode(failure));
+                return Mono.empty();
+            });
+        };
 
-            return source
-                    .doOnNext(chunk -> {
-                        if (chunk == null) {
-                            return;
-                        }
-                        ChatResponseMetadata metadata = chunk.getMetadata();
-                        if (metadata != null) {
-                            if (metadata.getModel() != null && !metadata.getModel().isBlank()) {
-                                actualModel.set(metadata.getModel());
-                            }
-                            Usage u = metadata.getUsage();
-                            if (TokenUsageEstimator.fromProviderUsage(u) != null) {
-                                lastUsage.set(u);
-                            }
-                        }
-                        String text = extractText(chunk);
-                        if (text != null && !text.isEmpty()) {
-                            emittedAnyToken.set(true);
-                            firstTokenMs.compareAndSet(null, elapsedMs(startedAt));
-                            outputText.append(text);
-                        }
-                    })
-                    .doOnComplete(() -> settle.accept(CallStatus.SUCCESS, null))
-                    .doOnCancel(() -> settle.accept(CallStatus.CANCELLED, "CANCELLED"))
-                    .onErrorResume(error -> {
-                        settle.accept(classifyErrorStatus(error), errorCode(error));
-                        // Only fall back if no tokens have been sent to the user yet.
-                        if (!emittedAnyToken.get()
-                                && !endpoint.byok()
-                                && index + 1 < attempts.size()
-                                && isFallbackEligible(error)) {
-                            log.warn("AI Gateway stream {}/{} failed before first token ({}); falling back to {}/{}",
-                                    endpoint.provider(), endpoint.model(), errorCode(error),
-                                    attempts.get(index + 1).provider(), attempts.get(index + 1).model());
-                            return streamAttempt(userId, ctx, attempts, index + 1, originalPrompt);
-                        }
-                        return Flux.error(error);
-                    });
-        });
+        // usingWhen arbitrates completion/error/cancel once per attempt. It waits for cleanup
+        // before signalling termination or admitting a fallback, even for synchronous setup errors.
+        return Flux.usingWhen(Mono.just(source), stream -> stream,
+                ignored -> settle.apply(CallStatus.SUCCESS, null),
+                (ignored, error) -> settle.apply(classifyErrorStatus(error), errorCode(error)),
+                ignored -> settle.apply(CallStatus.CANCELLED, "CANCELLED"))
+                .onErrorResume(error -> {
+                    if (cancelled.get()) return Flux.empty();
+                    if (firstTokenMs.get() != null || endpoint.byok() || index + 1 >= attempts.size()
+                            || !isFallbackEligible(error)) return Flux.error(error);
+                    log.warn("AI Gateway stream {}/{} failed before first token ({}); falling back to {}/{}",
+                            endpoint.provider(), endpoint.model(), errorCode(error),
+                            attempts.get(index + 1).provider(), attempts.get(index + 1).model());
+                    return streamAttempt(userId, ctx, attempts, index + 1, originalPrompt, cancelled);
+                });
     }
 
     private AiRoutePlan resolvePlan(Long userId, AiCallContext.Snapshot ctx) {
@@ -253,18 +244,26 @@ public class AiGatewayService {
                 List.of());
     }
 
-    private Prompt bounded(ModelEndpoint endpoint,Prompt prompt) {
-        if (reservations==null || !reservations.applies(endpoint.byok())) return prompt;
+    private Prompt bounded(ModelEndpoint endpoint, Prompt prompt, AiCallContext.Snapshot ctx) {
+        if (ctx.allowance() == null && (reservations == null || !reservations.applies(endpoint.byok()))) return prompt;
         var options=prompt.getOptions();
+        var defaults=endpoint.chatModel().getDefaultOptions();
+        if (overridesAuthorization(options) || overridesAuthorization(defaults)) {
+            throw new BusinessException(400, "额外参数不能覆盖模型预算");
+        }
+        Integer candidates = options instanceof OpenAiChatOptions ai ? ai.getN() : null;
+        if (candidates == null && defaults instanceof OpenAiChatOptions ai) candidates = ai.getN();
+        if (candidates != null && candidates != 1) {
+            throw new BusinessException(400, "预算调用仅允许单个候选结果");
+        }
         if (outputBound(options)!=null) {
             if (outputBound(options)<=0) throw new BusinessException(400,"无效的模型输出上限");
             return prompt;
         }
-        var defaults=endpoint.chatModel().getDefaultOptions();
         Integer configured=outputBound(defaults);
         int cap=configured!=null && configured>0 ? configured : 4096;
-        if (options instanceof OpenAiChatOptions openAi) {
-            var copy=openAi.copy();
+        if (options instanceof OpenAiChatOptions || options == null && defaults instanceof OpenAiChatOptions) {
+            var copy = options instanceof OpenAiChatOptions ai ? ai.copy() : OpenAiChatOptions.builder().build();
             if (defaults instanceof OpenAiChatOptions d && d.getMaxCompletionTokens()!=null) copy.setMaxCompletionTokens(cap);
             else copy.setMaxTokens(cap);
             return new Prompt(prompt.getInstructions(),copy);
@@ -288,19 +287,58 @@ public class AiGatewayService {
         return new Prompt(prompt.getInstructions(),builder.build());
     }
 
+    private static boolean overridesAuthorization(ChatOptions options) {
+        if (!(options instanceof OpenAiChatOptions ai) || ai.getExtraBody() == null) return false;
+        return ai.getExtraBody().keySet().stream().anyMatch(
+                Set.of("model", "messages", "max_tokens", "max_completion_tokens", "n")::contains);
+    }
+
     static Integer outputBound(ChatOptions options) {
         if (options instanceof OpenAiChatOptions ai && ai.getMaxCompletionTokens()!=null) return ai.getMaxCompletionTokens();
         return options==null ? null : options.getMaxTokens();
     }
 
-    private UUID reserve(Long user,AiCallContext.Snapshot ctx,ModelEndpoint endpoint,Prompt prompt,
+    private static String requestedModel(ModelEndpoint endpoint, Prompt prompt) {
+        String model = prompt.getOptions() == null ? null : prompt.getOptions().getModel();
+        return model == null || model.isBlank() ? endpoint.model() : model;
+    }
+
+    private record Authorization(UUID id, UUID auditId, String model, BudgetReservations.PromptBudget budget) {}
+
+    private void calibrate(Authorization auth, String actualModel, TokenUsage usage, BigDecimal cost) {
+        var budget = auth.budget();
+        if (budget == null || !usage.completeReceipt()) return;
+        boolean matched = auth.model() != null && auth.model().equals(actualModel);
+        if (!matched || usage.promptTokens() > budget.inputLimit() || usage.completionTokens() > budget.outputLimit()) {
+            log.warn("AI authorization drift callId={} policy={} modelMatches={} input={}/{} output={}/{}",
+                    auth.auditId(), budget.policy(), matched, usage.promptTokens(), budget.inputLimit(),
+                    usage.completionTokens(), budget.outputLimit());
+        }
+        if (!log.isDebugEnabled()) return;
+        log.debug("AI calibration callId={} modelMatches={} estimateDelta={} usageUsdAtReservedRates={} receiptRates={} usageUsd={}",
+                auth.auditId(), matched, usage.promptTokens() - budget.estimatedInput(),
+                pricingCatalog.calculateCostUsd(auth.model(), usage), pricingCatalog.resolve(actualModel).orElse(null), cost);
+    }
+
+    private Authorization reserve(Long user,AiCallContext.Snapshot ctx,ModelEndpoint endpoint,Prompt prompt,
                          CallType type,boolean fallback) {
-        if (reservations==null || !reservations.applies(endpoint.byok())) return null;
-        String model=prompt.getOptions().getModel();
-        if (model==null || model.isBlank()) model=endpoint.model();
+        boolean shared = reservations != null && reservations.applies(endpoint.byok());
+        String model = requestedModel(endpoint, prompt);
+        if (!shared && ctx.allowance() == null) return new Authorization(null, null, model, null);
+        var budget = BudgetReservations.promptBudget(prompt, model, endpoint.chatModel().getDefaultOptions());
+        if (ctx.allowance() != null) ctx.allowance().reserve(budget, model, pricingCatalog);
         try {
-            return reservations.reserve(user,ctx,model,endpoint.byok(),
-                    BudgetReservations.promptBound(prompt),outputBound(prompt.getOptions()));
+            UUID id = shared ? reservations.reserve(user,ctx,model,endpoint.byok(),budget.inputLimit(),budget.outputLimit()) : null;
+            // Turn-only reservations have no database id. Correlate their diagnostics without dispatching one.
+            UUID auditId = id == null ? UUID.randomUUID() : id;
+            if (log.isDebugEnabled()) {
+                log.debug("AI authorization callId={} provider={} model={} fallback={} policy={} byteEnvelope={} estimator={} countedText={} estimatedInput={} inputLimit={} outputLimit={} rates={} usd={}",
+                        auditId, endpoint.provider(), model, fallback, budget.policy(), budget.byteEnvelope(), budget.estimator(), budget.countedText(),
+                        budget.estimatedInput(), budget.inputLimit(), budget.outputLimit(),
+                        pricingCatalog.resolve(model).orElse(null),
+                        pricingCatalog.costForTokens(model, budget.inputLimit(), budget.outputLimit()));
+            }
+            return new Authorization(id, auditId, model, budget);
         } catch (BusinessException denied) {
             recordEvent(null,user,ctx,type,endpoint.provider(),model,endpoint.byok(),fallback,
                     CallStatus.BUDGET_BLOCKED,TokenUsage.unknown(),null,0,null,"RESERVATION_DENIED");
@@ -361,11 +399,25 @@ public class AiGatewayService {
         else reservations.recordSafely(callId,event);
     }
 
+    // The logical request declares the output contract, not a provider. Apply supported
+    // wire options only after routing, independently for each fallback attempt.
+    private static final String JSON_OBJECT = "readingagent.jsonObject";
+
+    public static ToolCallingChatOptions structuredOptions(int maxTokens) {
+        return ToolCallingChatOptions.builder().maxTokens(maxTokens)
+                .toolContext(Map.of(JSON_OBJECT, true)).build();
+    }
+
     public static Prompt adaptPromptForEndpoint(
             ModelEndpoint endpoint,
             Prompt prompt,
             boolean forStream,
             boolean streamUsageEnabled) {
+        return adaptPromptForEndpoint(endpoint, prompt, forStream, streamUsageEnabled, new AiGatewayProperties());
+    }
+
+    private static Prompt adaptPromptForEndpoint(ModelEndpoint endpoint, Prompt prompt, boolean forStream,
+                                                  boolean streamUsageEnabled, AiGatewayProperties properties) {
         if (prompt == null) {
             return null;
         }
@@ -398,8 +450,10 @@ public class AiGatewayService {
                             && targetModel != null && !targetModel.isBlank());
             boolean needsStreamUsage = forStream && streamUsageEnabled
                     && target instanceof OpenAiChatModel
-                    && openAi.getStreamUsage() == null;
-            if (!needsModel && !needsStreamUsage) {
+                    && openAi.getStreamOptions() == null;
+            boolean marked = target instanceof OpenAiChatModel && openAi.getToolContext() != null
+                    && openAi.getToolContext().containsKey(JSON_OBJECT);
+            if (!needsModel && !needsStreamUsage && !marked) {
                 return prompt;
             }
             OpenAiChatOptions copy = openAi.copy();
@@ -409,6 +463,7 @@ public class AiGatewayService {
             if (needsStreamUsage) {
                 copy.setStreamUsage(true);
             }
+            if (marked) applyStructuredOptions(endpoint, prompt, copy, properties);
             return new Prompt(prompt.getInstructions(), copy);
         }
 
@@ -455,10 +510,38 @@ public class AiGatewayService {
             if (forStream && streamUsageEnabled) {
                 builder.streamUsage(true);
             }
-            return new Prompt(prompt.getInstructions(), builder.build());
+            var options = builder.build();
+            applyStructuredOptions(endpoint, prompt, options, properties);
+            return new Prompt(prompt.getInstructions(), options);
         }
 
         return prompt;
+    }
+
+    private static void applyStructuredOptions(ModelEndpoint endpoint, Prompt prompt, OpenAiChatOptions options,
+                                               AiGatewayProperties properties) {
+        if (options.getToolContext() == null || !options.getToolContext().containsKey(JSON_OBJECT)) return;
+        var context = new LinkedHashMap<>(options.getToolContext());
+        options.setToolContext(context);
+        if (!Boolean.TRUE.equals(context.remove(JSON_OBJECT))) return;
+        String model = options.getModel();
+        if (model == null || model.isBlank()) model = endpoint.model();
+        var capabilities = properties.capabilitiesFor(endpoint.provider(), model);
+        if (capabilities.jsonObject()) {
+            if (prompt.getInstructions().stream().noneMatch(message -> message.getText() != null
+                    && message.getText().toLowerCase(java.util.Locale.ROOT).contains("json"))) {
+                throw new IllegalArgumentException("JSON output mode requires an explicit JSON instruction");
+            }
+            options.setResponseFormat(new ResponseFormat(ResponseFormat.Type.JSON_OBJECT, null));
+        }
+        if (capabilities.disableThinking()) {
+            var body = new LinkedHashMap<String, Object>();
+            if (options.getExtraBody() != null) body.putAll(options.getExtraBody());
+            body.put("thinking", Map.of("type", "disabled"));
+            options.setExtraBody(body);
+        }
+        log.debug("AI structured provider={} model={} jsonObject={} disableThinking={}",
+                endpoint.provider(), model, capabilities.jsonObject(), capabilities.disableThinking());
     }
 
     private static List<ModelEndpoint> attemptChain(AiRoutePlan plan) {

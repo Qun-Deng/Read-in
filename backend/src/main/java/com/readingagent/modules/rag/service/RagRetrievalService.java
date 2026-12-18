@@ -12,6 +12,8 @@ import com.readingagent.modules.cache.QueryEmbeddingCache;
 import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.pipeline.embedding.EmbeddingFailures;
+import com.readingagent.modules.pipeline.embedding.QueryVector;
 import com.readingagent.modules.pipeline.indexing.ChunkIndexWriter;
 import com.readingagent.modules.pipeline.job.entity.ParseJob;
 import com.readingagent.modules.pipeline.job.mapper.ParseJobMapper;
@@ -27,6 +29,7 @@ import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,8 +39,6 @@ import org.springframework.stereotype.Service;
 public class RagRetrievalService {
     private static final Logger log = LoggerFactory.getLogger(RagRetrievalService.class);
     private static final int MAX_MATCHES = 20;
-    // V5 stores embeddings in a fixed vector(1536) column.
-    private static final int VECTOR_DIMENSIONS = 1536;
 
     private final BookMapper bookMapper;
     private final ParseJobMapper jobMapper;
@@ -61,20 +62,6 @@ public class RagRetrievalService {
 
     public boolean independentNeedsEnabled() { return independentNeeds; }
     public boolean parentContextEnabled() { return parentContext; }
-
-    /** Preload only for an authorized, ready index. The normal query path still handles cache misses. */
-    public void warmQueries(long bookId, List<String> queries) {
-        if (queries.size()<2 || queryEmbeddingCache==null || embeddingClient.isEmpty()) return;
-        long user=currentUserId();
-        requireOwnedBook(user,bookId);
-        var job=requireReadyIndex(user,bookId);
-        if (!embeddingClient.get().modelName().equals(job.getEmbeddingModel())) return;
-        try {
-            queryEmbeddingCache.embedQueries(embeddingClient.get(),queries);
-        } catch (RuntimeException ex) {
-            log.debug("Query batch unavailable: {}",ex.getClass().getSimpleName());
-        }
-    }
 
     public boolean multiQueryEnabled() { return multiQuery; }
 
@@ -245,27 +232,29 @@ public class RagRetrievalService {
         if (!model.equals(readyJob.getEmbeddingModel())) {
             throw new BusinessException(409, "Book index uses a different embedding model");
         }
-        if (modelClient.dimensions() != VECTOR_DIMENSIONS) {
+        if (modelClient.dimensions() != QueryVector.DIMENSIONS) {
             throw new IllegalStateException("Embedding dimensions must match vector(1536)");
         }
 
-        String vectorJson;
+        List<String> vectors;
         var needs = multiStage && multiQuery && limit>=2 && usePgroonga
                 ? EvidencePlan.parse(normalizedQuery).needs() : List.<String>of();
-        if (independentNeeds && !needs.isEmpty()) {
-            warmQueries(bookId,java.util.stream.Stream.concat(java.util.stream.Stream.of(normalizedQuery),needs.stream()).toList());
-        }
+        // Use the validated batch directly: a failed preload must not trigger a second provider call.
+        var queries = independentNeeds && !needs.isEmpty()
+                ? Stream.concat(Stream.of(normalizedQuery), needs.stream()).toList() : List.of(normalizedQuery);
         try {
-            vectorJson = embedQueryVectorJson(modelClient, normalizedQuery);
-        } catch (IllegalStateException exception) {
-            throw exception;
+            vectors = queryEmbeddingCache == null
+                    ? QueryVector.embed(modelClient, queries)
+                    : queryEmbeddingCache.embedQueries(modelClient, queries);
         } catch (RuntimeException exception) {
+            if (!EmbeddingFailures.allowsLexicalFallback(exception)) throw exception;
             log.warn("In-book query embedding failed for book {}, falling back to lexical search: {}",
                     bookId, exception.getClass().getSimpleName());
             List<BookChunk> lexicalChunks = retrieveLexicalChunks(
                     userId, bookId, normalizedQuery, limit, maxChunkIndex, usePgroonga);
             return rankVisible(normalizedQuery, lexicalChunks, visible);
         }
+        String vectorJson = vectors.getFirst();
         String pgroongaQuery = usePgroonga ? lexicalCapability.hybridPassageQuery(normalizedQuery) : "";
         if (multiStage && !pgroongaQuery.isEmpty()) {
             int pool = Math.min(MAX_MATCHES, limit * 4);
@@ -274,12 +263,9 @@ public class RagRetrievalService {
             var ordered = PassageRanker.order(normalizedQuery, candidates);
             if (multiQuery && limit >= 2) {
                 var groups = new java.util.ArrayList<List<RetrievedChunk>>();
-                for (var need : needs) {
-                    String vector=vectorJson;
-                    if (independentNeeds) {
-                        try { vector=embedQueryVectorJson(modelClient,need); }
-                        catch (RuntimeException unavailable) { continue; }
-                    }
+                for (int i = 0; i < needs.size(); i++) {
+                    String need = needs.get(i);
+                    String vector = independentNeeds ? vectors.get(i + 1) : vectorJson;
                     var hits = direct(userId, bookId, need, vector, model, pool, maxChunkIndex, visible);
                     groups.add(rank(need, PassageRanker.order(need, hits), limit));
                 }
@@ -379,36 +365,6 @@ public class RagRetrievalService {
             throw new BusinessException(409, "Book index is not ready");
         }
         return job;
-    }
-
-    private String embedQueryVectorJson(EmbeddingClient modelClient, String normalizedQuery) {
-        if (queryEmbeddingCache != null) {
-            return queryEmbeddingCache.embedQueryVectorJson(modelClient, normalizedQuery);
-        }
-        List<float[]> vectors = modelClient.embed(List.of(EmbeddingClient.queryText(modelClient, normalizedQuery)));
-        if (vectors.size() != 1 || vectors.getFirst().length != VECTOR_DIMENSIONS) {
-            throw new IllegalStateException("Expected one 1536-dimensional query embedding");
-        }
-        float[] vector = vectors.getFirst();
-        boolean nonzero = false;
-        for (float value : vector) {
-            if (!Float.isFinite(value)) {
-                throw new IllegalStateException("Query embedding must contain only finite values");
-            }
-            nonzero |= value != 0;
-        }
-        if (!nonzero) {
-            throw new IllegalStateException("Query embedding must be nonzero for cosine retrieval");
-        }
-        return toJson(vector);
-    }
-
-    private String toJson(float[] vector) {
-        try {
-            return objectMapper.writeValueAsString(vector);
-        } catch (JsonProcessingException exception) {
-            throw new IllegalStateException("Unable to serialize query embedding", exception);
-        }
     }
 
     private RetrievedChunk toRetrievedChunk(BookChunk chunk) {

@@ -1,15 +1,17 @@
 package com.readingagent.modules.graph.community;
 
 import com.readingagent.common.security.UserContext;
+import com.readingagent.modules.graph.GraphWork;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
@@ -28,12 +30,15 @@ public class GraphCommunityRefreshTrigger {
     private final ConcurrentHashMap<Long, AtomicInteger> pendingMutations = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, AtomicBoolean> inFlight = new ConcurrentHashMap<>();
 
-    @Autowired
+    private final Executor executor;
+
     public GraphCommunityRefreshTrigger(
             GraphCommunityService communityService,
+            @Qualifier("graphCommunityExecutor") Executor executor,
             @Value("${graph.community.auto-rebuild-enabled:true}") boolean enabled,
             @Value("${graph.community.auto-rebuild-threshold:5}") int threshold) {
         this.communityService = communityService;
+        this.executor = executor;
         this.enabled = enabled;
         this.threshold = Math.max(1, threshold);
     }
@@ -47,43 +52,41 @@ public class GraphCommunityRefreshTrigger {
         if (!enabled || userId <= 0) {
             return false;
         }
-        AtomicInteger counter = pendingMutations.computeIfAbsent(userId, ignored -> new AtomicInteger());
-        int count = counter.incrementAndGet();
-        if (count < threshold) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            GraphWork.afterCommit(() -> committed(userId));
             return false;
         }
-        counter.addAndGet(-count);
-        scheduleAfterCommit(userId);
-        return true;
+        return committed(userId);
     }
 
-    private void scheduleAfterCommit(long userId) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    dispatchAsync(userId);
-                }
-            });
-            return;
-        }
-        dispatchAsync(userId);
+    private boolean committed(long userId) {
+        AtomicInteger counter = pendingMutations.computeIfAbsent(userId, ignored -> new AtomicInteger());
+        return counter.incrementAndGet() >= threshold && dispatchAsync(userId, counter);
     }
 
-    private void dispatchAsync(long userId) {
+    private boolean dispatchAsync(long userId, AtomicInteger counter) {
         AtomicBoolean running = inFlight.computeIfAbsent(userId, ignored -> new AtomicBoolean());
         if (!running.compareAndSet(false, true)) {
-            return;
+            return false;
         }
-        Thread.startVirtualThread(() -> {
-            try {
-                UserContext.runAs(userId, () -> communityService.rebuildForUser(userId));
-            } catch (RuntimeException exception) {
-                log.warn("Auto GraphRAG community rebuild skipped for user {}: {}",
-                        userId, exception.getMessage());
-            } finally {
-                running.set(false);
-            }
-        });
+        try {
+            executor.execute(() -> {
+                counter.set(0);
+                try {
+                    UserContext.runAs(userId, () -> communityService.rebuildForUser(userId));
+                } catch (RuntimeException exception) {
+                    log.warn("Auto community rebuild failed for user {}: {}", userId, exception.getClass().getSimpleName());
+                } finally {
+                    running.set(false);
+                    // Even one edit may have invalidated the in-flight snapshot.
+                    if (counter.get() > 0 && !Thread.currentThread().isInterrupted()) dispatchAsync(userId, counter);
+                }
+            });
+            return true;
+        } catch (RejectedExecutionException busy) {
+            running.set(false);
+            log.warn("Community executor busy; retaining pending mutations for user {}", userId);
+            return false;
+        }
     }
 }

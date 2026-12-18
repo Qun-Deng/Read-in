@@ -2,6 +2,7 @@ package com.readingagent.modules.assistant.service;
 
 import com.readingagent.common.exception.BusinessException;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
@@ -16,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
+import reactor.core.scheduler.Schedulers;
 
 /** Shared transport for the two agent endpoints. A closed socket is not a failed commit. */
 public final class AgentSseStream {
@@ -33,6 +35,7 @@ public final class AgentSseStream {
     private final AtomicBoolean terminal = new AtomicBoolean();
     private final AtomicBoolean turnClaimed = new AtomicBoolean();
     private final CompletableFuture<Throwable> aborted = new CompletableFuture<>();
+    private Throwable abortCause;
     private final AtomicReference<Disposable> subscription = new AtomicReference<>();
 
     public AgentSseStream(SseEmitter emitter, String label, UUID requestId, Long sessionId, Runnable onFinished) {
@@ -69,7 +72,7 @@ public final class AgentSseStream {
     }
 
     public void cancelRemotely() {
-        if (!turnClaimed.get() && abort(new CancellationException("Turn cancelled"))) emitter.complete();
+        if (abort(new CancellationException("Turn cancelled"), true)) emitter.complete();
     }
 
     // Only the terminal CAS winner calls finish. Fast responses can complete before
@@ -78,7 +81,11 @@ public final class AgentSseStream {
         try {
             dispose();
         } finally {
-            if (onFinished != null) onFinished.run();
+            if (onFinished != null) {
+                // The shared rate limiter can release a database-backed permit.
+                if (Schedulers.isInNonBlockingThread()) Thread.startVirtualThread(onFinished);
+                else onFinished.run();
+            }
         }
     }
 
@@ -87,8 +94,18 @@ public final class AgentSseStream {
         aborted.thenAccept(handler);
     }
 
+    // The worker may observe terminal before the abort callbacks have run.
+    synchronized Throwable abortCause() {
+        return abortCause;
+    }
+
     public boolean claimTurn() {
         return turnClaimed.compareAndSet(false, true);
+    }
+
+    // Serialize the commit decision with transport abort, not with the database write.
+    public synchronized boolean claimCompletion() {
+        return !terminal.get() && claimTurn();
     }
 
     public void send(String name, Object data) {
@@ -125,7 +142,15 @@ public final class AgentSseStream {
     }
 
     private boolean abort(Throwable error) {
-        if (!terminal.compareAndSet(false, true)) return false;
+        return abort(error, false);
+    }
+
+    private boolean abort(Throwable error, boolean remote) {
+        synchronized (this) {
+            if (remote && turnClaimed.get()) return false;
+            if (!terminal.compareAndSet(false, true)) return false;
+            abortCause = error;
+        }
         try {
             if (error instanceof TimeoutException) report("SERVLET_TIMEOUT", 504);
             else report("DISCONNECTED", 0);
@@ -160,11 +185,16 @@ public final class AgentSseStream {
 
     private BusinessException map(Throwable exception) {
         if (exception instanceof CancellationException) return new BusinessException(409,"本次问答已取消");
-        if (exception instanceof BusinessException business) return business;
+        if (exception instanceof BusinessException business && business.getCode() != 500) return business;
         if (exception instanceof TimeoutException) {
             return new BusinessException(504, "Language model request timed out");
         }
-        log.error("{} stream failed: {}", label, exception.getClass().getSimpleName());
-        return new BusinessException(500, label + " stream failed");
+        // Never log messages, suppressed exceptions or causes verbatim: these may contain prompts or credentials.
+        var sanitized = new RuntimeException(exception.getClass().getName());
+        var frames = exception.getStackTrace();
+        sanitized.setStackTrace(Arrays.copyOf(frames, Math.min(frames.length, 48)));
+        log.error("{} stream failed requestId={} sessionId={} runId={} stage={}",
+                label, requestId, sessionId, runId, stage, sanitized);
+        return new BusinessException(500, "本次回答未完成，请稍后重试。");
     }
 }

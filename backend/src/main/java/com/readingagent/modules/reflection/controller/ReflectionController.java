@@ -2,6 +2,7 @@ package com.readingagent.modules.reflection.controller;
 
 import com.readingagent.common.result.PageResult;
 import com.readingagent.common.result.Result;
+import com.readingagent.common.security.AiRateLimiter;
 import com.readingagent.modules.reflection.model.dto.CreateReflectionRequest;
 import com.readingagent.modules.reflection.model.dto.UpdateReflectionRequest;
 import com.readingagent.modules.reflection.model.vo.ReflectionVO;
@@ -19,15 +20,18 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class ReflectionController {
     private final ReflectionService reflectionService;
+    private final AiRateLimiter rateLimiter;
 
-    public ReflectionController(ReflectionService reflectionService) {
+    public ReflectionController(ReflectionService reflectionService, AiRateLimiter rateLimiter) {
         this.reflectionService = reflectionService;
+        this.rateLimiter = rateLimiter;
     }
 
     @PostMapping("/api/books/{bookId}/reflections")
     public Result<ReflectionVO> create(
             @PathVariable Long bookId,
             @Valid @RequestBody CreateReflectionRequest request) {
+        rateLimiter.checkCurrentUserRequest();
         return Result.success(reflectionService.create(bookId, request));
     }
 
@@ -43,6 +47,7 @@ public class ReflectionController {
     public Result<ReflectionVO> update(
             @PathVariable Long reflectionId,
             @Valid @RequestBody UpdateReflectionRequest request) {
+        rateLimiter.checkCurrentUserRequest();
         return Result.success(reflectionService.update(reflectionId, request));
     }
 

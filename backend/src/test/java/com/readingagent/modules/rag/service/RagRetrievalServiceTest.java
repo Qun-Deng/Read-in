@@ -4,14 +4,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.book.mapper.BookMapper;
+import com.readingagent.modules.cache.QueryEmbeddingCache;
 import com.readingagent.modules.pipeline.chunk.entity.BookChunk;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.pipeline.embedding.EmbeddingCooldownException;
 import com.readingagent.modules.pipeline.indexing.ChunkIndexWriter;
 import com.readingagent.modules.pipeline.job.entity.ParseJob;
 import com.readingagent.modules.pipeline.job.mapper.ParseJobMapper;
 import com.readingagent.modules.rag.model.RetrievedChunk;
 import com.readingagent.modules.rag.rerank.ChunkReranker;
+import com.readingagent.modules.rag.rerank.NoOpChunkReranker;
+import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -22,6 +26,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.ai.retry.NonTransientAiException;
+import org.springframework.ai.retry.TransientAiException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -125,6 +132,62 @@ class RagRetrievalServiceTest {
         when(embeddingClient.embed(anyList())).thenThrow(failure);
         assertThatThrownBy(() -> service.retrieve(10L, "query", 1, null)).isSameAs(failure);
         verifyNoInteractions(chunkMapper);
+    }
+
+    @Test
+    void cooldownKeepsReaderBoundaryAndVisibilityMask() {
+        when(embeddingClient.embed(anyList())).thenThrow(new EmbeddingCooldownException());
+        when(chunkMapper.retrieveLexical(20L, 10L, "query", 2, 5))
+                .thenReturn(List.of(bookChunk(1L, 3, "visible"), bookChunk(2L, 5, "redacted")));
+        var results = service.retrieve(10L, "query", 2, 5, hit -> hit.chunkId() == 2L ? null : hit);
+        assertThat(results).extracting(RetrievedChunk::chunkId).containsExactly(1L);
+        verify(chunkMapper).retrieveLexical(20L, 10L, "query", 2, 5);
+    }
+
+    @Test
+    void transientProviderFailureAllowsScopedLexicalSearch() {
+        when(embeddingClient.embed(anyList())).thenThrow(new TransientAiException("HTTP 503"));
+        service.retrieve(10L, "query", 2, 5);
+        verify(chunkMapper).retrieveLexical(20L, 10L, "query", 2, 5);
+    }
+
+    @ParameterizedTest
+    @MethodSource("hardFailures")
+    void hardFailuresPropagateFromBothBatchAndSingleLookup(RuntimeException failure) {
+        when(embeddingClient.embed(anyList())).thenThrow(failure);
+        assertThatThrownBy(() -> service.retrieve(10L, "query", 2, 5)).isSameAs(failure);
+        enableIndependentQueries();
+        assertThatThrownBy(() -> service.retrieve(10L, "第一处原文？第二处原文", 2, 5)).isSameAs(failure);
+        verifyNoInteractions(chunkMapper);
+    }
+
+    @Test
+    void failedBatchFallsBackWithoutIssuingASecondRequest() {
+        enableIndependentQueries();
+        String question = "第一处原文？第二处原文";
+        when(embeddingClient.embed(anyList())).thenThrow(new TransientAiException("HTTP 503"));
+        service.retrieve(10L, question, 2, 5);
+        verify(embeddingClient).embed(List.of(question, "第一处原文", "第二处原文"));
+        verify(embeddingClient).embed(anyList());
+        verify(chunkMapper).retrievePgroongaLexical(eq(20L), eq(10L), eq(question), anyString(), eq(2), eq(5));
+    }
+
+    private void enableIndependentQueries() {
+        service = new RagRetrievalService(bookMapper, jobMapper, chunkMapper,
+                Optional.of(embeddingClient), new ObjectMapper(), new NoOpChunkReranker(),
+                Optional.of(LexicalSearchCapability.fixed(true)), Optional.of(new QueryEmbeddingCache()), Optional.empty());
+        ReflectionTestUtils.setField(service, "multiStage", true);
+        ReflectionTestUtils.setField(service, "multiQuery", true);
+        ReflectionTestUtils.setField(service, "independentNeeds", true);
+    }
+
+    static Stream<RuntimeException> hardFailures() {
+        return Stream.of(new BusinessException(401, "unauthorized"), new BusinessException(403, "forbidden"),
+                new BusinessException(404, "book not found"), new BusinessException(429, "budget exceeded"),
+                new NonTransientAiException("HTTP 403 - model_not_found"), new IllegalArgumentException("position"),
+                new TransientAiException("wrapped", new BusinessException(403, "tenant")),
+                new TransientAiException("wrapped", new InterruptedException()),
+                new RuntimeException("unexpected"), new java.util.concurrent.CancellationException());
     }
 
     @Test

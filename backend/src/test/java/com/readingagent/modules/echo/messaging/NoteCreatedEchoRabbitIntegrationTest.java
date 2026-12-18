@@ -1,6 +1,7 @@
 package com.readingagent.modules.echo.messaging;
 
 import com.readingagent.modules.echo.service.CrossBookEchoService;
+import com.readingagent.modules.graph.GraphWork;
 import com.readingagent.modules.note.event.NoteCreatedEvent;
 import com.readingagent.modules.pipeline.config.RabbitMqNames;
 import io.jsonwebtoken.Jwts;
@@ -105,27 +106,27 @@ class NoteCreatedEchoRabbitIntegrationTest {
     @Test
     void consumesDuplicateDeliveriesOnlyOnce() {
         NoteCreatedEvent event = new NoteCreatedEvent("note-created:301", 301L, 7L);
-        doReturn(0).when(echoService).evaluateForNote(301L);
+        doReturn((GraphWork.Prepared<Integer>) () -> 0).when(echoService).prepare(301L);
 
         publish(event);
         publish(event);
 
         await(Duration.ofSeconds(10), () -> consumptionCount(event.eventKey()) == 1);
-        verify(echoService, times(1)).evaluateForNote(301L);
+        verify(echoService, times(1)).prepare(301L);
     }
 
     @Test
     void retriesTransientFailureAndDeadLettersPoisonDelivery() {
         NoteCreatedEvent event = new NoteCreatedEvent("note-created:302", 302L, 7L);
         doThrow(new IllegalStateException("model timeout"))
-                .when(echoService).evaluateForNote(302L);
+                .when(echoService).prepare(302L);
 
         publish(event);
 
         Message deadLetter = awaitDeadLetter(Duration.ofSeconds(10));
         assertThat(deadLetter.getMessageProperties().getReceivedRoutingKey())
                 .isEqualTo(RabbitMqNames.ECHO_DEAD_LETTER_ROUTING_KEY);
-        verify(echoService, times(2)).evaluateForNote(302L);
+        verify(echoService, times(2)).prepare(302L);
         assertThat(consumptionCount(event.eventKey())).isZero();
     }
 

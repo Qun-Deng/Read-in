@@ -108,7 +108,7 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
     public List<float[]> embed(List<String> texts) {
         long now = System.currentTimeMillis();
         if (unavailableUntilMs.get() > now) {
-            throw new IllegalStateException("Embedding endpoint temporarily disabled after non-transient 404");
+            throw new EmbeddingCooldownException();
         }
         Long userId = UserContext.getUserId();
         AiCallContext.Snapshot ctx = AiCallContext.current();
@@ -131,7 +131,15 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
         try {
             java.util.function.Supplier<EmbedResult> send=()->{
                 if (callId!=null) reservations.dispatch(callId);
-                return invokeEmbedding(texts);
+                try {
+                    return invokeEmbedding(texts);
+                } catch (RuntimeException failure) {
+                    if (EmbeddingFailures.startsCooldown(failure)) {
+                        unavailableUntilMs.set(System.currentTimeMillis() + UNAVAILABLE_COOLDOWN_MS);
+                        log.info("Embedding model '{}' returned 404; pausing embedding calls for 10m", modelName);
+                    }
+                    throw failure;
+                }
             };
             EmbedResult callResult = resilienceGuard != null
                     ? resilienceGuard.executeEmbedding("embedding.batch", send) : send.get();
@@ -150,11 +158,6 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
                     : CallStatus.FAILED;
             recordUsage(callId,userId, ctx, resolvedModel, status, TokenUsage.unknown(), null, latencyMs,
                     exception.getClass().getSimpleName());
-            if (isNonTransientUnavailable(exception)) {
-                unavailableUntilMs.set(now + UNAVAILABLE_COOLDOWN_MS);
-                log.info("Embedding model '{}' returned non-transient unavailable error; pausing embedding calls for 10m",
-                        modelName);
-            }
             throw exception;
         }
         if (!zeroPad) {
@@ -221,22 +224,6 @@ public class SpringAiEmbeddingClient implements EmbeddingClient {
                 errorCode);
         if (callId==null) usageLedger.record(event);
         else reservations.recordSafely(callId,event);
-    }
-
-    private static boolean isNonTransientUnavailable(Throwable error) {
-        Throwable cursor = error;
-        for (int depth = 0; cursor != null && depth < 6; depth++) {
-            String msg = cursor.getMessage();
-            if (msg != null) {
-                String lower = msg.toLowerCase();
-                if (lower.contains("http 404") || lower.contains("not_found_error")
-                        || lower.contains("model_not_found") || lower.contains("does not exist")) {
-                    return true;
-                }
-            }
-            cursor = cursor.getCause();
-        }
-        return false;
     }
 
     @Override

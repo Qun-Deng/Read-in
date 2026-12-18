@@ -1,6 +1,7 @@
 package com.readingagent.modules.graph;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -12,7 +13,9 @@ import static org.mockito.Mockito.when;
 
 import com.readingagent.modules.graph.concept.ConceptExtractor;
 import com.readingagent.modules.graph.index.ConceptIndexer;
+import com.readingagent.modules.graph.index.KnowledgeSourceSavedEvent;
 import com.readingagent.modules.graph.index.KnowledgeSourceType;
+import com.readingagent.modules.graph.messaging.KnowledgeSourceHandler;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -28,6 +31,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -47,6 +51,7 @@ class ConceptIndexerIntegrationTest {
     }
 
     @Autowired ConceptIndexer indexer;
+    @Autowired KnowledgeSourceHandler handler;
     @Autowired com.readingagent.modules.graph.index.KnowledgeBackfill backfill;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean ConceptExtractor extractor;
@@ -63,11 +68,53 @@ class ConceptIndexerIntegrationTest {
         when(embeddings.dimensions()).thenReturn(1536);
         // "自由意志" and "意志自由" embed to the same direction, everything else elsewhere.
         when(embeddings.embed(anyList())).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            assertThat(TransactionSynchronizationManager.isSynchronizationActive()).isFalse();
             String name = call.<List<String>>getArgument(0).getFirst();
             float[] vector = new float[1536];
             vector[name.contains("意志") ? 0 : Math.abs(name.hashCode() % 1000) + 1] = 1f;
             return List.of(vector);
         });
+    }
+
+    @Test
+    void cancelledEmbeddingLeavesEventRetryableAndReplaySkipsInference() {
+        long id = note("test snapshot", null);
+        var event = new KnowledgeSourceSavedEvent("test:" + id, KnowledgeSourceType.NOTE, id, user);
+        when(extractor.extract(contains("test snapshot"), anyInt())).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            assertThat(TransactionSynchronizationManager.isSynchronizationActive()).isFalse();
+            return List.of("Concept");
+        });
+        org.mockito.Mockito.doThrow(new java.util.concurrent.CancellationException())
+                .doAnswer(call -> {
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                    float[] v = new float[1536];
+                    v[0] = 1;
+                    return List.of(v);
+                }).when(embeddings).embed(anyList());
+        assertThatThrownBy(() -> handler.handle(event)).isInstanceOf(java.util.concurrent.CancellationException.class);
+        assertThat(mentionCount(id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM domain_event_consumptions WHERE event_key=?",
+                Long.class, event.eventKey())).isZero();
+        handler.handle(event);
+        assertThat(mentionCount(id)).isOne();
+        clearInvocations(extractor, embeddings);
+        handler.handle(event);
+        org.mockito.Mockito.verifyNoInteractions(extractor, embeddings);
+    }
+
+    @Test
+    void corruptEmbeddingCannotReplaceExistingMentions() {
+        long id = note("original", null);
+        when(extractor.extract(contains("original"), anyInt())).thenReturn(List.of("before"));
+        indexer.index(user, KnowledgeSourceType.NOTE, id);
+        jdbc.update("UPDATE reading_notes SET quote='changed' WHERE id=?", id);
+        when(extractor.extract(contains("changed"), anyInt())).thenReturn(List.of("after"));
+        org.mockito.Mockito.doReturn(List.of(new float[3])).when(embeddings).embed(anyList());
+        assertThatThrownBy(() -> indexer.index(user, KnowledgeSourceType.NOTE, id))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(conceptNames()).containsExactly("before");
     }
 
     @Test

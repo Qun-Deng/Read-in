@@ -1,6 +1,7 @@
 package com.readingagent.modules.note.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.common.security.AiRateLimiter;
 import com.readingagent.common.result.PageResult;
 import com.readingagent.modules.note.model.dto.UpdateNoteRequest;
 import com.readingagent.modules.note.model.NoteColor;
@@ -21,9 +22,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/notes")
 public class NoteManagementController {
     private final NoteService noteService;
+    private final AiRateLimiter rateLimiter;
 
-    public NoteManagementController(NoteService noteService) {
+    public NoteManagementController(NoteService noteService, AiRateLimiter rateLimiter) {
         this.noteService = noteService;
+        this.rateLimiter = rateLimiter;
     }
 
     @GetMapping
@@ -40,11 +43,13 @@ public class NoteManagementController {
     public Result<NoteVO> update(
             @PathVariable Long noteId,
             @Valid @RequestBody UpdateNoteRequest request) {
+        rateLimiter.checkCurrentUserRequest();
         return Result.success(noteService.updateNote(noteId, request));
     }
 
     @DeleteMapping("/{noteId}")
     public Result<Void> delete(@PathVariable Long noteId) {
+        rateLimiter.checkCurrentUserRequest();
         noteService.deleteNote(noteId);
         return Result.success();
     }

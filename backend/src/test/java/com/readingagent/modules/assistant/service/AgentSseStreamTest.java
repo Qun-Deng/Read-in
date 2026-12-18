@@ -77,6 +77,35 @@ class AgentSseStreamTest {
     }
 
     @Test
+    void remoteCancellationCannotBecomeAnEmptySuccess() {
+        var emitter = mock(SseEmitter.class);
+        var releases = new AtomicInteger();
+        var stream = new AgentSseStream(emitter, "Reading agent", UUID.randomUUID(), null, releases::incrementAndGet);
+        var settlements = new AtomicInteger();
+        stream.onAbort(error -> {
+            if (stream.claimTurn()) settlements.incrementAndGet();
+        });
+        stream.cancelRemotely();
+        assertThat(stream.claimCompletion()).isFalse();
+        stream.cancelRemotely();
+        assertThat(settlements.get()).isOne();
+        assertThat(releases.get()).isOne();
+        verify(emitter).complete();
+    }
+
+    @Test
+    void unexpectedErrorsRetainFramesButNeverMessagesOrCauses(CapturedOutput output) {
+        var id = UUID.randomUUID();
+        var error = new IllegalStateException("secret question", new RuntimeException("secret key"));
+        error.addSuppressed(new RuntimeException("secret prompt"));
+        var stream = new AgentSseStream(mock(SseEmitter.class), "Reading agent", id, 7L, null);
+        stream.fail(error);
+        assertThat(output.getAll()).contains("requestId=" + id, "IllegalStateException",
+                "AgentSseStreamTest.unexpectedErrors", "code=500")
+                .doesNotContain("secret question", "secret key", "secret prompt");
+    }
+
+    @Test
     void reportsDeadlineWithoutExceptionMessage(CapturedOutput output) {
         var stream = new AgentSseStream(mock(SseEmitter.class), "Reading agent", UUID.randomUUID(), 5L, null);
         stream.stage(AgentSseStream.Stage.EXECUTION);

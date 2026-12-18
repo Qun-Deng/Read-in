@@ -1,41 +1,33 @@
 package com.readingagent.modules.echo.messaging;
 
-import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
-import com.readingagent.modules.event.consumption.DomainEventConsumptionMapper;
+import com.readingagent.modules.echo.tool.SourceNoteTool;
+import com.readingagent.modules.graph.GraphWork;
 import com.readingagent.modules.echo.service.CrossBookEchoService;
 import com.readingagent.modules.note.event.NoteCreatedEvent;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class NoteCreatedEchoHandler {
     static final String CONSUMER_NAME = "echo-note-created";
 
-    private final DomainEventConsumptionMapper consumptionMapper;
+    private final GraphWork work;
     private final CrossBookEchoService echoService;
 
     public NoteCreatedEchoHandler(
-            DomainEventConsumptionMapper consumptionMapper,
+            GraphWork work,
             CrossBookEchoService echoService) {
-        this.consumptionMapper = consumptionMapper;
+        this.work = work;
         this.echoService = echoService;
     }
 
-    @Transactional
     public void handle(NoteCreatedEvent event) {
-        if (consumptionMapper.claim(CONSUMER_NAME, event.eventKey()) == 0) {
-            return;
-        }
-        try {
-            UserContext.setUserId(event.userId());
-            echoService.evaluateForNote(event.noteId());
-        } catch (BusinessException exception) {
-            if (exception.getCode() != 404) {
-                throw exception;
+        UserContext.runAs(event.userId(), () -> work.consume(CONSUMER_NAME, event.eventKey(), () -> {
+            try {
+                return echoService.prepare(event.noteId());
+            } catch (SourceNoteTool.MissingSource missing) {
+                return () -> 0;
             }
-        } finally {
-            UserContext.clear();
-        }
+        }));
     }
 }

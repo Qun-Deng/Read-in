@@ -27,6 +27,45 @@ class LlmResilienceGuardTest {
     }
 
     @Test
+    void dynamicBreakersUseTheEffectiveInstanceRatherThanRegistryDefaults() {
+        var registry = CircuitBreakerRegistry.ofDefaults();
+        var config = smallWindowRegistry().getDefaultConfig();
+        registry.circuitBreaker("llm", config);
+        var guard = new LlmResilienceGuard(Optional.of(registry), Optional.empty());
+        guard.providerState(" System ");
+        assertThat(registry.circuitBreaker("llm:system").getCircuitBreakerConfig()).isSameAs(config);
+        assertThatThrownBy(() -> guard.executeLlmForProvider("system", "chat", () -> {
+            throw new BusinessException(400, "invalid request");
+        })).isInstanceOf(BusinessException.class);
+        assertThat(registry.circuitBreaker("llm:system").getMetrics().getNumberOfBufferedCalls()).isZero();
+        for (int i = 0; i < 2; i++) {
+            assertThatThrownBy(() -> guard.executeLlmStreamForProvider("system", "stream",
+                    () -> Flux.error(new IllegalStateException())).blockLast()).isInstanceOf(IllegalStateException.class);
+        }
+        assertThat(guard.isCircuitOpenForProvider("system")).isTrue();
+        assertThat(guard.embeddingState()).contains(CircuitBreaker.State.CLOSED);
+    }
+
+    @Test
+    void byokDoesNotShareFailuresOrPermissionsEvenWhenProviderNamesCoincide() {
+        var registry = smallWindowRegistry();
+        var guard = new LlmResilienceGuard(Optional.of(registry), Optional.empty());
+        for (int i = 0; i < 3; i++) {
+            assertThatThrownBy(() -> guard.executeLlmForProvider("deepseek", true, "chat", () -> {
+                throw new IllegalStateException();
+            })).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> guard.executeLlmStreamForProvider("user-deepseek", "stream",
+                    () -> Flux.error(new IllegalStateException())).blockLast()).isInstanceOf(IllegalStateException.class);
+        }
+        assertThat(guard.providerState("user-deepseek")).isEmpty();
+        assertThat(guard.allProviderStates()).doesNotContainKeys("llm:user-deepseek", "llm:deepseek");
+        assertThat(guard.executeLlmForProvider("deepseek", "chat", () -> "platform")).isEqualTo("platform");
+        registry.circuitBreaker("llm:deepseek").transitionToOpenState();
+        assertThat(guard.executeLlmStreamForProvider("deepseek", true, "stream", () -> Flux.just("reader"))
+                .blockLast()).isEqualTo("reader");
+    }
+
+    @Test
     void opensCircuitOnUpstreamFailuresAndTranslatesRejectionTo503() {
         LlmResilienceGuard guard = new LlmResilienceGuard(
                 Optional.of(smallWindowRegistry()),

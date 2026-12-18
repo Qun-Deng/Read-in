@@ -6,6 +6,7 @@ import com.readingagent.modules.echo.model.EchoCandidate;
 import com.readingagent.modules.echo.model.EchoCandidateType;
 import com.readingagent.modules.echo.model.EchoJudgement;
 import com.readingagent.modules.echo.model.SourceNoteEvidence;
+import com.readingagent.modules.graph.GraphWork;
 import com.readingagent.modules.graph.community.GraphCommunityRefreshTrigger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -61,17 +62,30 @@ public class KnowledgeLinkWriter {
     }
 
     /** @return how many links were added. */
+    @Transactional
     public int write(long userId, SourceNoteEvidence source, List<EchoJudgement> judgements,
                      Map<String, EchoCandidate> candidates) {
+        if (judgements.isEmpty()) return 0;
+        GraphWork.lockReader(jdbc, userId);
+        if (!currentNote(userId, source.noteId(), source.bookId(), source.bookTitle(), source.cfiRange(),
+                source.chapterTitle(), source.quoteText(), source.noteContent())) return 0;
         int added = 0;
         for (EchoJudgement judgement : judgements) {
             EchoCandidate candidate = candidates.get(judgement.candidateKey());
             if (candidate == null || judgement.relationType() == null
                     || judgement.explanation() == null || judgement.explanation().isBlank()
-                    || judgement.confidence() == null || judgement.confidence() < minConfidence) {
+                    || judgement.confidence() == null || !Double.isFinite(judgement.confidence())
+                    || judgement.confidence() < minConfidence) {
                 continue;
             }
             boolean note = candidate.type() == EchoCandidateType.NOTE;
+            if (note) {
+                if (source.noteId().equals(candidate.id()) || !currentNote(userId, candidate.id(),
+                        candidate.bookId(), candidate.bookTitle(), candidate.cfiRange(), candidate.chapterTitle(),
+                        candidate.quoteText(), candidate.content())) continue;
+            } else if (source.bookId().equals(candidate.bookId()) || !currentChunk(userId, candidate)) {
+                continue;
+            }
             added += jdbc.update("""
                     INSERT INTO knowledge_links (user_id, source_note_id, source_book_id, target_type,
                         target_note_id, target_chunk_id, target_book_id, relation_type, explanation,
@@ -86,13 +100,37 @@ public class KnowledgeLinkWriter {
         }
         if (added > 0) {
             if (graphVersionCache != null) {
-                graphVersionCache.bump(userId);
+                GraphWork.afterCommit(() -> graphVersionCache.bump(userId));
             }
             if (communityRefreshTrigger != null) {
                 communityRefreshTrigger.recordMutation(userId);
             }
         }
         return added;
+    }
+
+    private boolean currentNote(long userId, long id, long book, String title, String cfi,
+                                String chapter, String quote, String content) {
+        return !jdbc.queryForList("""
+                SELECT n.id FROM reading_notes n JOIN books b ON b.id=n.book_id AND b.user_id=n.user_id
+                WHERE n.user_id=? AND n.id=? AND n.book_id=? AND b.title=? AND n.cfi=?
+                  AND n.chapter_title IS NOT DISTINCT FROM ? AND n.quote IS NOT DISTINCT FROM ?
+                  AND n.content IS NOT DISTINCT FROM ? FOR SHARE OF n, b
+                """, Long.class, userId, id, book, title, cfi, chapter, quote, content).isEmpty();
+    }
+
+    private boolean currentChunk(long userId, EchoCandidate candidate) {
+        return !jdbc.queryForList("""
+                SELECT c.id FROM book_chunks c JOIN books b ON b.id=c.book_id AND b.user_id=c.user_id
+                JOIN parse_jobs j ON j.book_id=c.book_id AND j.user_id=c.user_id
+                  AND j.status='READY' AND j.embedding_model=c.embedding_model
+                WHERE c.user_id=? AND c.id=? AND c.book_id=? AND b.title=? AND c.content=?
+                  AND c.anchor_json->>'chapterTitle' IS NOT DISTINCT FROM ?
+                  AND c.anchor_json->>'spineIndex'=?
+                  AND c.anchor_json->>'excerpt' IS NOT DISTINCT FROM ? FOR SHARE OF c, b, j
+                """, Long.class, userId, candidate.id(), candidate.bookId(), candidate.bookTitle(),
+                candidate.content(), candidate.chapterTitle(), String.valueOf(candidate.spineIndex()),
+                candidate.quoteText()).isEmpty();
     }
 
     /**
@@ -122,8 +160,9 @@ public class KnowledgeLinkWriter {
             throw new BusinessException("Cannot link a note to itself");
         }
 
+        GraphWork.lockReader(jdbc, userId);
         List<Long> sourceBooks = jdbc.queryForList(
-                "SELECT book_id FROM reading_notes WHERE id = ? AND user_id = ?",
+                "SELECT book_id FROM reading_notes WHERE id = ? AND user_id = ? FOR SHARE",
                 Long.class, sourceNoteId, userId);
         if (sourceBooks.isEmpty()) {
             throw new BusinessException(404, "Source note not found");
@@ -135,7 +174,7 @@ public class KnowledgeLinkWriter {
         long targetBookId;
         if (targetNoteId != null) {
             List<Long> targetBooks = jdbc.queryForList(
-                    "SELECT book_id FROM reading_notes WHERE id = ? AND user_id = ?",
+                    "SELECT book_id FROM reading_notes WHERE id = ? AND user_id = ? FOR SHARE",
                     Long.class, targetNoteId, userId);
             if (targetBooks.isEmpty()) {
                 throw new BusinessException(404, "Target note not found");
@@ -145,7 +184,7 @@ public class KnowledgeLinkWriter {
             targetBookId = targetBooks.getFirst();
         } else {
             List<Long> targetBooks = jdbc.queryForList(
-                    "SELECT book_id FROM book_chunks WHERE id = ? AND user_id = ?",
+                    "SELECT book_id FROM book_chunks WHERE id = ? AND user_id = ? FOR SHARE",
                     Long.class, targetChunkId, userId);
             if (targetBooks.isEmpty()) {
                 throw new BusinessException(404, "Target passage not found");
@@ -176,7 +215,7 @@ public class KnowledgeLinkWriter {
                 dedupKey(sourceNoteId, targetType, targetRefId));
 
         if (graphVersionCache != null) {
-            graphVersionCache.bump(userId);
+            GraphWork.afterCommit(() -> graphVersionCache.bump(userId));
         }
         if (communityRefreshTrigger != null) {
             communityRefreshTrigger.recordMutation(userId);

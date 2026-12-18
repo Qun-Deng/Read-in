@@ -1,10 +1,13 @@
 package com.readingagent.modules.graph.index;
 
+import com.readingagent.common.scheduling.TaskCancellation;
 import com.readingagent.modules.cache.GraphVersionCache;
+import com.readingagent.modules.graph.GraphWork;
 import com.readingagent.modules.graph.community.GraphCommunityRefreshTrigger;
 import com.readingagent.modules.graph.concept.ConceptExtractor;
 import com.readingagent.modules.graph.concept.ConceptNormalizer;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.pipeline.embedding.EmbeddingFailures;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -15,11 +18,9 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Extracts concepts from one note or reflection and links them in the reader's graph.
@@ -38,33 +39,18 @@ public class ConceptIndexer {
     private final double mergeSimilarity;
     private final GraphVersionCache graphVersionCache;
     private final GraphCommunityRefreshTrigger communityRefreshTrigger;
+    private final GraphWork work;
 
     public ConceptIndexer(
             JdbcTemplate jdbc,
-            ConceptExtractor extractor,
-            ObjectProvider<EmbeddingClient> embeddingClient,
-            @Value("${graph.concept.merge-similarity:0.9}") double mergeSimilarity) {
-        this(jdbc, extractor, embeddingClient, mergeSimilarity, Optional.empty(), Optional.empty());
-    }
-
-    public ConceptIndexer(
-            JdbcTemplate jdbc,
-            ConceptExtractor extractor,
-            ObjectProvider<EmbeddingClient> embeddingClient,
-            @Value("${graph.concept.merge-similarity:0.9}") double mergeSimilarity,
-            Optional<GraphVersionCache> graphVersionCache) {
-        this(jdbc, extractor, embeddingClient, mergeSimilarity, graphVersionCache, Optional.empty());
-    }
-
-    @Autowired
-    public ConceptIndexer(
-            JdbcTemplate jdbc,
+            GraphWork work,
             ConceptExtractor extractor,
             ObjectProvider<EmbeddingClient> embeddingClient,
             @Value("${graph.concept.merge-similarity:0.9}") double mergeSimilarity,
             Optional<GraphVersionCache> graphVersionCache,
             Optional<GraphCommunityRefreshTrigger> communityRefreshTrigger) {
         this.jdbc = jdbc;
+        this.work = work;
         this.extractor = extractor;
         this.embeddingClient = embeddingClient;
         this.mergeSimilarity = mergeSimilarity;
@@ -73,38 +59,56 @@ public class ConceptIndexer {
                 ? null : communityRefreshTrigger.orElse(null);
     }
 
-    record Source(long id, long userId, String text, String contentHash, boolean indexed) {
+    record Source(long id, long bookId, String version, String sourceVersion, String text, String contentHash,
+                  boolean indexed) {
     }
 
     /** @return false when the source no longer exists (deleted before indexing). */
-    @Transactional
     public boolean index(long userId, KnowledgeSourceType type, long refId) {
-        Optional<Source> found = load(userId, type, refId);
+        return work.commit(prepare(userId, type, refId));
+    }
+
+    public GraphWork.Prepared<Boolean> prepare(long userId, KnowledgeSourceType type, long refId) {
+        GraphWork.requireOutsideTransaction();
+        Optional<Source> found = load(userId, type, refId, false);
         if (found.isEmpty()) {
-            return false;
+            return () -> false;
         }
         Source source = found.get();
         String hash = sha256(source.text());
-        if (source.indexed() && hash.equals(source.contentHash())) {
-            return true;
-        }
+        boolean unchanged = source.indexed() && hash.equals(source.contentHash());
         Map<String, String> concepts = new LinkedHashMap<>();
-        for (String raw : extractor.extract(source.text(), MAX_CONCEPTS)) {
+        for (String raw : unchanged ? List.<String>of() : extractor.extract(source.text(), MAX_CONCEPTS)) {
             ConceptNormalizer.displayName(raw).ifPresent(name -> {
                 String key = ConceptNormalizer.key(name);
                 if (!key.isEmpty()) concepts.putIfAbsent(key, name);
             });
+            if (concepts.size() >= MAX_CONCEPTS) break;
         }
-        // A delayed delivery may finish extraction after a newer edit. Recheck under
-        // the source lock instead of replacing the new mentions with the old result.
-        if (jdbc.queryForList("SELECT id FROM knowledge_sources WHERE id=? AND user_id=? FOR UPDATE",
-                Long.class,source.id(),userId).isEmpty()) return false;
-        var latest = load(userId,type,refId);
-        if (latest.isEmpty() || latest.get().id()!=source.id() || !latest.get().text().equals(source.text())) return false;
-        if (latest.get().indexed() && hash.equals(latest.get().contentHash())) return true;
+        Map<String, String> vectors = new LinkedHashMap<>();
+        for (var entry : concepts.entrySet()) {
+            TaskCancellation.check();
+            if (exact(userId, entry.getKey()).isEmpty()) {
+                vectors.put(entry.getKey(), embed(entry.getValue()));
+            }
+        }
+        return () -> {
+            GraphWork.lockReader(jdbc, userId);
+            var latest = load(userId, type, refId, true);
+            if (latest.isEmpty() || !source.version().equals(latest.get().version())
+                    || source.id() != latest.get().id() || source.bookId() != latest.get().bookId()
+                    || !source.text().equals(latest.get().text())) return false;
+            if (latest.get().indexed() && hash.equals(latest.get().contentHash())) return true;
+            if (unchanged || !source.sourceVersion().equals(latest.get().sourceVersion())) return false;
+            return replace(userId, source, hash, concepts, vectors);
+        };
+    }
+
+    private boolean replace(long userId, Source source, String hash, Map<String, String> concepts,
+                            Map<String, String> vectors) {
         jdbc.update("DELETE FROM knowledge_mentions WHERE source_id = ?", source.id());
         for (var concept : concepts.entrySet()) {
-            long conceptId = resolveConcept(userId, concept.getKey(), concept.getValue());
+            long conceptId = resolveConcept(userId, concept.getKey(), concept.getValue(), vectors.get(concept.getKey()));
             jdbc.update("""
                     INSERT INTO knowledge_mentions (source_id, concept_id, user_id) VALUES (?, ?, ?)
                     ON CONFLICT DO NOTHING
@@ -118,7 +122,7 @@ public class ConceptIndexer {
                   AND NOT EXISTS (SELECT 1 FROM knowledge_mentions m WHERE m.concept_id = c.id)
                 """, userId);
         if (graphVersionCache != null) {
-            graphVersionCache.bump(userId);
+            GraphWork.afterCommit(() -> graphVersionCache.bump(userId));
         }
         if (communityRefreshTrigger != null) {
             communityRefreshTrigger.recordMutation(userId);
@@ -126,31 +130,42 @@ public class ConceptIndexer {
         return true;
     }
 
-    private Optional<Source> load(long userId, KnowledgeSourceType type, long refId) {
+    private Optional<Source> load(long userId, KnowledgeSourceType type, long refId, boolean lock) {
         String sql = type == KnowledgeSourceType.NOTE
                 ? """
-                  SELECT s.id, s.user_id, concat_ws(E'\\n', n.quote, n.content) AS text, s.content_hash,
+                  SELECT s.id, s.book_id, n.xmin::text AS version, s.xmin::text AS source_version,
+                         concat_ws(E'\\n', n.quote, n.content) AS text, s.content_hash,
                          s.indexed_at IS NOT NULL AS indexed
                   FROM knowledge_sources s JOIN reading_notes n ON n.id = s.note_id
+                    AND n.user_id = s.user_id AND n.book_id = s.book_id
+                  JOIN books b ON b.id = s.book_id AND b.user_id = s.user_id
                   WHERE s.user_id = ? AND s.note_id = ?
                   """
                 : """
-                  SELECT s.id, s.user_id, r.content AS text, s.content_hash, s.indexed_at IS NOT NULL AS indexed
+                  SELECT s.id, s.book_id, r.xmin::text AS version, s.xmin::text AS source_version,
+                         r.content AS text, s.content_hash, s.indexed_at IS NOT NULL AS indexed
                   FROM knowledge_sources s JOIN reading_reflections r ON r.id = s.reflection_id
+                    AND r.user_id = s.user_id AND r.book_id = s.book_id
+                  JOIN books b ON b.id = s.book_id AND b.user_id = s.user_id
                   WHERE s.user_id = ? AND s.reflection_id = ?
                   """;
-        List<Source> rows = jdbc.query(sql, (rs, i) -> new Source(rs.getLong("id"), rs.getLong("user_id"),
+        if (lock) sql += " FOR UPDATE OF s FOR SHARE OF b, " + (type == KnowledgeSourceType.NOTE ? "n" : "r");
+        List<Source> rows = jdbc.query(sql, (rs, i) -> new Source(rs.getLong("id"), rs.getLong("book_id"),
+                rs.getString("version"), rs.getString("source_version"),
                 rs.getString("text"), rs.getString("content_hash"), rs.getBoolean("indexed")), userId, refId);
         return rows.stream().findFirst();
     }
 
-    private long resolveConcept(long userId, String key, String name) {
-        List<Long> exact = jdbc.queryForList(
+    private List<Long> exact(long userId, String key) {
+        return jdbc.queryForList(
                 "SELECT id FROM knowledge_concepts WHERE user_id = ? AND normalized_name = ?", Long.class, userId, key);
+    }
+
+    private long resolveConcept(long userId, String key, String name, String vector) {
+        List<Long> exact = exact(userId, key);
         if (!exact.isEmpty()) {
             return exact.getFirst();
         }
-        String vector = embed(name);
         if (vector != null) {
             List<Long> near = jdbc.queryForList("""
                     SELECT id FROM knowledge_concepts
@@ -176,8 +191,12 @@ public class ConceptIndexer {
             return null;
         }
         try {
-            float[] values = client.embed(List.of(name)).getFirst();
-            if (values.length != VECTOR_DIMENSIONS) return null;
+            var response = client.embed(List.of(name));
+            if (response == null || response.size() != 1 || response.getFirst() == null
+                    || response.getFirst().length != VECTOR_DIMENSIONS) {
+                throw new IllegalStateException("Expected one 1536-dimensional concept embedding");
+            }
+            float[] values = response.getFirst();
             StringBuilder literal = new StringBuilder("[");
             for (int i = 0; i < values.length; i++) {
                 if (i > 0) literal.append(',');
@@ -185,8 +204,10 @@ public class ConceptIndexer {
             }
             return literal.append(']').toString();
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
+            if (!EmbeddingFailures.allowsLexicalFallback(exception)) throw exception;
             // Synonym merging is a refinement; exact-name matching still works without it.
-            log.warn("Concept embedding failed, falling back to exact matching: {}", exception.getMessage());
+            log.warn("Concept embedding unavailable; using exact matching: {}", exception.getClass().getSimpleName());
             return null;
         }
     }

@@ -9,6 +9,12 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class SourceNoteTool implements ReadOnlyAgentTool<SourceNoteInput, SourceNoteEvidence> {
+    public static final class MissingSource extends BusinessException {
+        private MissingSource() {
+            super(404, "Note not found");
+        }
+    }
+
     private final NoteMapper noteMapper;
 
     public SourceNoteTool(NoteMapper noteMapper) {
@@ -23,7 +29,7 @@ public class SourceNoteTool implements ReadOnlyAgentTool<SourceNoteInput, Source
         }
         var note = noteMapper.findWithBook(userId, input.noteId());
         if (note == null) {
-            throw new BusinessException(404, "Note not found");
+            throw new MissingSource();
         }
         return new SourceNoteEvidence(
                 note.id(),

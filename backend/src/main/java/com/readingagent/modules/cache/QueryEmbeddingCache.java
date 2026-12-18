@@ -4,6 +4,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.stats.CacheStats;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.pipeline.embedding.QueryVector;
 import java.text.Normalizer;
 import java.time.Duration;
 import java.util.List;
@@ -30,7 +31,6 @@ import org.springframework.stereotype.Service;
 @Service
 public class QueryEmbeddingCache {
     private static final Logger log = LoggerFactory.getLogger(QueryEmbeddingCache.class);
-    private static final int VECTOR_DIMENSIONS = 1536;
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     public record CacheKey(String modelName, String normalizedQuery) {
@@ -113,9 +113,7 @@ public class QueryEmbeddingCache {
                 else future.complete(cached);
             });
             if (!missing.isEmpty()) {
-                var vectors=client.embed(missing.stream().map(k->EmbeddingClient.queryText(client,distinct.get(k))).toList());
-                if (vectors==null || vectors.size()!=missing.size()) throw new IllegalStateException("Embedding count mismatch");
-                var validated=vectors.stream().map(v->formatAndValidate(java.util.Collections.singletonList(v))).toList();
+                var validated = QueryVector.embed(client, missing.stream().map(distinct::get).toList());
                 for (int i=0;i<missing.size();i++) {
                     cache.put(missing.get(i),validated.get(i));
                     pending.get(missing.get(i)).complete(validated.get(i));
@@ -192,30 +190,5 @@ public class QueryEmbeddingCache {
     static String normalize(String text) {
         String nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC);
         return WHITESPACE.matcher(nfkc.trim()).replaceAll(" ").toLowerCase(Locale.ROOT);
-    }
-
-    static String formatAndValidate(List<float[]> vectors) {
-        if (vectors == null || vectors.size() != 1 || vectors.getFirst() == null
-                || vectors.getFirst().length != VECTOR_DIMENSIONS) {
-            throw new IllegalStateException("Expected one 1536-dimensional query embedding");
-        }
-        float[] vector = vectors.getFirst();
-        boolean nonzero = false;
-        StringBuilder sb = new StringBuilder(vector.length * 10).append('[');
-        for (int i = 0; i < vector.length; i++) {
-            float value = vector[i];
-            if (!Float.isFinite(value)) {
-                throw new IllegalStateException("Query embedding must contain only finite values");
-            }
-            nonzero |= value != 0f;
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append(value);
-        }
-        if (!nonzero) {
-            throw new IllegalStateException("Query embedding must be nonzero for cosine retrieval");
-        }
-        return sb.append(']').toString();
     }
 }

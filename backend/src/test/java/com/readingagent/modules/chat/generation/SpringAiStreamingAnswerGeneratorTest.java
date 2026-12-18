@@ -3,11 +3,18 @@ package com.readingagent.modules.chat.generation;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.modules.rag.context.ContextPacket;
 import com.readingagent.modules.rag.context.ContextSnapshot;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import reactor.core.publisher.Flux;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -38,10 +45,30 @@ class SpringAiStreamingAnswerGeneratorTest {
         when(requestSpec.system(packet.systemPrompt())).thenReturn(requestSpec);
         when(requestSpec.user(packet.userPrompt())).thenReturn(requestSpec);
         when(requestSpec.stream()).thenReturn(responseSpec);
-        when(responseSpec.content()).thenReturn(Flux.just("Grounded ", "[C1]"));
+        when(responseSpec.chatResponse()).thenReturn(Flux.just(chunk("Grounded ", ""), chunk("[C1]", "stop")));
 
         assertThat(generator.stream(packet).collectList().block())
                 .containsExactly("Grounded ", "[C1]");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"LENGTH", "max_tokens", "max_output_tokens"})
+    void preservesFinalDeltaButRejectsProviderLengthStops(String reason) {
+        var packet = packet();
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(packet.systemPrompt())).thenReturn(requestSpec);
+        when(requestSpec.user(packet.userPrompt())).thenReturn(requestSpec);
+        when(requestSpec.stream()).thenReturn(responseSpec);
+        when(responseSpec.chatResponse()).thenReturn(Flux.just(chunk("Partial ", ""), chunk("[C1]", reason)));
+        var tokens = new ArrayList<String>();
+        assertThatThrownBy(() -> generator.stream(packet).doOnNext(tokens::add).blockLast())
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(422));
+        assertThat(tokens).containsExactly("Partial ", "[C1]");
+    }
+
+    private ChatResponse chunk(String text, String reason) {
+        var metadata = ChatGenerationMetadata.builder().finishReason(reason).build();
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(text), metadata)));
     }
 
     @Test
@@ -58,7 +85,7 @@ class SpringAiStreamingAnswerGeneratorTest {
         when(requestSpec.system(org.mockito.ArgumentMatchers.anyString())).thenReturn(requestSpec);
         when(requestSpec.user(org.mockito.ArgumentMatchers.anyString())).thenReturn(requestSpec);
         when(requestSpec.stream()).thenReturn(responseSpec);
-        when(responseSpec.content()).thenReturn(Flux.empty());
+        when(responseSpec.chatResponse()).thenReturn(Flux.empty());
 
         assertThatThrownBy(() -> generator.stream(packet()).blockFirst())
                 .isInstanceOfSatisfying(BusinessException.class,

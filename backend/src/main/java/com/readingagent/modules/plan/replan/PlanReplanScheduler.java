@@ -1,6 +1,8 @@
 package com.readingagent.modules.plan.replan;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.scheduling.ClusterTasks;
+import com.readingagent.common.scheduling.TaskCancellation;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.plan.persistence.ReadingPlanStore;
 import java.util.ArrayList;
@@ -25,7 +27,7 @@ public class PlanReplanScheduler {
     private final int batchSize;
     private long lastUserId;
     @org.springframework.beans.factory.annotation.Autowired
-    private com.readingagent.common.scheduling.ClusterTasks cluster;
+    private ClusterTasks cluster;
 
     public PlanReplanScheduler(
             ReadingPlanStore store,
@@ -40,6 +42,7 @@ public class PlanReplanScheduler {
     }
 
     @Scheduled(
+            scheduler = "planReplanSchedulerPool",
             fixedDelayString = "${plan.replan.schedule.interval-ms:3600000}",
             initialDelayString = "${plan.replan.schedule.initial-delay-ms:60000}")
     public void evaluateActivePlans() {
@@ -48,18 +51,19 @@ public class PlanReplanScheduler {
     }
 
     private void evaluateBatch() {
+        TaskCancellation.check();
         for (Long userId : nextBatch()) {
+            TaskCancellation.check();
+            if (cluster != null) cluster.checkCurrent();
             try {
-                UserContext.setUserId(userId);
-                replans.evaluateScheduled();
+                UserContext.runAs(userId, replans::evaluateScheduled);
             } catch (BusinessException exception) {
                 if (exception.getCode() != 409) {
                     log.warn("Scheduled plan evaluation failed with code {}", exception.getCode());
                 }
             } catch (RuntimeException exception) {
+                TaskCancellation.propagate(exception);
                 log.error("Scheduled plan evaluation failed", exception);
-            } finally {
-                UserContext.clear();
             }
         }
     }

@@ -31,7 +31,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -50,7 +50,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
-@Transactional
 class CrossBookEchoServiceIntegrationTest {
     private static final SecretKey JWT_KEY = Jwts.SIG.HS256.key().build();
 
@@ -77,6 +76,31 @@ class CrossBookEchoServiceIntegrationTest {
     }
 
     @Test
+    void doesNotWriteWhenEitherSideChangesDuringJudgement() {
+        Long user = seedUser();
+        Long book = seedBook(user, "Test");
+        Long sourceId = seedNote(user, book, "source");
+        Long targetId = seedNote(user, book, "target");
+        var source = new SourceNoteEvidence(sourceId, book, "Test", "epubcfi(/6/2)", "Chapter", "source", "note");
+        var target = new RelatedNoteEvidence(targetId, book, "Test", "epubcfi(/6/2)", "Chapter", "target", "note", 0.8);
+        when(echoSkill.collect(sourceId)).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return new EchoEvidenceBundle(source, List.of(target), List.of());
+        });
+        UserContext.setUserId(user);
+        var changed = new java.util.ArrayDeque<>(List.of(targetId, sourceId));
+        when(relationJudge.judge(org.mockito.ArgumentMatchers.eq(source), anyList(), anyInt())).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            jdbc.update("UPDATE reading_notes SET content='new' WHERE id=?", changed.removeFirst());
+            return List.of(new EchoJudgement("NOTE:" + targetId, EchoRelationType.EXTENDS, "test", 0.9));
+        });
+        assertThat(echoService.evaluateForNote(sourceId)).isZero();
+        jdbc.update("UPDATE reading_notes SET content='note' WHERE id=?", targetId);
+        assertThat(echoService.evaluateForNote(sourceId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM knowledge_links WHERE user_id=?", Long.class, user)).isZero();
+    }
+
+    @Test
     void writesConfidentJudgementsAsKnowledgeLinksIncludingSameBook() {
         Long user = seedUser();
         Long book = seedBook(user, "Systems");
@@ -86,14 +110,14 @@ class CrossBookEchoServiceIntegrationTest {
         Long otherBookNote = seedNote(user, otherBook, "Organizations learn");
         Long weakNote = seedNote(user, otherBook, "Unrelated weak note");
         SourceNoteEvidence source = new SourceNoteEvidence(
-                sourceNote, book, "Systems", "epubcfi(/6/2)", "Chapter", "Feedback creates adaptation", null);
+                sourceNote, book, "Systems", "epubcfi(/6/2)", "Chapter", "Feedback creates adaptation", "note");
         when(echoSkill.collect(sourceNote)).thenReturn(new EchoEvidenceBundle(source, List.of(
-                new RelatedNoteEvidence(sameBookNote, book, "Systems", "epubcfi(/6/6)", "Loops",
-                        "Loops stabilise systems", null, 0.5),
-                new RelatedNoteEvidence(otherBookNote, otherBook, "Organizations", "epubcfi(/6/4)", "Learning",
-                        "Organizations learn", null, 0.5),
-                new RelatedNoteEvidence(weakNote, otherBook, "Organizations", "epubcfi(/6/8)", "Other",
-                        "Unrelated weak note", null, 0.1)), List.of()));
+                new RelatedNoteEvidence(sameBookNote, book, "Systems", "epubcfi(/6/2)", "Chapter",
+                        "Loops stabilise systems", "note", 0.5),
+                new RelatedNoteEvidence(otherBookNote, otherBook, "Organizations", "epubcfi(/6/2)", "Chapter",
+                        "Organizations learn", "note", 0.5),
+                new RelatedNoteEvidence(weakNote, otherBook, "Organizations", "epubcfi(/6/2)", "Chapter",
+                        "Unrelated weak note", "note", 0.1)), List.of()));
         when(relationJudge.judge(org.mockito.ArgumentMatchers.eq(source), anyList(), anyInt())).thenReturn(List.of(
                 new EchoJudgement("NOTE:" + sameBookNote, EchoRelationType.EXTENDS, "Loops develop feedback.", 0.9),
                 new EchoJudgement("NOTE:" + otherBookNote, EchoRelationType.COMPLEMENT, "Both on learning.", 0.75),
@@ -123,7 +147,7 @@ class CrossBookEchoServiceIntegrationTest {
         Long relatedBook = seedBook(user, "Organizations");
         Long relatedChunk = seedChunk(user, relatedBook, "Organizations learn through feedback");
         SourceNoteEvidence source = new SourceNoteEvidence(
-                sourceNote, sourceBook, "Systems", "epubcfi(/6/2)", "Chapter", "Feedback creates adaptation", null);
+                sourceNote, sourceBook, "Systems", "epubcfi(/6/2)", "Chapter", "Feedback creates adaptation", "note");
         RelatedChunkEvidence chunk = new RelatedChunkEvidence(
                 relatedChunk, relatedBook, "Organizations", "Organizations learn through feedback",
                 new SourceAnchor("Learning", 2, 0, "Organizations learn through feedback"));
@@ -195,6 +219,11 @@ class CrossBookEchoServiceIntegrationTest {
     }
 
     private Long seedChunk(Long userId, Long bookId, String content) throws Exception {
+        jdbc.update("""
+                INSERT INTO parse_jobs (user_id, book_id, status, embedding_model)
+                VALUES (?, ?, 'READY', 'test-model')
+                ON CONFLICT (book_id) DO UPDATE SET status='READY', embedding_model='test-model'
+                """, userId, bookId);
         SourceAnchor anchor = new SourceAnchor("Learning", 2, 0, content);
         String vector = "[" + String.join(",", java.util.Collections.nCopies(1536, "0")) + "]";
         return jdbc.queryForObject("""

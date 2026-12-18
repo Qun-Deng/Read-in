@@ -4,6 +4,7 @@ import com.readingagent.common.exception.BusinessException;
 import com.readingagent.config.EpubUploadConfig;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
@@ -11,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -67,10 +69,8 @@ public class EpubFileValidator {
             throw new BusinessException("EPUB content type must be application/epub+zip");
         }
 
-        validateZipMagic(file);
         String fileHash = calculateSha256(file);
-        String packageDocumentPath = validateEpubStructure(file);
-        String author = readAuthor(file, packageDocumentPath);
+        String author = validateStructureAndReadAuthor(file);
         return new ValidatedEpub(originalFilename, title, fileHash, file.getSize(), EPUB_CONTENT_TYPE, author);
     }
 
@@ -95,23 +95,17 @@ public class EpubFileValidator {
         return value.trim().toLowerCase(Locale.ROOT);
     }
 
-    private void validateZipMagic(MultipartFile file) {
+    private String calculateSha256(MultipartFile file) {
         try (InputStream input = file.getInputStream()) {
             byte[] header = input.readNBytes(2);
             if (header.length != 2 || header[0] != 0x50 || header[1] != 0x4B) {
                 throw new BusinessException("File is not a valid EPUB archive");
             }
-        } catch (IOException exception) {
-            throw new BusinessException("Unable to read EPUB file");
-        }
-    }
-
-    private String calculateSha256(MultipartFile file) {
-        try (InputStream input = file.getInputStream()) {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(header);
             byte[] buffer = new byte[8192];
             int read;
-            long bytes=0;
+            long bytes = header.length;
             while ((read = input.read(buffer)) != -1) {
                 bytes+=read;
                 if (bytes>maxFileSize) throw new BusinessException(413,"文件超过服务器上传上限");
@@ -125,9 +119,11 @@ public class EpubFileValidator {
         }
     }
 
-    private String validateEpubStructure(MultipartFile file) {
+    private String validateStructureAndReadAuthor(MultipartFile file) {
         boolean mimetypeFound = false;
         String packageDocumentPath = null;
+        // An OPF may precede container.xml. Keep only bounded author strings, never whole documents.
+        var authors = new HashMap<String, String>();
         try (ZipInputStream zip = new ZipInputStream(
                 new BufferedInputStream(file.getInputStream()))) {
             ZipEntry entry;
@@ -159,14 +155,24 @@ public class EpubFileValidator {
                     policy.consume(metadata.length,metadata.length);
                     packageDocumentPath = validateContainerXml(metadata);
                 } else {
+                    boolean candidate = packageDocumentPath == null
+                            ? entry.getName().toLowerCase(Locale.ROOT).endsWith(".opf")
+                            : entry.getName().equals(packageDocumentPath);
+                    ByteArrayOutputStream document = candidate ? new ByteArrayOutputStream() : null;
                     // getNextEntry would otherwise inflate skipped resources without a bound.
                     int read;
                     long expanded=0;
                     while ((read = zip.read(buffer)) != -1) {
                         expanded += read;
                         policy.consume(read,expanded);
+                        if (expanded > MAX_PACKAGE_DOCUMENT_SIZE) document = null;
+                        if (document != null) document.write(buffer, 0, read);
                     }
                     policy.finish(entry,expanded);
+                    if (document != null) {
+                        String author = extractAuthor(document.toByteArray());
+                        if (author != null) authors.put(entry.getName(), author);
+                    }
                 }
                 firstEntry = false;
             }
@@ -182,30 +188,7 @@ public class EpubFileValidator {
         if (!mimetypeFound || packageDocumentPath == null) {
             throw new BusinessException("File is not a valid EPUB archive");
         }
-        return packageDocumentPath;
-    }
-
-    /**
-     * Best-effort: reads {@code dc:creator} from the package document. Missing or malformed
-     * metadata yields {@code null} and never rejects an otherwise valid upload.
-     */
-    private String readAuthor(MultipartFile file, String packageDocumentPath) {
-        try (ZipInputStream zip = new ZipInputStream(
-                new BufferedInputStream(file.getInputStream()))) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                if (packageDocumentPath.equals(entry.getName())) {
-                    byte[] content = zip.readNBytes(MAX_PACKAGE_DOCUMENT_SIZE + 1);
-                    if (content.length > MAX_PACKAGE_DOCUMENT_SIZE) {
-                        return null;
-                    }
-                    return extractAuthor(content);
-                }
-            }
-        } catch (IOException | RuntimeException exception) {
-            return null;
-        }
-        return null;
+        return authors.get(packageDocumentPath);
     }
 
     private String extractAuthor(byte[] packageDocument) {
@@ -220,7 +203,7 @@ public class EpubFileValidator {
                 }
             }
             return names.isEmpty() ? null : truncate(String.join(", ", names), MAX_AUTHOR_LENGTH);
-        } catch (ParserConfigurationException | SAXException | IOException exception) {
+        } catch (ParserConfigurationException | SAXException | IOException | RuntimeException exception) {
             return null;
         }
     }

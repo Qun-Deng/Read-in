@@ -22,6 +22,11 @@ public class AiPricingCatalog {
     private static final int COST_SCALE = 8;
 
     public record PriceRate(BigDecimal inputPerMillionUsd, BigDecimal outputPerMillionUsd) {
+        public PriceRate {
+            if (inputPerMillionUsd.signum() < 0 || outputPerMillionUsd.signum() < 0) {
+                throw new IllegalArgumentException("Invalid negative AI price");
+            }
+        }
     }
 
     private final Map<String, PriceRate> rates;
@@ -35,8 +40,10 @@ public class AiPricingCatalog {
         Map<String, PriceRate> merged = new LinkedHashMap<>(defaultRates());
         if (properties != null && properties.getPricing() != null) {
             properties.getPricing().forEach((model, price) -> {
-                if (model != null && !model.isBlank() && price != null
-                        && price.getInputPerMillionUsd() != null && price.getOutputPerMillionUsd() != null) {
+                if (model != null && !model.isBlank() && price != null) {
+                    if (price.getInputPerMillionUsd() == null || price.getOutputPerMillionUsd() == null) {
+                        throw new IllegalArgumentException("AI pricing requires both input and output rates");
+                    }
                     merged.put(normalize(model), new PriceRate(
                             price.getInputPerMillionUsd(),
                             price.getOutputPerMillionUsd()));
@@ -75,19 +82,24 @@ public class AiPricingCatalog {
     }
 
     public BigDecimal calculateCostUsd(String model, TokenUsage usage) {
-        if (usage == null || usage.source() == UsageSource.UNKNOWN) {
+        if (usage == null || usage.source() == UsageSource.UNKNOWN
+                || usage.promptTokens() == null || usage.completionTokens() == null) {
             return null;
         }
+        return costForTokens(model, usage.promptTokens(), usage.completionTokens());
+    }
+
+    BigDecimal costForTokens(String model, int prompt, int completion) {
+        if (prompt < 0 || completion < 0) throw new IllegalArgumentException("Invalid token count");
         Optional<PriceRate> rateOpt = resolve(model);
         if (rateOpt.isEmpty()) {
             return null;
         }
         PriceRate rate = rateOpt.get();
-        long prompt = usage.promptTokens() == null ? 0L : usage.promptTokens();
-        long completion = usage.completionTokens() == null ? 0L : usage.completionTokens();
         BigDecimal inputCost = BigDecimal.valueOf(prompt).multiply(rate.inputPerMillionUsd());
         BigDecimal outputCost = BigDecimal.valueOf(completion).multiply(rate.outputPerMillionUsd());
-        return inputCost.add(outputCost).divide(ONE_MILLION, COST_SCALE, RoundingMode.HALF_UP);
+        // Both the hold and the charge use the ledger precision. Never round a positive fee to zero.
+        return inputCost.add(outputCost).divide(ONE_MILLION, COST_SCALE, RoundingMode.CEILING);
     }
 
     private static Map<String, PriceRate> defaultRates() {
@@ -101,8 +113,9 @@ public class AiPricingCatalog {
         // DeepSeek chat models
         map.put("deepseek-chat", rate("0.27", "1.10"));
         map.put("deepseek-reasoner", rate("0.55", "2.19"));
-        map.put("deepseek-flash", rate("0.14", "0.28"));
-        map.put("deepseek-v4-pro", rate("0.55", "2.19"));
+        // Uncached peak prices, not discounted invoices: https://api-docs.deepseek.com/quick_start/pricing/
+        map.put("deepseek-flash", rate("0.30", "1.20"));
+        map.put("deepseek-v4-pro", rate("1.32", "3.96"));
         // Embeddings
         map.put("text-embedding-3-small", rate("0.02", "0.00"));
         map.put("text-embedding-3-large", rate("0.13", "0.00"));

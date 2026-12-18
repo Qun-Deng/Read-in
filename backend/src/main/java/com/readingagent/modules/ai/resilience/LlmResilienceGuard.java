@@ -1,6 +1,7 @@
 package com.readingagent.modules.ai.resilience;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.modules.ai.routing.UserAiModelRouter;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
@@ -45,7 +46,8 @@ public class LlmResilienceGuard {
             Optional<CircuitBreakerRegistry> circuitBreakerRegistry,
             Optional<ObservationRegistry> observationRegistry) {
         this.registry = circuitBreakerRegistry == null ? null : circuitBreakerRegistry.orElse(null);
-        this.llmBreaker = registry == null ? null : registry.circuitBreaker(LLM_CIRCUIT);
+        this.llmBreaker = registry == null ? null : registry.circuitBreaker(LLM_CIRCUIT,
+                registry.getConfiguration(LLM_CIRCUIT).orElseGet(registry::getDefaultConfig));
         this.embeddingBreaker = registry == null ? null : registry.circuitBreaker(EMBEDDING_CIRCUIT);
         this.observationRegistry = observationRegistry == null
                 ? ObservationRegistry.NOOP
@@ -57,7 +59,11 @@ public class LlmResilienceGuard {
     }
 
     public <T> T executeLlmForProvider(String provider, String operation, Supplier<T> action) {
-        return executeGuarded(breakerForProvider(provider), "readin.ai.llm", operation, action);
+        return executeLlmForProvider(provider, false, operation, action);
+    }
+
+    public <T> T executeLlmForProvider(String provider, boolean byok, String operation, Supplier<T> action) {
+        return executeGuarded(byok ? null : breakerForProvider(provider), "readin.ai.llm", operation, action);
     }
 
     public <T> T executeEmbedding(String operation, Supplier<T> action) {
@@ -69,7 +75,12 @@ public class LlmResilienceGuard {
     }
 
     public <T> Flux<T> executeLlmStreamForProvider(String provider, String operation, Supplier<Flux<T>> streamSupplier) {
-        return executeGuardedStream(breakerForProvider(provider), operation, streamSupplier);
+        return executeLlmStreamForProvider(provider, false, operation, streamSupplier);
+    }
+
+    public <T> Flux<T> executeLlmStreamForProvider(
+            String provider, boolean byok, String operation, Supplier<Flux<T>> streamSupplier) {
+        return executeGuardedStream(byok ? null : breakerForProvider(provider), operation, streamSupplier);
     }
 
     public Optional<CircuitBreaker.State> llmState() {
@@ -110,23 +121,18 @@ public class LlmResilienceGuard {
             return llmBreaker;
         }
         String key = provider.trim().toLowerCase(Locale.ROOT);
-        return providerBreakers.computeIfAbsent(key, name -> {
-            String instanceName = "llm:" + name;
-            return registry.getConfiguration(LLM_CIRCUIT).isPresent()
-                    ? registry.circuitBreaker(instanceName, LLM_CIRCUIT)
-                    : registry.circuitBreaker(instanceName);
-        });
+        if (UserAiModelRouter.USER_DEEPSEEK_PROVIDER.equals(key)) return null;
+        // Boot binds instances.llm on the breaker, not necessarily as a named configuration.
+        return providerBreakers.computeIfAbsent(key, name ->
+                registry.circuitBreaker("llm:" + name, llmBreaker.getCircuitBreakerConfig()));
     }
 
     private <T> Flux<T> executeGuardedStream(
             CircuitBreaker breaker,
             String operation,
             Supplier<Flux<T>> streamSupplier) {
-        if (breaker == null) {
-            return streamSupplier.get();
-        }
         return Flux.defer(() -> {
-            if (!breaker.tryAcquirePermission()) {
+            if (breaker != null && !breaker.tryAcquirePermission()) {
                 return Flux.error(new BusinessException(503, SERVICE_UNAVAILABLE_MESSAGE));
             }
             long startedAt = System.nanoTime();
@@ -138,26 +144,26 @@ public class LlmResilienceGuard {
                 return streamSupplier.get()
                         .doOnComplete(() -> {
                             if (completed.compareAndSet(false, true)) {
-                                breaker.onSuccess(System.nanoTime() - startedAt, TimeUnit.NANOSECONDS);
+                                if (breaker != null) breaker.onSuccess(System.nanoTime() - startedAt, TimeUnit.NANOSECONDS);
                                 observation.stop();
                             }
                         })
                         .doOnError(error -> {
                             if (completed.compareAndSet(false, true)) {
-                                breaker.onError(System.nanoTime() - startedAt, TimeUnit.NANOSECONDS, error);
+                                if (breaker != null) breaker.onError(System.nanoTime() - startedAt, TimeUnit.NANOSECONDS, error);
                                 observation.error(error);
                                 observation.stop();
                             }
                         })
                         .doOnCancel(() -> {
                             if (completed.compareAndSet(false, true)) {
-                                breaker.releasePermission();
+                                if (breaker != null) breaker.releasePermission();
                                 observation.stop();
                             }
                         });
             } catch (RuntimeException exception) {
                 if (completed.compareAndSet(false, true)) {
-                    breaker.onError(System.nanoTime() - startedAt, TimeUnit.NANOSECONDS, exception);
+                    if (breaker != null) breaker.onError(System.nanoTime() - startedAt, TimeUnit.NANOSECONDS, exception);
                     observation.error(exception);
                     observation.stop();
                 }

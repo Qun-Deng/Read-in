@@ -1,7 +1,6 @@
 package com.readingagent.modules.assistant.service;
 
 import com.readingagent.common.exception.BusinessException;
-import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.graph.AgentTraceRecorder;
 import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.assistant.service.AgentSseStream.Stage;
@@ -20,7 +19,6 @@ import com.readingagent.modules.memory.service.MemoryService;
 import com.readingagent.modules.plan.model.dto.CreateReplanProposalRequest;
 import com.readingagent.modules.plan.replan.PlanReplanService;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,8 +27,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,14 +34,16 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import reactor.core.publisher.BaseSubscriber;
 
 /**
  * Legacy compatibility SSE service for {@code POST /api/assistant/stream}.
  * Both the reader companion drawer and the global assistant page now route through the unified
  * {@code POST /api/agent/stream} ({@code ReadingAgentStreamService}); this service is retained
  * strictly for backwards compatibility with existing API callers.
+ *
+ * @deprecated Frozen legacy stream. Use {@code ReadingAgentStreamService} for new turns.
  */
+@Deprecated
 @Service
 public class AssistantStreamService {
     static final int HISTORY_MESSAGES = 6;
@@ -100,19 +98,14 @@ public class AssistantStreamService {
     public SseEmitter start(long userId, AssistantQuestionRequest request, ZoneId zone, Runnable onFinished) {
         SseEmitter emitter = new SseEmitter(timeoutMs);
         var stream = new AgentSseStream(emitter, "Assistant", request.requestId(), request.sessionId(), onFinished);
-        executor.execute(() -> UserContext.runAs(userId, () -> run(userId, request, zone, stream)));
+        LegacyStreamDelivery.submit(executor, userId, stream, timeoutMs,
+                delivery -> run(userId, request, zone, stream, delivery));
         return emitter;
     }
 
-    private void run(long userId, AssistantQuestionRequest request, ZoneId zone, AgentSseStream stream) {
-        if (stream.cancelled()) return;
-        AssistantConversationStore.Turn turn;
-        try {
-            turn = store.startTurn(userId, request.sessionId(), request.requestId(), request.question());
-        } catch (Throwable exception) {
-            stream.fail(exception);
-            return;
-        }
+    private void run(long userId, AssistantQuestionRequest request, ZoneId zone, AgentSseStream stream,
+                     LegacyStreamDelivery delivery) {
+        var turn = store.startTurn(userId, request.sessionId(), request.requestId(), request.question());
         stream.bind(turn.sessionId(), null);
         stream.send("meta", Map.of("sessionId", turn.sessionId(), "requestId", turn.requestId()));
         if (turn.answer() != null) {
@@ -136,19 +129,24 @@ public class AssistantStreamService {
         stream.bind(turn.sessionId(), runId);
 
         var runContext = AiCallContext.current().withRun(runId, turn.sessionId(), turn.requestId());
-        var current = new AtomicReference<AssistantSkill.Gathered>();
-        Consumer<Throwable> failure = error -> {
-            if (!stream.claimTurn()) return;
-            settleFailure(userId, turn, requestedMode, current.get(), runId, runStart, error);
-            stream.fail(error);
-        };
-        stream.onAbort(failure);
+        AiCallContext.runWith(runContext, () -> answer(
+                userId, request, zone, stream, delivery, turn, requestedMode, runId, runStart));
+    }
+
+    private void answer(long userId, AssistantQuestionRequest request, ZoneId zone, AgentSseStream stream,
+                        LegacyStreamDelivery delivery, AssistantConversationStore.Turn turn,
+                        AssistantMode requestedMode, Long runId, long runStart) {
+        AssistantSkill.Gathered gathered = null;
+        AssistantContext context;
+        CitationFilter.Result filtered;
+        List<AssistantActionVO> actions = new ArrayList<>();
         try {
-            if (stream.cancelled()) return;
+            delivery.checkActive();
             stream.stage(Stage.HISTORY);
             List<HistoryMessage> history = store.history(userId, turn.sessionId(), turn.questionId(), HISTORY_MESSAGES);
+            delivery.checkActive();
             stream.stage(Stage.EXECUTION);
-            AssistantSkill.Gathered gathered = AiCallContext.callWith(runContext, () -> skill.gather(
+            gathered = skill.gather(
                     userId,
                     turn.sessionId(),
                     request.question(),
@@ -156,23 +154,21 @@ public class AssistantStreamService {
                     zone,
                     requestedMode,
                     step -> {
+                        if (stream.cancelled()) return;
                         traceRecorder.ifPresent(recorder -> recorder.recordStep(runId, userId, step));
                         stream.send("step", Map.of(
                                 "node", step.nodeName(),
                                 "label", stepLabel(step.nodeName()),
                                 "summary", step.summary(),
                                 "durationMs", step.durationMs()));
-                    }));
-
-            current.set(gathered);
-            if (stream.cancelled()) return;
+                    });
+            delivery.checkActive();
             List<String> facts = new ArrayList<>(gathered.context().facts());
-            List<AssistantActionVO> actions = new ArrayList<>();
             if (gathered.proposeReplan()) {
                 proposeReplan(turn, facts, actions);
             }
             AssistantContext base = gathered.context();
-            AssistantContext context = new AssistantContext(
+            context = new AssistantContext(
                     base.evidence(),
                     List.copyOf(facts),
                     base.profileReference(),
@@ -188,45 +184,35 @@ public class AssistantStreamService {
                     "modeLabel", gathered.mode().displayLabel(),
                     "reflectionRounds", gathered.reflectionRounds()));
 
-            if (stream.cancelled()) return;
+            delivery.checkActive();
             stream.stage(Stage.ANSWER);
             StringBuilder raw = new StringBuilder();
             StringBuilder pending = new StringBuilder();
-            var subscriber = new BaseSubscriber<String>() {
-                @Override
-                protected void hookOnNext(String token) {
-                    raw.append(token);
-                    String safe = CitationFilter.drainCompleteText(context.evidence(), pending.append(token));
-                    if (!safe.isEmpty()) stream.send("token", Map.of("text", safe));
-                }
-
-                @Override
-                protected void hookOnError(Throwable error) {
-                    failure.accept(error);
-                }
-
-                @Override
-                protected void hookOnComplete() {
-                    UserContext.runAs(userId, () -> AiCallContext.runWith(runContext, () -> {
-                        String tail = CitationFilter.flushPending(context.evidence(), pending);
-                        if (!tail.isEmpty()) stream.send("token", Map.of("text", tail));
-                        if (stream.claimTurn()) {
-                            finish(userId, turn, request.question(), context, raw.toString(),
-                                    actions, gathered, runId, runStart, stream);
-                        }
-                    }));
-                }
-            };
-            stream.subscription(subscriber);
-            if (!stream.cancelled()) {
-                AiCallContext.runWith(runContext, () -> generator.stream(request.question(), history, context)
-                        .timeout(Duration.ofMillis(timeoutMs))
-                        .filter(token -> !token.isEmpty())
-                        .subscribe(subscriber));
+            delivery.consume(generator.stream(request.question(), history, context), token -> {
+                raw.append(token);
+                String safe = CitationFilter.drainCompleteText(context.evidence(), pending.append(token));
+                if (!safe.isEmpty()) stream.send("token", Map.of("text", safe));
+            });
+            String tail = CitationFilter.flushPending(context.evidence(), pending);
+            if (!tail.isEmpty()) stream.send("token", Map.of("text", tail));
+            stream.stage(Stage.VALIDATION);
+            filtered = CitationFilter.apply(raw.toString(), context.evidence());
+            if (filtered.text().isBlank()) {
+                throw new BusinessException(502, "The assistant returned an empty answer");
             }
+            delivery.beginCommit();
+            stream.stage(Stage.COMMIT);
+            store.complete(userId, turn, filtered.text(), filtered.cited(), actions);
         } catch (Throwable exception) {
-            failure.accept(exception);
+            var error = delivery.failure(exception);
+            settleFailure(userId, turn, requestedMode, gathered, runId, runStart, error);
+            stream.fail(error);
+            return;
         }
+        finishTrace(runId, userId, gathered, "COMPLETED", elapsedMs(runStart), null);
+        stream.done(new AssistantAnswerVO(turn.sessionId(), turn.requestId(), filtered.text(),
+                filtered.cited().stream().map(AssistantCitationVO::from).toList(), actions));
+        scheduleFollowUp(userId, turn, request.question(), context, filtered, runId);
     }
 
     private void settleFailure(long userId, AssistantConversationStore.Turn turn, AssistantMode mode,
@@ -259,34 +245,13 @@ public class AssistantStreamService {
         }
     }
 
-    private void finish(
+    private void scheduleFollowUp(
             long userId,
             AssistantConversationStore.Turn turn,
             String question,
             AssistantContext context,
-            String raw,
-            List<AssistantActionVO> actions,
-            AssistantSkill.Gathered gathered,
-            Long runId,
-            long runStart,
-            AgentSseStream stream) {
-        CitationFilter.Result filtered;
-        try {
-            stream.stage(Stage.VALIDATION);
-            filtered = CitationFilter.apply(raw, context.evidence());
-            if (filtered.text().isBlank()) {
-                throw new BusinessException(502, "The assistant returned an empty answer");
-            }
-            stream.stage(Stage.COMMIT);
-            store.complete(userId, turn, filtered.text(), filtered.cited(), actions);
-        } catch (Throwable exception) {
-            settleFailure(userId, turn, gathered.mode(), gathered, runId, runStart, exception);
-            stream.fail(exception);
-            return;
-        }
-        finishTrace(runId, userId, gathered, "COMPLETED", elapsedMs(runStart), null);
-        stream.done(new AssistantAnswerVO(turn.sessionId(), turn.requestId(), filtered.text(),
-                filtered.cited().stream().map(AssistantCitationVO::from).toList(), actions));
+            CitationFilter.Result filtered,
+            Long runId) {
         try {
             titleService.ifPresent(service -> service.scheduleAutoTitle(
                     userId, turn.sessionId(), question, filtered.text()));

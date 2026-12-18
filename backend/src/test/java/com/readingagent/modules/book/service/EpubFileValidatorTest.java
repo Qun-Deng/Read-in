@@ -5,6 +5,8 @@ import com.readingagent.config.EpubUploadConfig;
 import org.springframework.boot.autoconfigure.web.servlet.MultipartProperties;
 import org.springframework.util.unit.DataSize;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -12,6 +14,8 @@ import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -150,6 +154,31 @@ class EpubFileValidatorTest {
     }
 
     @Test
+    void validatesResourcesAfterFindingTheAuthor() throws Exception {
+        byte[] archive = epubWithPackage("<package><creator>Author</creator></package>", false, true);
+        var file = new MockMultipartFile("file", "Book.epub", "application/epub+zip", archive);
+        assertThatThrownBy(() -> validator.validate(file)).isInstanceOf(BusinessException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void readsOnlyTheDeclaredPackageInEitherEntryOrderWithoutRescanning(boolean packageFirst) throws Exception {
+        byte[] archive = epubWithPackage("<package><creator>Author</creator></package>", packageFirst, false);
+        var file = new MockMultipartFile("file", "Book.epub", "application/epub+zip", archive) {
+            private int opens;
+
+            @Override
+            public InputStream getInputStream() throws IOException {
+                assertThat(++opens).as("compressed hash and a single ZIP scan").isLessThanOrEqualTo(2);
+                return super.getInputStream();
+            }
+        };
+        var validated = validator.validate(file);
+        assertThat(validated.author()).isEqualTo("Author");
+        assertThat(validated.fileHash()).isEqualTo(sha256(archive));
+    }
+
+    @Test
     void truncatesLongAuthorList() throws Exception {
         String creators = "<dc:creator>%s</dc:creator>".formatted("A".repeat(300));
         String opf = """
@@ -184,6 +213,10 @@ class EpubFileValidatorTest {
     }
 
     private byte[] epubWithPackage(String opf) throws Exception {
+        return epubWithPackage(opf, true, false);
+    }
+
+    private byte[] epubWithPackage(String opf, boolean packageFirst, boolean unsafeTail) throws Exception {
         String container = """
                 <?xml version="1.0"?>
                 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -195,8 +228,12 @@ class EpubFileValidatorTest {
         try (ByteArrayOutputStream output = new ByteArrayOutputStream();
              ZipOutputStream zip = new ZipOutputStream(output)) {
             writeEntry(zip, "mimetype", "application/epub+zip".getBytes(StandardCharsets.US_ASCII), true);
+            writeEntry(zip, "other.opf", "<creator>Other</creator>".getBytes(StandardCharsets.UTF_8), false);
+            byte[] metadata = container.getBytes(StandardCharsets.UTF_8);
+            if (!packageFirst) writeEntry(zip, "META-INF/container.xml", metadata, false);
             writeEntry(zip, "OEBPS/content.opf", opf.getBytes(StandardCharsets.UTF_8), false);
-            writeEntry(zip, "META-INF/container.xml", container.getBytes(StandardCharsets.UTF_8), false);
+            if (packageFirst) writeEntry(zip, "META-INF/container.xml", metadata, false);
+            if (unsafeTail) writeEntry(zip, "../bad", new byte[0], false);
             zip.finish();
             return output.toByteArray();
         }

@@ -6,6 +6,7 @@ import com.readingagent.modules.ai.gateway.AiPhase;
 import com.readingagent.modules.assistant.agent.AssistantSessionTitleGenerator;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,13 +42,19 @@ public class AssistantSessionTitleService {
         }
         AiCallContext.Snapshot asyncContext = AiCallContext.current()
                 .withTaskAndPhase(AiCallContext.current().taskKind(), AiPhase.TITLE);
-        executor.execute(() -> UserContext.runAs(userId, () -> AiCallContext.runWith(asyncContext, () -> {
+        Runnable work = () -> UserContext.runAs(userId, () -> AiCallContext.runWith(asyncContext, () -> {
             try {
                 generateAndSaveIfAbsent(userId, sessionId, question, answer);
             } catch (RuntimeException exception) {
-                log.warn("Async auto-title failed for session {}: {}", sessionId, exception.getMessage());
+                log.warn("Async auto-title failed for session {}: {}", sessionId, exception.getClass().getSimpleName());
             }
-        })));
+        }));
+        try {
+            executor.execute(work);
+        } catch (RejectedExecutionException busy) {
+            // Optional work must not skip memory consolidation when the stream queue is full.
+            log.warn("Auto-title skipped for session {}: queue full", sessionId);
+        }
     }
 
     public Optional<String> generateAndSaveIfAbsent(long userId, long sessionId, String question, String answer) {

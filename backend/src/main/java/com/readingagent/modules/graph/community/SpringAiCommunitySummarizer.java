@@ -2,6 +2,7 @@ package com.readingagent.modules.graph.community;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.readingagent.common.scheduling.TaskCancellation;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
@@ -84,6 +85,7 @@ public class SpringAiCommunitySummarizer implements CommunitySummarizer {
                     truncate(response.title().strip(), 120),
                     truncate(response.summary().strip(), 2000));
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
             log.debug("Falling back to deterministic community summary: {}", exception.getMessage());
             return deterministicSummary(input);
         }

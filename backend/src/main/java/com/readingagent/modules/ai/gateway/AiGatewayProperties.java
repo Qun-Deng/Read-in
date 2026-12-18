@@ -17,6 +17,31 @@ public class AiGatewayProperties {
     private Routing routing = new Routing();
     private Budget budget = new Budget();
     private Map<String, ModelPrice> pricing = new LinkedHashMap<>();
+    private Map<String, ModelCapabilities> capabilities = new LinkedHashMap<>();
+
+    /** Only for structured requests. Null inherits the model setting, not the primary endpoint. */
+    public record ModelCapabilities(Boolean jsonObject, Boolean disableThinking) {
+        ModelCapabilities overlay(ModelCapabilities override) {
+            if (override == null) return this;
+            return new ModelCapabilities(override.jsonObject == null ? jsonObject : override.jsonObject,
+                    override.disableThinking == null ? disableThinking : override.disableThinking);
+        }
+    }
+
+    public Map<String, ModelCapabilities> getCapabilities() {
+        return capabilities;
+    }
+
+    public void setCapabilities(Map<String, ModelCapabilities> capabilities) {
+        this.capabilities = capabilities == null ? new LinkedHashMap<>() : capabilities;
+    }
+
+    ModelCapabilities capabilitiesFor(String provider, String model) {
+        boolean flash = "deepseek-flash".equals(model);
+        var defaults = new ModelCapabilities(flash, flash);
+        if (model == null || model.isBlank()) return defaults;
+        return defaults.overlay(capabilities.get(model)).overlay(capabilities.get(provider + "/" + model));
+    }
 
     public boolean isStreamUsageEnabled() {
         return streamUsageEnabled;
@@ -144,8 +169,8 @@ public class AiGatewayProperties {
     }
 
     public static class ModelPrice {
-        private BigDecimal inputPerMillionUsd = BigDecimal.ZERO;
-        private BigDecimal outputPerMillionUsd = BigDecimal.ZERO;
+        private BigDecimal inputPerMillionUsd;
+        private BigDecimal outputPerMillionUsd;
 
         public ModelPrice() {
         }

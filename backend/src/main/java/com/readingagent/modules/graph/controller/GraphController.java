@@ -1,6 +1,7 @@
 package com.readingagent.modules.graph.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.common.security.AiRateLimiter;
 import com.readingagent.modules.graph.community.GraphCommunityService;
 import com.readingagent.modules.graph.query.GraphCommunityVO;
 import com.readingagent.modules.graph.query.GraphQueryService;
@@ -18,12 +19,15 @@ import org.springframework.web.bind.annotation.RestController;
 public class GraphController {
     private final GraphQueryService graphQueryService;
     private final GraphCommunityService graphCommunityService;
+    private final AiRateLimiter rateLimiter;
 
     public GraphController(
             GraphQueryService graphQueryService,
-            GraphCommunityService graphCommunityService) {
+            GraphCommunityService graphCommunityService,
+            AiRateLimiter rateLimiter) {
         this.graphQueryService = graphQueryService;
         this.graphCommunityService = graphCommunityService;
+        this.rateLimiter = rateLimiter;
     }
 
     @GetMapping("/api/graph")
@@ -40,6 +44,7 @@ public class GraphController {
 
     @PostMapping("/api/graph/communities/rebuild")
     public Result<List<GraphCommunityVO>> rebuildCommunities() {
+        rateLimiter.checkCurrentUserRequest();
         return Result.success(graphCommunityService.rebuildCurrentUser());
     }
 

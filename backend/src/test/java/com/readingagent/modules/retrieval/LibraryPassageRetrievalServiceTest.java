@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.agent.tool.CrossBookChunkRow;
+import com.readingagent.modules.cache.QueryEmbeddingCache;
 import com.readingagent.modules.pipeline.chunk.mapper.BookChunkMapper;
 import com.readingagent.modules.pipeline.embedding.EmbeddingClient;
+import com.readingagent.modules.pipeline.embedding.EmbeddingCooldownException;
 import com.readingagent.modules.retrieval.service.LexicalSearchCapability;
 import com.readingagent.modules.retrieval.service.LibraryPassageRetrievalService;
 import java.util.List;
@@ -20,6 +22,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -59,7 +62,7 @@ class LibraryPassageRetrievalServiceTest {
         UserContext.setUserId(5L);
         var service = new LibraryPassageRetrievalService(
                 chunkMapper, Optional.of(embeddingClient), new ObjectMapper(), LexicalSearchCapability.fixed(true));
-        when(embeddingClient.embed(anyList())).thenThrow(new RuntimeException("embedding offline"));
+        when(embeddingClient.embed(anyList())).thenThrow(new EmbeddingCooldownException());
         when(chunkMapper.retrieveCrossBookPgroongaLexical(5L, 9L, "阿尔吉侬？", "阿尔吉侬", 4))
                 .thenReturn(List.of(new CrossBookChunkRow(
                         88L, 12L, "献给阿尔吉侬的花束", "阿尔吉侬是一只白鼠。",
@@ -69,6 +72,22 @@ class LibraryPassageRetrievalServiceTest {
 
         assertThat(matches).hasSize(1);
         assertThat(matches.getFirst().chunkId()).isEqualTo(88L);
+    }
+
+    @Test
+    void cacheDoesNotTurnBudgetPermissionOrVectorErrorsIntoLexicalSearch() {
+        UserContext.setUserId(5L);
+        var service = new LibraryPassageRetrievalService(chunkMapper, Optional.of(embeddingClient),
+                new ObjectMapper(), LexicalSearchCapability.fixed(false), Optional.of(new QueryEmbeddingCache()));
+        var budget = new BusinessException(429, "over budget");
+        var denied = new BusinessException(403, "forbidden");
+        when(embeddingClient.embed(anyList())).thenThrow(budget).thenThrow(denied)
+                .thenReturn(List.of(vector(Float.NaN)));
+
+        assertThatThrownBy(() -> service.search("query", 9L, 4)).isSameAs(budget);
+        assertThatThrownBy(() -> service.search("query", 9L, 4)).isSameAs(denied);
+        assertThatThrownBy(() -> service.search("query", 9L, 4)).isInstanceOf(IllegalStateException.class);
+        verify(chunkMapper, never()).retrieveCrossBookLexical(5L, 9L, "query", 4);
     }
 
     @Test

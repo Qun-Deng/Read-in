@@ -1,8 +1,10 @@
 package com.readingagent.modules.graph.community;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.scheduling.TaskCancellation;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.cache.GraphVersionCache;
+import com.readingagent.modules.graph.GraphWork;
 import com.readingagent.modules.graph.community.CommunitySummarizer.CommunitySummary;
 import com.readingagent.modules.graph.community.CommunitySummarizer.SummaryInput;
 import com.readingagent.modules.graph.community.LouvainCommunityDetector.DetectedCommunity;
@@ -21,13 +23,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Collectors;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Builds and serves GraphRAG concept communities for a reader using weighted Louvain community
@@ -41,27 +42,21 @@ public class GraphCommunityService {
     private final CommunitySummarizer summarizer;
     private final double resolution;
     private final GraphVersionCache graphVersionCache;
+    private final GraphWork work;
 
     public GraphCommunityService(
             NamedParameterJdbcTemplate jdbc,
-            CommunitySummarizer summarizer,
-            @Value("${graph.community.resolution:1.0}") double resolution) {
-        this(jdbc, summarizer, resolution, Optional.empty());
-    }
-
-    @Autowired
-    public GraphCommunityService(
-            NamedParameterJdbcTemplate jdbc,
+            GraphWork work,
             CommunitySummarizer summarizer,
             @Value("${graph.community.resolution:1.0}") double resolution,
             Optional<GraphVersionCache> graphVersionCache) {
         this.jdbc = jdbc;
+        this.work = work;
         this.summarizer = summarizer;
         this.resolution = resolution > 0 ? resolution : 1.0;
         this.graphVersionCache = graphVersionCache == null ? null : graphVersionCache.orElse(null);
     }
 
-    @Transactional
     public List<GraphCommunityVO> rebuildCurrentUser() {
         return rebuildForUser(currentUser());
     }
@@ -71,8 +66,11 @@ public class GraphCommunityService {
         return listCommunities(currentUser());
     }
 
-    @Transactional
     public List<GraphCommunityVO> rebuildForUser(long userId) {
+        TaskCancellation.check();
+        Long caller = UserContext.getUserId();
+        if (caller != null && caller != userId) throw new BusinessException(403, "Reader mismatch");
+        List<Revision> before = revisions(userId, false);
         var userParam = new MapSqlParameterSource("userId", userId);
         Map<Long, String> conceptNames = new LinkedHashMap<>();
         jdbc.query("""
@@ -85,15 +83,7 @@ public class GraphCommunityService {
             conceptNames.put(rs.getLong("id"), rs.getString("name"));
         });
 
-        if (conceptNames.isEmpty()) {
-            jdbc.update("DELETE FROM knowledge_communities WHERE user_id = :userId", userParam);
-            if (graphVersionCache != null) {
-                graphVersionCache.bump(userId);
-            }
-            return List.of();
-        }
-
-        List<WeightedEdge> edges = buildAffinityEdges(userId);
+        List<WeightedEdge> edges = conceptNames.isEmpty() ? List.of() : buildAffinityEdges(userId);
         DetectionResult detection = new LouvainCommunityDetector(resolution)
                 .detect(conceptNames.keySet(), edges);
 
@@ -115,10 +105,11 @@ public class GraphCommunityService {
         List<LinkContext> activeLinks = loadActiveLinks(userId);
         Map<Long, String> noteExcerpts = loadNoteExcerpts(userId);
 
-        jdbc.update("DELETE FROM knowledge_communities WHERE user_id = :userId", userParam);
+        if (!before.equals(revisions(userId, false))) return loadCommunities(userId);
 
-        List<GraphCommunityVO> persisted = new ArrayList<>(detection.communities().size());
+        List<Draft> drafts = new ArrayList<>();
         for (DetectedCommunity community : detection.communities()) {
+            TaskCancellation.check();
             List<Long> memberIds = community.memberIds();
             List<String> memberNames = memberIds.stream()
                     .map(conceptNames::get)
@@ -149,12 +140,44 @@ public class GraphCommunityService {
                     .limit(5)
                     .toList();
 
-            String fingerprint = fingerprint(memberIds, relatedLinkIds);
+            SummaryInput input = new SummaryInput(memberNames, List.copyOf(books), List.copyOf(linkExplanations), sampleNotes);
+            String fingerprint = fingerprint(memberIds, relatedLinkIds, input);
             CommunitySummary summary = cachedByFingerprint.get(fingerprint);
             if (summary == null) {
-                summary = summarizer.summarize(new SummaryInput(
-                        memberNames, List.copyOf(books), linkExplanations, sampleNotes));
+                if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                    // Only the deterministic singleton path can run inside a caller's transaction.
+                    if (memberNames.size() >= 2) throw new IllegalStateException("Rebuild outside the caller transaction");
+                    summary = SpringAiCommunitySummarizer.deterministicSummary(input);
+                } else {
+                    GraphWork.requireOutsideTransaction();
+                    summary = summarizer.summarize(input);
+                }
             }
+            drafts.add(new Draft(community, input, fingerprint, summary));
+        }
+
+        var result = work.commit(() -> {
+            GraphWork.lockReader(jdbc.getJdbcOperations(), userId);
+            if (!before.equals(revisions(userId, true))) return null;
+            return replace(userId, drafts, detection.modularity());
+        });
+        if (result == null) return loadCommunities(userId);
+        if (graphVersionCache != null) graphVersionCache.bump(userId);
+        return result;
+    }
+
+    private record Draft(DetectedCommunity community, SummaryInput input, String fingerprint, CommunitySummary summary) {}
+
+    private List<GraphCommunityVO> replace(long userId, List<Draft> drafts, double modularity) {
+        jdbc.update("DELETE FROM knowledge_communities WHERE user_id = :userId",
+                new MapSqlParameterSource("userId", userId));
+        List<GraphCommunityVO> persisted = new ArrayList<>(drafts.size());
+        for (Draft draft : drafts) {
+            TaskCancellation.check();
+            var community = draft.community();
+            var memberIds = community.memberIds();
+            var books = draft.input().bookTitles();
+            var summary = draft.summary();
 
             Long communityId = jdbc.queryForObject("""
                     INSERT INTO knowledge_communities (
@@ -169,22 +192,18 @@ public class GraphCommunityService {
                     .addValue("summary", summary.summary())
                     .addValue("conceptCount", memberIds.size())
                     .addValue("bookCount", books.size())
-                    .addValue("modularity", detection.modularity())
-                    .addValue("fingerprint", fingerprint), Long.class);
+                    .addValue("modularity", modularity)
+                    .addValue("fingerprint", draft.fingerprint()), Long.class);
 
-            for (Long conceptId : memberIds) {
-                double centrality = community.centrality().getOrDefault(conceptId, 0.0);
-                jdbc.update("""
-                        INSERT INTO knowledge_community_members (community_id, concept_id, user_id, centrality)
-                        VALUES (:communityId, :conceptId, :userId, :centrality)
-                        ON CONFLICT (user_id, concept_id) DO UPDATE
-                        SET community_id = EXCLUDED.community_id, centrality = EXCLUDED.centrality
-                        """, new MapSqlParameterSource()
-                        .addValue("communityId", communityId)
-                        .addValue("conceptId", conceptId)
-                        .addValue("userId", userId)
-                        .addValue("centrality", centrality));
-            }
+            jdbc.batchUpdate("""
+                    INSERT INTO knowledge_community_members (community_id, concept_id, user_id, centrality)
+                    VALUES (:communityId, :conceptId, :userId, :centrality)
+                    """, memberIds.stream().map(id -> new MapSqlParameterSource()
+                    .addValue("communityId", communityId)
+                    .addValue("conceptId", id)
+                    .addValue("userId", userId)
+                    .addValue("centrality", community.centrality().getOrDefault(id, 0.0)))
+                    .toArray(MapSqlParameterSource[]::new));
 
             persisted.add(new GraphCommunityVO(
                     communityId,
@@ -193,15 +212,45 @@ public class GraphCommunityService {
                     summary.summary(),
                     memberIds.size(),
                     books.size(),
-                    detection.modularity(),
-                    memberNames,
-                    List.copyOf(books)));
+                    modularity,
+                    draft.input().concepts(),
+                    books));
         }
 
-        if (graphVersionCache != null) {
-            graphVersionCache.bump(userId);
-        }
         return List.copyOf(persisted);
+    }
+
+    private record Revision(String kind, long id, long ref, String version) {}
+
+    // Compare actual PostgreSQL row versions across nodes, including previous rebuilds. The
+    // final pass also protects inputs edited outside the graph writer lock (notes/books/links).
+    private List<Revision> revisions(long userId, boolean lock) {
+        String share = lock ? " FOR SHARE" : "";
+        String sql = """
+                WITH notes AS (
+                    SELECT id, xmin::text AS version FROM reading_notes
+                    WHERE user_id=:userId AND id IN (SELECT note_id FROM knowledge_sources WHERE user_id=:userId)
+                    %1$s
+                ), titles AS (
+                    SELECT id, title FROM books WHERE user_id=:userId AND id IN (
+                        SELECT book_id FROM knowledge_sources WHERE user_id=:userId
+                        UNION SELECT source_book_id FROM knowledge_links WHERE user_id=:userId
+                        UNION SELECT target_book_id FROM knowledge_links WHERE user_id=:userId)
+                    %1$s
+                ), links AS (
+                    SELECT id, xmin::text AS version FROM knowledge_links WHERE user_id=:userId %1$s
+                )
+                SELECT 'n', id, 0, version FROM notes
+                UNION ALL SELECT 'b', id, 0, title FROM titles
+                UNION ALL SELECT 'l', id, 0, version FROM links
+                UNION ALL SELECT 's', id, 0, xmin::text FROM knowledge_sources WHERE user_id=:userId
+                UNION ALL SELECT 'c', id, 0, xmin::text FROM knowledge_concepts WHERE user_id=:userId
+                UNION ALL SELECT 'm', source_id, concept_id, xmin::text FROM knowledge_mentions WHERE user_id=:userId
+                UNION ALL SELECT 'g', id, 0, xmin::text FROM knowledge_communities WHERE user_id=:userId
+                ORDER BY 1, 2, 3
+                """.formatted(share);
+        return jdbc.query(sql, new MapSqlParameterSource("userId", userId), (rs, i) ->
+                new Revision(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getString(4)));
     }
 
     @Transactional(readOnly = true)
@@ -386,6 +435,7 @@ public class GraphCommunityService {
                 FROM knowledge_mentions m
                 JOIN knowledge_sources s ON s.id = m.source_id AND s.user_id = m.user_id
                 WHERE m.user_id = :userId AND s.note_id IS NOT NULL
+                ORDER BY m.concept_id, s.note_id
                 """, new MapSqlParameterSource("userId", userId), rs -> {
             map.computeIfAbsent(rs.getLong("concept_id"), ignored -> new LinkedHashSet<>())
                     .add(rs.getLong("note_id"));
@@ -427,13 +477,15 @@ public class GraphCommunityService {
         return map;
     }
 
-    private static String fingerprint(List<Long> conceptIds, Set<Long> linkIds) {
-        String raw = conceptIds.stream().sorted().map(String::valueOf).collect(Collectors.joining(","))
-                + "|"
-                + linkIds.stream().sorted().map(String::valueOf).collect(Collectors.joining(","));
+    private static String fingerprint(List<Long> conceptIds, Set<Long> linkIds, SummaryInput input) {
+        StringBuilder raw = new StringBuilder().append(conceptIds).append(linkIds);
+        for (var group : List.of(input.concepts(), input.bookTitles(), input.linkExplanations(), input.sampleNotes())) {
+            raw.append('|').append(group.size()).append(':');
+            for (String field : group) raw.append(field.length()).append(':').append(field);
+        }
         try {
             return HexFormat.of().formatHex(
-                    MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8)));
+                    MessageDigest.getInstance("SHA-256").digest(raw.toString().getBytes(StandardCharsets.UTF_8)));
         } catch (Exception exception) {
             throw new IllegalStateException(exception);
         }

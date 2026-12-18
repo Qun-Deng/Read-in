@@ -244,6 +244,15 @@
 				<configuration>
 					<groups>${test.groups}</groups>
 					<excludedGroups>${test.excludedGroups}</excludedGroups>
+					<!-- Ordinary tests must not inherit a developer's provider endpoint or credentials.
+					     Isolated live fixtures explicitly supply their own DynamicPropertySource. -->
+					<systemPropertyVariables>
+						<spring.ai.openai.base-url>http://127.0.0.1:1</spring.ai.openai.base-url>
+						<spring.ai.openai.api-key>offline-test</spring.ai.openai.api-key>
+						<spring.ai.openai.embedding.base-url>http://127.0.0.1:1</spring.ai.openai.embedding.base-url>
+						<spring.ai.openai.embedding.api-key>offline-test</spring.ai.openai.embedding.api-key>
+						<spring.ai.retry.max-attempts>1</spring.ai.retry.max-attempts>
+					</systemPropertyVariables>
 				</configuration>
 			</plugin>
 		</plugins>

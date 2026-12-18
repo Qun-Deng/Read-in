@@ -35,13 +35,13 @@ spring:
           max-interval: 10s
   ai:
     openai:
-      api-key: ${OPENAI_API_KEY:local-not-configured}
-      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      api-key: offline-test
+      base-url: http://127.0.0.1:1
       embedding:
         # Embeddings may come from a different endpoint than chat (e.g. chat on DeepSeek, which has
         # no embedding API, and embeddings from a local text-embeddings-inference server).
-        base-url: ${EMBEDDING_BASE_URL:${OPENAI_BASE_URL:https://api.openai.com}}
-        api-key: ${EMBEDDING_API_KEY:${OPENAI_API_KEY:local-not-configured}}
+        base-url: http://127.0.0.1:1
+        api-key: offline-test
         options:
           model: ${EMBEDDING_MODEL:text-embedding-3-small}
       chat:

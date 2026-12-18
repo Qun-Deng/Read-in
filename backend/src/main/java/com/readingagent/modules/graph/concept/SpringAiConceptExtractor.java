@@ -1,6 +1,7 @@
 package com.readingagent.modules.graph.concept;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.scheduling.TaskCancellation;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
@@ -67,8 +68,6 @@ public class SpringAiConceptExtractor implements ConceptExtractor {
                     .timeout(Duration.ofMillis(timeoutMs))
                     .onErrorMap(TimeoutException.class,
                             error -> new BusinessException(504, "Concept extraction timed out"))
-                    .onErrorMap(error -> !(error instanceof BusinessException),
-                            error -> new BusinessException(502, "Concept extraction failed"))
                     .block();
             if (response == null || response.concepts() == null) {
                 return List.of();
@@ -77,6 +76,7 @@ public class SpringAiConceptExtractor implements ConceptExtractor {
         } catch (BusinessException exception) {
             throw exception;
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
             throw new BusinessException(502, "Concept extraction failed");
         }
     }

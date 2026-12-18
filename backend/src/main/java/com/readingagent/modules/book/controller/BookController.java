@@ -1,6 +1,7 @@
 package com.readingagent.modules.book.controller;
 
 import com.readingagent.common.result.Result;
+import com.readingagent.common.security.AiRateLimiter;
 import com.readingagent.common.result.PageResult;
 import com.readingagent.modules.book.model.dto.UpdateBookRequest;
 import com.readingagent.modules.book.model.dto.UpdateBookStatusRequest;
@@ -30,13 +31,16 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/books")
 public class BookController {
     private final BookService bookService;
+    private final AiRateLimiter rateLimiter;
 
-    public BookController(BookService bookService) {
+    public BookController(BookService bookService, AiRateLimiter rateLimiter) {
         this.bookService = bookService;
+        this.rateLimiter = rateLimiter;
     }
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Result<BookVO> upload(@RequestPart("file") MultipartFile file) {
+        rateLimiter.checkCurrentUserRequest();
         return Result.success(bookService.uploadBook(file));
     }
 

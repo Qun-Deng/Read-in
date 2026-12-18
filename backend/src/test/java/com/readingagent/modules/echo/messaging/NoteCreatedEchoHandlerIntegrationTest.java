@@ -2,6 +2,7 @@ package com.readingagent.modules.echo.messaging;
 
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.echo.service.CrossBookEchoService;
+import com.readingagent.modules.graph.GraphWork;
 import com.readingagent.modules.note.event.NoteCreatedEvent;
 import io.jsonwebtoken.Jwts;
 import java.util.Base64;
@@ -16,6 +17,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -50,25 +52,46 @@ class NoteCreatedEchoHandlerIntegrationTest {
     }
 
     @Test
+    void lostLeaseAndFailedWriteDoNotConsumeTheDelivery() {
+        NoteCreatedEvent event = NoteCreatedEvent.of(103L, 7L);
+        org.mockito.Mockito.when(echoService.prepare(103L)).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            jdbc.update("UPDATE scheduler_leases SET lease_until=now() WHERE task_name=?",
+                    NoteCreatedEchoHandler.CONSUMER_NAME + ":" + event.eventKey());
+            return (GraphWork.Prepared<Integer>) () -> { throw new AssertionError("Lost lease reached writer"); };
+        });
+        assertThatThrownBy(() -> handler.handle(event)).isInstanceOf(java.util.concurrent.CancellationException.class);
+        assertThat(consumptionCount(event.eventKey())).isZero();
+        doReturn((GraphWork.Prepared<Integer>) () -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            assertThat(consumptionCount(event.eventKey())).isOne();
+            throw new IllegalStateException("late failure");
+        }).when(echoService).prepare(103L);
+        assertThatThrownBy(() -> handler.handle(event)).hasMessage("late failure");
+        assertThat(consumptionCount(event.eventKey())).isZero();
+    }
+
+    @Test
     void claimsOnceAndRollsBackClaimWhenGenerationFails() {
         NoteCreatedEvent delivered = new NoteCreatedEvent("note-created:101", 101L, 7L);
+        doReturn((GraphWork.Prepared<Integer>) () -> 0).when(echoService).prepare(101L);
 
         handler.handle(delivered);
         handler.handle(delivered);
 
-        verify(echoService).evaluateForNote(101L);
+        verify(echoService).prepare(101L);
         assertThat(consumptionCount(delivered.eventKey())).isEqualTo(1);
 
         NoteCreatedEvent retried = new NoteCreatedEvent("note-created:102", 102L, 7L);
         doThrow(new IllegalStateException("model timeout"))
-                .when(echoService).evaluateForNote(102L);
+                .when(echoService).prepare(102L);
 
         assertThatThrownBy(() -> handler.handle(retried))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(consumptionCount(retried.eventKey())).isZero();
         assertThat(UserContext.getUserId()).isNull();
 
-        doReturn(0).when(echoService).evaluateForNote(102L);
+        doReturn((GraphWork.Prepared<Integer>) () -> 0).when(echoService).prepare(102L);
         handler.handle(retried);
         assertThat(consumptionCount(retried.eventKey())).isEqualTo(1);
     }

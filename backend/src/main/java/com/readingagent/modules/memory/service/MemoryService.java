@@ -1,6 +1,7 @@
 package com.readingagent.modules.memory.service;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.common.scheduling.TaskCancellation;
 import com.readingagent.common.security.UserContext;
 import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,7 +53,7 @@ public class MemoryService {
             ReaderMemoryRepository repository,
             MemoryConsolidator consolidator,
             Optional<EmbeddingClient> embeddingClient,
-            @Qualifier("chatStreamExecutor") Executor executor,
+            @Qualifier("memoryExecutor") Executor executor,
             @Value("${memory.consolidation.enabled:true}") boolean consolidationEnabled) {
         this(repository, consolidator, embeddingClient, executor, consolidationEnabled,
                 Optional.empty(), Optional.empty());
@@ -61,7 +63,7 @@ public class MemoryService {
             ReaderMemoryRepository repository,
             MemoryConsolidator consolidator,
             Optional<EmbeddingClient> embeddingClient,
-            @Qualifier("chatStreamExecutor") Executor executor,
+            @Qualifier("memoryExecutor") Executor executor,
             @Value("${memory.consolidation.enabled:true}") boolean consolidationEnabled,
             Optional<QueryEmbeddingCache> queryEmbeddingCache) {
         this(repository, consolidator, embeddingClient, executor, consolidationEnabled,
@@ -73,7 +75,7 @@ public class MemoryService {
             ReaderMemoryRepository repository,
             MemoryConsolidator consolidator,
             Optional<EmbeddingClient> embeddingClient,
-            @Qualifier("chatStreamExecutor") Executor executor,
+            @Qualifier("memoryExecutor") Executor executor,
             @Value("${memory.consolidation.enabled:true}") boolean consolidationEnabled,
             Optional<QueryEmbeddingCache> queryEmbeddingCache,
             Optional<ReaderMemoryBriefService> briefService) {
@@ -112,6 +114,7 @@ public class MemoryService {
                     .toList();
             return new MemorySnapshot(summary, memories);
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
             log.warn("Memory recall degraded cleanly: {}", exception.getMessage());
             return MemorySnapshot.empty();
         }
@@ -125,17 +128,23 @@ public class MemoryService {
             String answer,
             List<Long> bookIds,
             List<String> bookTitles) {
-        if (!consolidationEnabled) {
+        if (!consolidationEnabled || Thread.currentThread().isInterrupted()) {
             return;
         }
         AiCallContext.Snapshot asyncContext = AiCallContext.current().withPhase(AiPhase.MEMORY);
-        executor.execute(() -> UserContext.runAs(userId, () -> AiCallContext.runWith(asyncContext, () -> {
-            try {
-                consolidateNow(userId, sessionId, keepRecentMessages, question, answer, bookIds, bookTitles);
-            } catch (RuntimeException exception) {
-                log.warn("Async memory consolidation failed for session {}: {}", sessionId, exception.getMessage());
-            }
-        })));
+        try {
+            executor.execute(() -> UserContext.runAs(userId, () -> AiCallContext.runWith(asyncContext, () -> {
+                try {
+                    consolidateNow(userId, sessionId, keepRecentMessages, question, answer, bookIds, bookTitles);
+                } catch (RuntimeException exception) {
+                    log.warn("Async memory consolidation stopped for session {}: {}", sessionId,
+                            exception.getClass().getSimpleName());
+                }
+            })));
+        } catch (RejectedExecutionException busy) {
+            // Optional work must neither run inline nor fail an already completed turn.
+            log.warn("Memory executor busy; skipping consolidation for session {}", sessionId);
+        }
     }
 
     public void consolidateNow(
@@ -146,6 +155,7 @@ public class MemoryService {
             String answer,
             List<Long> bookIds,
             List<String> bookTitles) {
+        TaskCancellation.check();
         var existing = repository.findSessionSummary(userId, sessionId)
                 .orElse(new ReaderMemoryRepository.SessionSummary(null, null));
         var overflow = repository.findOverflowMessages(userId, sessionId, keepRecentMessages, existing.throughMessageId());
@@ -163,14 +173,18 @@ public class MemoryService {
                     }
                 }
             }
-            consolidator.summarizeConversation(existing.summary(), overflowHistory)
-                    .ifPresent(summary -> repository.saveSessionSummary(
-                            userId, sessionId, summary, overflow.getLast().id()));
+            TaskCancellation.check();
+            consolidator.summarizeConversation(existing.summary(), overflowHistory).ifPresent(summary -> {
+                TaskCancellation.check();
+                repository.saveSessionSummary(userId, sessionId, summary, overflow.getLast().id());
+            });
         }
+        TaskCancellation.check();
         Optional<ExtractedMemory> extracted = consolidator.extractEpisodicMemory(question, answer, bookTitles);
         if (extracted.isPresent() && applyMem0Resolution(userId, sessionId, bookIds, extracted.get())) {
             mutations++;
         }
+        TaskCancellation.check();
         if (mutations > 0 && briefService != null) {
             int count = pendingBriefMutations
                     .computeIfAbsent(userId, ignored -> new AtomicInteger(0))
@@ -195,14 +209,17 @@ public class MemoryService {
             Long sessionId,
             List<Long> bookIds,
             ExtractedMemory candidate) {
+        TaskCancellation.check();
         if (candidate == null || candidate.content() == null || candidate.content().isBlank()) {
             return false;
         }
         if (repository.suppressed(userId, candidate.content())) return false;
         String candidateVector = embedDocumentSafe(candidate.content());
+        TaskCancellation.check();
         List<ReaderMemoryVO> similar = repository.findSimilarActive(
                 userId, candidate.content(), candidateVector, MEM0_CANDIDATE_LIMIT);
         ResolutionDecision rawDecision = consolidator.resolveOperation(candidate, similar);
+        TaskCancellation.check();
         ResolutionDecision decision = rawDecision != null && rawDecision.operation() != null
                 ? rawDecision
                 : new ResolutionDecision(MemoryOperation.ADD, null, candidate.content(), candidate.salience());
@@ -214,6 +231,7 @@ public class MemoryService {
                 String content = decision.content() != null && !decision.content().isBlank()
                         ? decision.content() : candidate.content();
                 String vec = content.equals(candidate.content()) ? candidateVector : embedDocumentSafe(content);
+                TaskCancellation.check();
                 yield repository.reconcile(userId, candidate.type(), candidate.content(), content, sessionId,
                         bookIds, vec, decision.salience(),
                         decision.operation() == MemoryOperation.UPDATE ? decision.targetMemoryId() : null) != null;
@@ -259,6 +277,7 @@ public class MemoryService {
             EmbeddingClient client = embeddingClient.get();
             return formatVector(client.embed(List.of(EmbeddingClient.queryText(client, text.trim()))));
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
             return null;
         }
     }
@@ -270,6 +289,7 @@ public class MemoryService {
         try {
             return formatVector(embeddingClient.get().embed(List.of(text.trim())));
         } catch (RuntimeException exception) {
+            TaskCancellation.propagate(exception);
             return null;
         }
     }

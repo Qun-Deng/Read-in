@@ -21,6 +21,7 @@ import org.springframework.ai.embedding.Embedding;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.ai.embedding.EmbeddingResponseMetadata;
+import org.springframework.ai.retry.NonTransientAiException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -30,6 +31,32 @@ import static org.mockito.Mockito.when;
 
 class SpringAiEmbeddingClientTest {
     private final EmbeddingModel model = mock(EmbeddingModel.class);
+
+    @Test
+    void endpoint404StartsDistinctCooldownBeforeAnotherProviderOrBudgetCall() {
+        var input = List.of("query");
+        var missing = new NonTransientAiException("HTTP 404 - model_not_found");
+        when(model.embedForResponse(input)).thenThrow(missing);
+        var budget = mock(AiBudgetGuard.class);
+        when(budget.evaluate(null, null, AiPhase.EMBEDDING, false)).thenReturn(BudgetDecision.allow());
+        var client = new SpringAiEmbeddingClient(model, "bge", 1536, "", false,
+                Optional.empty(), Optional.of(budget), Optional.empty(), Optional.empty());
+
+        assertThatThrownBy(() -> client.embed(input)).isSameAs(missing);
+        assertThatThrownBy(() -> client.embed(input)).isInstanceOf(EmbeddingCooldownException.class);
+        verify(model).embedForResponse(input);
+        verify(budget).evaluate(null, null, AiPhase.EMBEDDING, false);
+    }
+
+    @Test
+    void permissionFailureWithMisleadingDetailDoesNotDisableOtherRequests() {
+        var input = List.of("query");
+        var denied = new NonTransientAiException("HTTP 403 - model does not exist or no access");
+        when(model.embedForResponse(input)).thenThrow(denied);
+        var client = new SpringAiEmbeddingClient(model, "bge", 1536, "", false);
+        assertThatThrownBy(() -> client.embed(input)).isSameAs(denied);
+        assertThatThrownBy(() -> client.embed(input)).isSameAs(denied);
+    }
 
     @Test
     void zeroPadsSmallerModelsWithoutChangingCosineSimilarity() {
