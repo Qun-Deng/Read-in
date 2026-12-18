@@ -20,8 +20,12 @@ export interface AgentTraceStep {
   createdAt?: string
 }
 
+export function visibleAgentStep(node: string): boolean {
+  return !!node && !/^(?:plan:|claim:|fact:|compare:|resolve_scope$|hydrate_context$)/.test(node)
+}
+
 export function traceStepsToAgentSteps(steps?: AgentTraceStep[]): AssistantStep[] {
-  return (steps ?? []).map(step => ({
+  return (steps ?? []).filter(step => visibleAgentStep(step.nodeName)).map(step => ({
     node: step.nodeName,
     label: '',
     summary: step.summary,

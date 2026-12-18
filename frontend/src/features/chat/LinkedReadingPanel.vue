@@ -142,7 +142,7 @@ async function saveEdited(content: string) {
 async function save() {
   const action = proposal.value
   const answer = last.value?.answer
-  if (!action?.payload || !answer || saving.value || saved.value) return
+  if (!action?.payload || !answer?.requestId || action.receipt || saving.value || saved.value) return
   saving.value = true
   error.value = ''
   try {
@@ -221,7 +221,8 @@ async function save() {
         <Square :size="14" />停止并返回本书
       </button>
       <template v-else-if="proposal">
-        <p v-if="saved" role="status" class="inline-flex items-center gap-2 text-sm text-[#365f50]"><Check :size="16" />札记已保存到本书</p>
+        <p v-if="saved || proposal.receipt" role="status" class="inline-flex items-center gap-2 text-sm text-[#365f50]"><Check :size="16" />札记已保存到本书</p>
+        <p v-else-if="!last?.answer.requestId || !proposal.payload" role="alert" class="text-sm text-[#924b39]">缺少原提案，无法保存。</p>
         <div v-else class="flex flex-wrap items-center gap-3">
           <p class="w-full text-xs text-[#777168]">{{ proposal.summary }}</p>
           <button type="button" class="focus-ring py-2 text-sm underline" :disabled="saving" @click="editing = true">编辑草稿</button>

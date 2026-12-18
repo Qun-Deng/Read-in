@@ -188,7 +188,6 @@ const turns = ref<Turn[]>([])
 const { text: question } = useDraft(() => 'assistant.' + (sessionId.value ?? 'new'))
 const pendingIntentHint = ref<string>()
 const allowExternalKnowledge = ref(false)
-const mcpPreferenceTouched = ref(false)
 const activeGraphAnchor = ref<GraphAnchor | null>(null)
 const streaming = ref(false)
 const errorMessage = ref('')
@@ -210,13 +209,7 @@ const mcpStatusQuery = useQuery({
 const enabledMcpServers = computed(() => (
   (mcpStatusQuery.data.value ?? []).filter((item) => item.enabled)
 ))
-watch(enabledMcpServers, (servers) => {
-  if (servers.length > 0 && !mcpPreferenceTouched.value) {
-    allowExternalKnowledge.value = true
-  }
-}, { immediate: true })
 function toggleExternalKnowledge(): void {
-  mcpPreferenceTouched.value = true
   allowExternalKnowledge.value = !allowExternalKnowledge.value
 }
 const externalKnowledgeHint = computed(() => {
@@ -578,10 +571,10 @@ async function send(text = question.value, replyTo?: string): Promise<void> {
     )
     turn.content = done.content
     turn.citations = done.citations
-    turn.actions = done.actions
+    turn.actions = done.actions ?? []
     turn.usage = done.usage ?? null
     turn.choices = done.choices
-    turn.requestId = requestId
+    turn.requestId = done.requestId
     turn.status = 'COMPLETED'
     turn.note = undefined
     if (wasUntitled) {
@@ -605,9 +598,9 @@ async function send(text = question.value, replyTo?: string): Promise<void> {
 
 function friendly(error: ApiError): string {
   if (error.code === 429) return '提问太频繁了，请稍等片刻再试'
-  if (error.code === 503) return '还没有配置语言模型，伴读助手暂时不能回答'
+  if (error.code === 503) return '服务暂时不可用，本次未能完成查证，请稍后再试'
   if (error.code === 504) return '回答超时了，换个更具体的问题试试'
-  if (error.code === 500 || error.code === 502) return '伴读助手暂时无法回答，请稍后再试'
+  if (error.code === 500 || error.code === 502) return '本次未能完成查证，请稍后重试'
   return error.userMessage
 }
 
@@ -660,8 +653,9 @@ function cardKey(turnKey: string, action: AgentActionProposal, idx: number): str
 }
 
 async function confirmCard(turn: Turn, action: AgentActionProposal, index: number): Promise<void> {
-  if (!action.payload) return
+  if (!turn.requestId || turn.status !== 'COMPLETED' || !action.payload || action.receipt) return
   const key = cardKey(turn.key, action, index)
+  if (actionCardState.value[key] && actionCardState.value[key]?.status !== 'error') return
   actionCardState.value[key] = { status: 'confirming' }
   try {
     const result = await confirmAgentProposal(action.type, action.payload, turn.requestId, index)
@@ -1023,7 +1017,7 @@ onBeforeUnmount(() => {
                   :key="choice"
                   type="button"
                   class="focus-ring max-w-full rounded border border-[#DBD7CD] px-3 py-2 text-left text-xs [overflow-wrap:anywhere] enabled:hover:border-[#B8894A] disabled:opacity-60"
-                  :disabled="streaming || index !== turns.length - 1 || !!selectedBook || !!activeGraphAnchor || !!pendingIntentHint"
+                  :disabled="!turn.requestId || streaming || index !== turns.length - 1 || !!selectedBook || !!activeGraphAnchor || !!pendingIntentHint"
                   @click="send(`第${i + 1}个版本`, turn.requestId)"
                 >{{ choice }}</button>
               </div>
@@ -1037,7 +1031,9 @@ onBeforeUnmount(() => {
                 <TurnUsageMeta v-if="turn.usage" :usage="turn.usage" />
               </div>
 
-              <p v-if="turn.status === 'FAILED' && !turn.content" class="text-xs text-[#8B4940]">这次没有回答成功。</p>
+              <p v-if="turn.status === 'FAILED'" class="text-xs text-[#8B4940]">
+                {{ turn.content ? '回答中断，以上是未完成的片段。' : '这次没有回答成功。' }}
+              </p>
 
               <div v-if="turn.status === 'COMPLETED' && turn.content" class="mt-2.5 flex items-center gap-2">
                 <button
@@ -1088,7 +1084,8 @@ onBeforeUnmount(() => {
                     </div>
                   </template>
                 </template>
-                <template v-else-if="isConfirmableCard(action)">
+                <p v-else-if="action.receipt" role="status" class="mt-3 text-xs text-[#5F7F6A]">{{ action.receipt.message }}</p>
+                <template v-else-if="turn.status === 'COMPLETED' && turn.requestId && isConfirmableCard(action)">
                   <p
                     v-if="actionCardState[cardKey(turn.key, action, actionIdx)]?.status === 'confirmed'"
                     class="mt-3 text-xs text-[#5F7F6A]"

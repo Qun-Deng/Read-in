@@ -1,4 +1,5 @@
 import { apiRequest } from '@/shared/api/http'
+import { confirmAgentProposal } from '@/features/agent/agentApi'
 import type { PageResult } from '@/shared/types/api'
 
 export interface Reflection {
@@ -41,11 +42,10 @@ export function fromAnswer(bookId: number, requestId: string, saveId: string, co
   return apiRequest({ method: 'POST', url: '/books/' + bookId + '/reflections/from-answer', data: { requestId, saveId, content } })
 }
 
-export function confirmEdited(requestId: string, actionIndex: number, payload: Record<string, unknown>, editedContent: string) {
-  return apiRequest<{ resourceId: number; message: string }>({
-    method: 'POST', url: '/agent/proposals/confirm',
-    data: { type: 'DRAFT_REFLECTION', requestId, actionIndex, payload, editedContent },
-  })
+export async function confirmEdited(requestId: string, actionIndex: number, payload: Record<string, unknown>, editedContent: string) {
+  const result = await confirmAgentProposal('DRAFT_REFLECTION', payload, requestId, actionIndex, editedContent)
+  if (result.resourceId == null) throw new Error('缺少札记回执')
+  return { resourceId: result.resourceId, message: result.message }
 }
 
 export function createReflection(bookId: number, payload: CreateReflectionPayload): Promise<Reflection> {

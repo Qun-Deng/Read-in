@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test'
 
 test('manages preferences in settings and creates an active reading plan', async ({ page }, info) => {
   await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
+  // Never let an unmocked settings call reach the developer's running backend.
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    throw new Error('Missing profile fixture: ' + new URL(route.request().url()).pathname)
+  })
 
   let profile = {
     version: 1,
@@ -177,7 +181,7 @@ test('manages preferences in settings and creates an active reading plan', async
       },
     },
   }))
-  await page.route('**/api/memories', route => route.fulfill({
+  await page.route(url => url.pathname === '/api/memories', route => route.fulfill({
     json: { code: 200, message: 'ok', data: [] },
   }))
   await page.route('**/api/memory/brief', route => route.fulfill({

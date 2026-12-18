@@ -1,6 +1,6 @@
 import { postEventStream } from '@/shared/api/eventStream'
 import { apiRequest } from '@/shared/api/http'
-import type { AssistantCitation, AssistantStep } from '@/features/assistant/assistantApi'
+import { visibleAgentStep, type AssistantCitation, type AssistantStep } from '@/features/assistant/assistantApi'
 import { readerTimeZone } from '@/features/stats/statsApi'
 
 export type ScopeLevel = 'SELECTION' | 'CHAPTER' | 'READ_SO_FAR' | 'WHOLE_BOOK' | 'LIBRARY'
@@ -73,6 +73,7 @@ export interface AgentActionProposal {
   proposalId: number | null
   summary: string | null
   payload?: Record<string, unknown>
+  receipt?: ConfirmAgentProposalResult
 }
 
 export interface ReadingAgentMeta {
@@ -83,7 +84,7 @@ export interface ReadingAgentMeta {
 }
 
 export interface ReadingAgentContextEvent {
-  task?: 'LEGACY' | 'EXPLAIN_SELECTION' | 'ENTITY_RECALL' | 'CROSS_BOOK_COMPARE' | 'DIRECT_STATS' | 'HISTORY_UNAVAILABLE' | 'RESUME_READING' | 'LINKED_READING'
+  task?: 'LEGACY' | 'EXPLAIN_SELECTION' | 'ENTITY_RECALL' | 'CROSS_BOOK_COMPARE' | 'DIRECT_STATS' | 'HISTORY_UNAVAILABLE' | 'RESUME_READING' | 'LINKED_READING' | 'MEMORY_RECALL' | 'BOOK_QA'
   linkStep?: ReadingLink['step']
   comparisonOutcome?: 'COMPLETE' | 'PARTIAL' | 'CLARIFY' | 'ABSTAIN'
   entityOutcome?: 'EXACT' | 'CANDIDATE' | 'MENTION' | 'CLARIFY' | 'NO_POSITION' | 'EMPTY' | 'UNAVAILABLE'
@@ -115,6 +116,7 @@ export interface ReadingAgentDone {
   content: string
   citations: AssistantCitation[]
   actions: AgentActionProposal[]
+  actionReceipts?: Record<number, ConfirmAgentProposalResult>
   usage?: ReadingAgentTurnUsage | null
   choices?: string[]
 }
@@ -269,16 +271,23 @@ export async function getMcpStatus(): Promise<McpServerStatus[]> {
   return Array.isArray(data) ? data : []
 }
 
-export function confirmAgentProposal(
+export async function confirmAgentProposal(
   type: AgentActionType,
   payload: Record<string, unknown>,
-  requestId: string | undefined,
+  requestId: string,
   actionIndex: number,
+  editedContent?: string,
 ): Promise<ConfirmAgentProposalResult> {
+  if (!requestId?.trim() || !Number.isSafeInteger(actionIndex) || actionIndex < 0) {
+    throw new Error('缺少原提案标识，无法保存')
+  }
+  if (editedContent !== undefined && (type !== 'DRAFT_REFLECTION' || !editedContent.trim() || editedContent.length > 10000)) {
+    throw new Error('札记正文长度应为 1 至 10000 字')
+  }
   return apiRequest({
     method: 'POST',
     url: '/agent/proposals/confirm',
-    data: { type, payload, ...(requestId ? { requestId, actionIndex } : {}) },
+    data: { type, payload, requestId, actionIndex, ...(editedContent !== undefined ? { editedContent } : {}) },
   })
 }
 
@@ -293,6 +302,12 @@ export function streamReadingAgent(
   },
 ): Promise<ReadingAgentDone> {
   const tz = readerTimeZone()
+  // An explicit stop can reach another node even while the original servlet is waiting for its first token.
+  const cancel = () => {
+    void apiRequest({ method: 'POST', url: `/agent/requests/${encodeURIComponent(request.requestId)}/cancel` })
+      .catch(() => undefined)
+  }
+  signal.addEventListener('abort', cancel, { once: true })
   return postEventStream<ReadingAgentDone>(
     '/agent/stream',
     request,
@@ -304,10 +319,16 @@ export function streamReadingAgent(
     },
     (event, data) => {
       if (event === 'meta') handlers.onMeta?.(data)
-      if (event === 'step') handlers.onStep?.(data)
+      if (event === 'step' && visibleAgentStep(data?.node)) handlers.onStep?.(data)
       if (event === 'context') handlers.onContext?.(data)
       if (event === 'token' && typeof data?.text === 'string') handlers.onText(data.text)
-      return event === 'done' ? data : undefined
+      if (event !== 'done') return
+      const done = data as ReadingAgentDone
+      done.actions = (done.actions ?? []).map((action, index) => {
+        const receipt = done.actionReceipts?.[index]
+        return receipt?.type === action.type ? { ...action, receipt } : action
+      })
+      return done
     },
-  )
+  ).finally(() => signal.removeEventListener('abort', cancel))
 }

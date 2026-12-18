@@ -420,7 +420,7 @@ describe('BookChatPanel', () => {
     )
   })
 
-  it('defaults external knowledge toggle on when MCP servers are enabled and allows toggling it', async () => {
+  it('requires opt-in even when MCP servers are available', async () => {
     vi.mocked(apiRequest).mockImplementation(async (config) => {
       if (config.url === '/books/7/chat/sessions') return []
       if (config.url === '/agent/mcp/status') {
@@ -442,11 +442,9 @@ describe('BookChatPanel', () => {
     const wrapper = mountPanel('READY', { spineIndex: 2 })
     await flushPromises()
     const toggle = wrapper.get('[data-testid="external-knowledge-toggle"]')
-    expect(toggle.attributes('aria-checked')).toBe('true')
+    expect(toggle.attributes('aria-checked')).toBe('false')
     expect(toggle.attributes('title')).toContain('Open WebSearch 联网')
 
-    await toggle.trigger('click')
-    expect(toggle.attributes('aria-checked')).toBe('false')
     await toggle.trigger('click')
     expect(toggle.attributes('aria-checked')).toBe('true')
 

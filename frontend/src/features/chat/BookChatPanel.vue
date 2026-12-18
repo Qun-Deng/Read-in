@@ -91,7 +91,6 @@ watch(selectedScope, (value) => {
   }
 })
 const allowExternalKnowledge = ref(false)
-const mcpPreferenceTouched = ref(Boolean(props.brief))
 const activeSelection = ref<SelectionAskRequest['selection'] | null>(null)
 const { text: question } = useDraft(() => 'bookChat.' + props.bookId + '.' + (selectedSessionId.value ?? 'new'))
 const pendingQuestion = ref('')
@@ -148,13 +147,7 @@ const mcpStatusQuery = useQuery({
 const enabledMcpServers = computed(() => (
   (mcpStatusQuery.data.value ?? []).filter((item) => item.enabled)
 ))
-watch(enabledMcpServers, (servers) => {
-  if (servers.length > 0 && !mcpPreferenceTouched.value) {
-    allowExternalKnowledge.value = true
-  }
-}, { immediate: true })
 function toggleExternalKnowledge(): void {
-  mcpPreferenceTouched.value = true
   allowExternalKnowledge.value = !allowExternalKnowledge.value
 }
 const externalKnowledgeHint = computed(() => {
@@ -344,7 +337,7 @@ function streamMessage(cause: unknown): string {
   if (cause.code === 504) return '生成超时，可重试本次提问'
   if (cause.code === 410) return '上次生成已结束，未保存回答。重新生成将发起新的请求。'
   if (cause.code === 409) return '这次提问状态已变化，请开始新对话'
-  if (cause.code === 503) return '对话服务尚未配置完成'
+  if ([500, 502, 503].includes(cause.code)) return '本次未能完成查证，请稍后重试'
   return cause.userMessage || '生成中断，请重试'
 }
 
@@ -725,8 +718,9 @@ function cardSaved(key: string) {
 }
 
 async function confirmActionCard(requestId: string, action: AgentActionProposal, index: number): Promise<void> {
-  if (!action.payload) return
+  if (!requestId || !action.payload || action.receipt) return
   const key = actionCardKey(requestId, action, index)
+  if (actionCardState.value[key] && actionCardState.value[key]?.status !== 'error') return
   actionCardState.value[key] = { status: 'confirming' }
   try {
     const result = await confirmAgentProposal(action.type, action.payload, requestId, index)
@@ -959,7 +953,9 @@ onBeforeUnmount(() => active.value?.abort())
                 </div>
               </template>
             </template>
-            <template v-else-if="isConfirmableAction(action)">
+            <p v-else-if="action.receipt" role="status" class="mt-2 text-xs text-[#5F7F6A]"
+              data-testid="book-agent-proposal-confirmed">{{ action.receipt.message }}</p>
+            <template v-else-if="message.status === 'COMPLETED' && message.requestId && isConfirmableAction(action)">
               <p
                 v-if="actionCardState[actionCardKey(message.requestId, action, idx)]?.status === 'confirmed'"
                 class="mt-2 text-xs text-[#5F7F6A]"

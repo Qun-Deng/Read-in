@@ -38,7 +38,10 @@ for (const expired of [false, true]) {
       } else if (expired && requests.length < 4) {
         body = event('error', { code: requests.length === 2 ? 409 : 410, message: 'ended' })
       } else {
-        body += event('done', { ...meta, content: '已保存的回答', citations: [], actions: [] })
+        body += event('done', { ...meta, content: '已保存的回答', citations: [],
+          actions: [{ type: 'DRAFT_REFLECTION', summary: '夜读札记', payload: { bookId: 7, content: '夜读' } }],
+          actionReceipts: { 0: { type: 'DRAFT_REFLECTION', resourceId: 9, message: '读后札记已保存' } },
+        })
       }
       return route.fulfill({ contentType: 'text/event-stream', body })
     })
@@ -56,6 +59,8 @@ for (const expired of [false, true]) {
       await click('重新生成')
     }
     await expect(drawer.getByText('已保存的回答')).toHaveCount(1)
+    await expect(drawer.getByTestId('book-agent-proposal-confirmed')).toHaveText('读后札记已保存')
+    await expect(drawer.getByTestId('book-agent-proposal-confirm')).toHaveCount(0)
     await expect(drawer.getByText('中断前的片段')).toHaveCount(0)
     expect(requests).toHaveLength(expired ? 4 : 2)
     for (const retry of requests.slice(1)) {

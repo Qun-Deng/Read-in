@@ -112,6 +112,9 @@ const PAGED_EPUB = buildStoredZip(entries.map(({ name, content }) => {
 
 async function mockChapter(page: Page, status: string, epub: Buffer, gapDays?: number) {
   await page.addInitScript(() => sessionStorage.setItem('readin.auth.token', 'test-jwt'))
+  await page.route('**/api/agent/requests/*/cancel', route => route.fulfill({
+    json: { code: 200, data: { state: 'CANCELLED' } },
+  }))
   await page.route('**/api/auth/me', route => route.fulfill({
     json: { code: 200, data: { userId: 7, username: 'reader' } },
   }))
