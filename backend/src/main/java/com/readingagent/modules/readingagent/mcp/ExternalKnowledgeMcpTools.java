@@ -108,7 +108,8 @@ public class ExternalKnowledgeMcpTools {
         if (!(context.getContext().get(AgentToolContextKeys.PUBLIC_QUERY_INPUT) instanceof String input)
                 || query.isBlank() || query.length()>100 || !query.matches("[\\p{L}\\p{N} ·.《》_-]+")
                 || query.matches("(?i).*(?:sk-|tvly-|bearer|password|密钥|密码|[a-z0-9_-]{24}|\\d{8}).*")) return false;
-        if (scope.spoilerGuard() && query.matches("(?i).*(?:剧情|结局|凶手|死因|命运|剧透|谜底|spoiler|ending|plot|killer).*")) return false;
+        if (scope.spoilerGuard() && query.replace(" ", "").matches(
+                "(?i).*(?:简介|梗概|剧情|结局|凶手|死因|命运|剧透|谜底|spoiler|ending|plot|killer|synopsis).*")) return false;
         var source=(input+" "+java.util.Objects.toString(scope.bookTitle(),"")).toLowerCase(java.util.Locale.ROOT);
         String[] terms=query.toLowerCase(java.util.Locale.ROOT).split(" +");
         if (terms.length>8) return false;

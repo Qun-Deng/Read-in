@@ -1,8 +1,12 @@
 package com.readingagent.modules.readingagent.service;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.readingagent.common.exception.BusinessException;
 import com.readingagent.common.security.UserContext;
+import com.readingagent.common.security.AiRateLimiter.StreamPermit;
+import java.util.function.Supplier;
 import com.readingagent.modules.agent.graph.AgentTraceRecorder;
+import com.readingagent.modules.agent.graph.StepTrace;
 import com.readingagent.modules.assistant.service.AgentSseStream.Stage;
 import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.ai.gateway.AiPhase;
@@ -16,6 +20,7 @@ import com.readingagent.modules.assistant.service.AssistantSessionTitleService;
 import com.readingagent.modules.memory.service.MemoryService;
 import com.readingagent.modules.readingagent.context.SpoilerBoundary;
 import com.readingagent.modules.readingagent.engine.ReadingAgentEngine;
+import com.readingagent.modules.readingagent.model.ConfirmAgentProposalResponseVO;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO;
 import com.readingagent.modules.readingagent.model.ResolvedScope;
@@ -29,7 +34,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
@@ -39,7 +48,9 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import reactor.core.publisher.BaseSubscriber;
+import reactor.core.Exceptions;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 
 /**
  * Streams one unified ReadingAgent turn as server-sent events:
@@ -49,6 +60,9 @@ import reactor.core.publisher.BaseSubscriber;
 public class ReadingAgentStreamService {
     static final int HISTORY_MESSAGES = 6;
     private static final Logger log = LoggerFactory.getLogger(ReadingAgentStreamService.class);
+
+    private record Replay(@JsonUnwrapped ReadingAgentResponseVO response,
+                          Map<Integer, ConfirmAgentProposalResponseVO> actionReceipts) {}
 
     private final AgentConversationStore store;
     private final ReadingAgentEngine engine;
@@ -91,7 +105,7 @@ public class ReadingAgentStreamService {
             Optional<AgentTraceRecorder> traceRecorder,
             Optional<AssistantSessionTitleService> titleService,
             Optional<AiUsageLedger> usageLedger,
-            @Qualifier("chatStreamExecutor") Executor executor,
+            @Qualifier("readingAgentStreamExecutor") Executor executor,
             @Value("${chat.stream.timeout-ms:90000}") long timeoutMs) {
         this.store = store;
         this.engine = engine;
@@ -103,16 +117,41 @@ public class ReadingAgentStreamService {
         this.timeoutMs = timeoutMs;
     }
 
-    public SseEmitter start(long userId, ReadingAgentRequest request, ZoneId zone, Runnable onFinished) {
+    public SseEmitter start(long userId, ReadingAgentRequest request, ZoneId zone, Supplier<StreamPermit> admission) {
         SseEmitter emitter = new SseEmitter(timeoutMs);
         var answerId = new AtomicReference<Long>();
+        // Admission itself needs a connection. Queue first, and close even if the servlet
+        // disconnects while the shared limiter is acquiring its permit.
+        var permit = new AtomicReference<StreamPermit>();
         var stream = new AgentSseStream(emitter, "Reading agent", request.requestId(), request.sessionId(), ()->{
             Long id=answerId.get();
             if (id!=null) active.remove(id);
-            if (onFinished!=null) onFinished.run();
+            var held = permit.getAndSet(StreamPermit.noop());
+            if (held != null) held.close();
         });
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
-        executor.execute(() -> UserContext.runAs(userId, () -> run(userId, request, zone, stream, deadline, answerId)));
+        Runnable work = () -> UserContext.runAs(userId, () -> {
+            try {
+                if (stream.cancelled()) return;
+                if (System.nanoTime() >= deadline) throw new TimeoutException();
+                var acquired = admission.get();
+                if (!permit.compareAndSet(null, acquired)) {
+                    acquired.close();
+                    return;
+                }
+                run(userId, request, zone, stream, deadline, answerId);
+            } catch (Throwable error) {
+                stream.fail(error);
+            }
+        });
+        if (executor instanceof ThreadPoolExecutor pool) stream.onAbort(error -> pool.remove(work));
+        try {
+            executor.execute(work);
+        } catch (RejectedExecutionException busy) {
+            stream.fail(new BusinessException(429, "当前问答较多，请稍后再试。"));
+        } catch (RuntimeException error) {
+            stream.fail(error);
+        }
         return emitter;
     }
 
@@ -123,6 +162,8 @@ public class ReadingAgentStreamService {
         AgentConversationStore.Turn turn;
         try {
             scope = engine.resolveScope(userId, request, zone);
+            if (stream.cancelled()) return;
+            if (System.nanoTime() >= deadline) throw new TimeoutException();
             turn = store.startTurn(scope, request);
         } catch (Throwable exception) {
             stream.fail(exception);
@@ -140,7 +181,8 @@ public class ReadingAgentStreamService {
             var usage = turn.replayResponse().usage();
             stream.bind(turn.sessionId(), usage == null ? null : usage.runId());
             stream.stage(Stage.REPLAY);
-            stream.done(turn.replayResponse());
+            stream.done(turn.actionReceipts().isEmpty() ? turn.replayResponse()
+                    : new Replay(turn.replayResponse(), turn.actionReceipts()));
             return;
         }
         long runStart = System.nanoTime();
@@ -153,16 +195,22 @@ public class ReadingAgentStreamService {
         AiCallContext.Snapshot runContext = new AiCallContext.Snapshot(
                 runId, turn.sessionId(), turn.requestId(), "READING_AGENT", AiPhase.OTHER);
 
-        // A disconnect can precede startTurn returning, occur in a blocking decision, or race
-        // subscription. A late observer still receives the disconnect exactly once.
         var current = new AtomicReference<ReadingAgentEngine.ExecutionResult>();
+        var stop = Sinks.empty();
         stream.onAbort(error -> {
-            if (stream.claimTurn()) failTurn(userId, turn, scope, runId, runStart, current.get(), error);
+            boolean settle = stream.claimTurn();
+            stop.tryEmitEmpty();
+            if (settle) {
+                // Planning may still be blocked. Do not wait for its worker or occupy the lease scheduler.
+                Thread.startVirtualThread(() -> UserContext.runAs(userId, () -> AiCallContext.runWith(runContext,
+                        () -> failTurn(userId, turn, scope, runId, runStart, current.get(), error))));
+            }
         });
         answerId.set(turn.answerId());
         active.put(turn.answerId(),stream);
         if (stream.cancelled()) active.remove(turn.answerId(),stream);
         AiCallContext.runWith(runContext, () -> {
+            var steps = new ConcurrentLinkedQueue<StepTrace>();
             try {
                 if (stream.cancelled()) return;
                 stream.stage(Stage.HISTORY);
@@ -177,7 +225,8 @@ public class ReadingAgentStreamService {
                         turn.questionId(),
                         turn.reply(),
                         step -> {
-                            traceRecorder.ifPresent(recorder -> recorder.recordStep(runId, userId, step));
+                            if (stream.cancelled()) return;
+                            steps.add(step);
                             if (isUserFacingStep(step.nodeName())) {
                                 stream.send("step", Map.of(
                                         "node", step.nodeName(),
@@ -187,6 +236,7 @@ public class ReadingAgentStreamService {
                             }
                         }, stream::cancelled, deadline);
                 current.set(execution);
+                recordSteps(runId, userId, steps);
 
                 AiCallContext.Snapshot taskContext = runContext.withTaskKind(execution.task().name());
 
@@ -214,44 +264,47 @@ public class ReadingAgentStreamService {
                 stream.send("context", context);
 
                 if (stream.cancelled()) return;
+                if ("UNAVAILABLE".equals(execution.entityOutcome())) {
+                    throw new BusinessException(502, "暂时无法完成原文回查，请稍后重试。");
+                }
 
                 stream.stage(Stage.ANSWER);
                 StringBuilder raw = new StringBuilder();
                 StringBuilder pending = new StringBuilder();
-                // Install cancellation before subscribe: synchronous publishers can emit immediately.
-                var subscriber = new BaseSubscriber<String>() {
-                    @Override
-                    protected void hookOnNext(String token) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) throw new TimeoutException();
+                var timeout = Mono.delay(Duration.ofNanos(remaining)).then(Mono.error(new TimeoutException()));
+                // Pull a bounded window on the delivery worker. A slow servlet or JDBC commit must
+                // never block a Reactor callback; the stop signal wakes even a silent publisher.
+                // Materialize before bridging to a blocking iterator: its error path otherwise
+                // discards already queued tokens when an upstream validation error follows them.
+                try (var signals = execution.tokenStream()
+                        .takeUntilOther(Mono.firstWithSignal(stop.asMono(), timeout)).materialize().toStream(16)) {
+                    var iterator = signals.iterator();
+                    while (!stream.cancelled() && iterator.hasNext()) {
+                        var signal = iterator.next();
+                        if (stream.cancelled() || signal.isOnComplete()) break;
+                        if (signal.isOnError()) throw signal.getThrowable();
+                        String token = signal.get();
                         raw.append(token);
                         pending.append(token);
                         String safe = CitationFilter.drainCompleteText(allowedEvidence, pending);
                         if (!safe.isEmpty()) stream.send("token", Map.of("text", safe));
                     }
-
-                    @Override
-                    protected void hookOnError(Throwable error) {
-                        if (stream.claimTurn()) {
-                            failTurn(userId, turn, scope, runId, runStart, execution, error);
-                            stream.fail(error);
-                        }
-                    }
-
-                    @Override
-                    protected void hookOnComplete() {
-                        UserContext.runAs(userId, () -> AiCallContext.runWith(taskContext, () -> {
-                            String tail = CitationFilter.flushPending(allowedEvidence, pending);
-                            if (!tail.isEmpty()) stream.send("token", Map.of("text", tail));
-                            if (stream.claimTurn()) {
-                                finish(userId, scope, turn, request.question(), execution, allowedEvidence, raw.toString(),
-                                        runId, runStart, stream);
-                            }
-                        }));
-                    }
-                };
-                stream.subscription(subscriber);
-                if (!stream.cancelled()) execution.tokenStream().timeout(Duration.ofMillis(timeoutMs)).subscribe(subscriber);
-            } catch (Throwable exception) {
-                if (stream.claimTurn()) {
+                }
+                recordSteps(runId, userId, steps);
+                if (stream.cancelled()) return;
+                String tail = CitationFilter.flushPending(allowedEvidence, pending);
+                if (!tail.isEmpty()) stream.send("token", Map.of("text", tail));
+                if (System.nanoTime() >= deadline) throw new TimeoutException();
+                if (stream.claimCompletion()) {
+                    AiCallContext.runWith(taskContext, () -> finish(userId, scope, turn, request.question(),
+                            execution, allowedEvidence, raw.toString(), runId, runStart, stream));
+                }
+            } catch (Throwable failure) {
+                Throwable exception = Exceptions.unwrap(failure);
+                recordSteps(runId, userId, steps);
+                if (stream.claimCompletion()) {
                     failTurn(userId, turn, scope, runId, runStart, current.get(), exception);
                     stream.fail(exception);
                 }
@@ -259,10 +312,19 @@ public class ReadingAgentStreamService {
         });
     }
 
+    private void recordSteps(Long runId, long userId, ConcurrentLinkedQueue<StepTrace> steps) {
+        for (StepTrace step; (step = steps.poll()) != null;) {
+            if (traceRecorder.isPresent()) traceRecorder.get().recordStep(runId, userId, step);
+        }
+    }
+
     private void failTurn(long userId, AgentConversationStore.Turn turn, ResolvedScope scope, Long runId,
                           long runStart, ReadingAgentEngine.ExecutionResult execution, Throwable error) {
         boolean cancelled = error instanceof CancellationException;
-        String reason = cancelled ? "Client disconnected" : error.getClass().getSimpleName();
+        String reason = cancelled ? "Client disconnected"
+                : execution != null && "UNAVAILABLE".equals(execution.entityOutcome()) ? "ENTITY_LOOKUP_UNAVAILABLE"
+                : error instanceof BusinessException business ? "BusinessException:" + business.getCode()
+                : error.getClass().getSimpleName();
         try {
             if (!store.fail(userId, turn, reason)) return;
             String status = cancelled ? "CANCELLED" : "FAILED";
@@ -321,7 +383,8 @@ public class ReadingAgentStreamService {
         }
         // Background job submission cannot undo a committed answer.
         try {
-            if (execution.task() == TaskRouter.Task.DIRECT_STATS || execution.task() == TaskRouter.Task.HISTORY_UNAVAILABLE
+            if (!ReadingAgentEngine.crossSessionMemoryAllowed(scope) || scope.level() == ScopeLevel.SELECTION
+                    || execution.task() == TaskRouter.Task.DIRECT_STATS || execution.task() == TaskRouter.Task.HISTORY_UNAVAILABLE
                     || execution.task() == TaskRouter.Task.MEMORY_RECALL
                     || execution.task() == TaskRouter.Task.ENTITY_RECALL
                     || execution.task() == TaskRouter.Task.RESUME_READING
@@ -332,22 +395,20 @@ public class ReadingAgentStreamService {
                 titleService.ifPresent(service -> service.scheduleAutoTitle(
                         userId, turn.sessionId(), original, filtered.text()));
             }
-            if (scope.level() != ScopeLevel.SELECTION) {
-                memoryService.ifPresent(service -> {
-                    List<Long> bookIds = allowedEvidence.stream()
-                            .map(EvidenceItem::bookId)
-                            .filter(id -> id != null && id > 0)
-                            .distinct()
-                            .toList();
-                    List<String> bookTitles = allowedEvidence.stream()
-                            .map(EvidenceItem::bookTitle)
-                            .filter(title -> title != null && !title.isBlank())
-                            .distinct()
-                            .toList();
-                    service.scheduleConsolidation(userId, turn.sessionId(), HISTORY_MESSAGES,
-                            original, filtered.text(), bookIds, bookTitles);
-                });
-            }
+            memoryService.ifPresent(service -> {
+                List<Long> bookIds = allowedEvidence.stream()
+                        .map(EvidenceItem::bookId)
+                        .filter(id -> id != null && id > 0)
+                        .distinct()
+                        .toList();
+                List<String> bookTitles = allowedEvidence.stream()
+                        .map(EvidenceItem::bookTitle)
+                        .filter(title -> title != null && !title.isBlank())
+                        .distinct()
+                        .toList();
+                service.scheduleConsolidation(userId, turn.sessionId(), HISTORY_MESSAGES,
+                        original, filtered.text(), bookIds, bookTitles);
+            });
         } catch (RuntimeException exception) {
             log.warn("Post-answer work skipped for run {}: {}", runId, exception.getClass().getSimpleName());
         }
@@ -399,7 +460,8 @@ public class ReadingAgentStreamService {
         if (nodeName == null) {
             return false;
         }
-        return !nodeName.startsWith("fact:") && !nodeName.startsWith("compare:")
+        return !nodeName.startsWith("plan:") && !nodeName.startsWith("claim:")
+                && !nodeName.startsWith("fact:") && !nodeName.startsWith("compare:")
                 && !ReadingAgentEngine.NODE_RESOLVE_SCOPE.equals(nodeName)
                 && !ReadingAgentEngine.NODE_HYDRATE_CONTEXT.equals(nodeName);
     }

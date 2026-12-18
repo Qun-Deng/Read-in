@@ -9,6 +9,7 @@ import com.readingagent.modules.assistant.model.HistoryMessage;
 import com.readingagent.modules.assistant.model.vo.AssistantCitationVO;
 import com.readingagent.modules.readingagent.model.AgentActionProposal;
 import com.readingagent.modules.readingagent.model.ComparisonClarification;
+import com.readingagent.modules.readingagent.model.ConfirmAgentProposalResponseVO;
 import com.readingagent.modules.readingagent.model.ReadingAgentRequest;
 import com.readingagent.modules.readingagent.model.ReadingLink;
 import com.readingagent.modules.readingagent.model.ReadingAgentResponseVO;
@@ -16,6 +17,7 @@ import com.readingagent.modules.readingagent.model.ResolvedScope;
 import com.readingagent.modules.readingagent.model.ScopeLevel;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -35,7 +37,12 @@ public class AgentConversationStore {
             Long answerId,
             String sessionScope,
             ReadingAgentResponseVO replayResponse,
-            ComparisonClarification.Reply reply) {
+            ComparisonClarification.Reply reply,
+            Map<Integer, ConfirmAgentProposalResponseVO> actionReceipts) {
+        public Turn(Long sessionId, UUID requestId, Long questionId, Long answerId, String sessionScope,
+                    ReadingAgentResponseVO replayResponse, ComparisonClarification.Reply reply) {
+            this(sessionId, requestId, questionId, answerId, sessionScope, replayResponse, reply, Map.of());
+        }
     }
 
     private final JdbcTemplate jdbc;
@@ -103,11 +110,13 @@ public class AgentConversationStore {
         List<Turn> existing = jdbc.query("""
                 SELECT q.session_id, q.id AS question_id, s.scope AS session_scope, s.reading_link_closed,
                        a.id AS answer_id, a.status, a.content, a.actions::text AS actions,
-                       a.agent_usage, a.agent_clarification,
+                       a.agent_usage, a.agent_clarification, a.agent_action_receipts,
+                       q.agent_visible_chars, q.spoiler_guard,
                        q.agent_request_hash = sha256(convert_to(?, 'UTF8')) AS matches_request
                 FROM chat_messages q
                 JOIN chat_sessions s ON s.id = q.session_id AND s.user_id = q.user_id
-                LEFT JOIN chat_messages a ON a.user_id = q.user_id AND a.request_id = q.request_id AND a.role = 'ASSISTANT'
+                LEFT JOIN chat_messages a ON a.user_id = q.user_id AND a.session_id = q.session_id
+                    AND a.request_id = q.request_id AND a.role = 'ASSISTANT'
                 WHERE q.user_id = ? AND q.request_id = ? AND q.role = 'USER'
                 """, (rs, i) -> {
             long existingSession = rs.getLong("session_id");
@@ -115,7 +124,10 @@ public class AgentConversationStore {
                 if (rs.getBoolean("reading_link_closed")) throw expiredLink();
                 requireOrigin(userId, link);
             }
-            if (!rs.getBoolean("matches_request") || (sessionId != null && sessionId != existingSession)) {
+            Integer visible = rs.getObject("agent_visible_chars", Integer.class);
+            if (!rs.getBoolean("matches_request") || (sessionId != null && sessionId != existingSession)
+                    || (scope.spoilerGuard() && (!rs.getBoolean("spoiler_guard")
+                    || (scope.visibleChars() != null && (visible == null || visible > scope.visibleChars()))))) {
                 throw new BusinessException(409, "Request ID belongs to a different reading context");
             }
             long answerId = rs.getLong("answer_id");
@@ -132,7 +144,7 @@ public class AgentConversationStore {
                     read(rs.getString("agent_usage"), ReadingAgentResponseVO.TurnUsage.class),
                     pending == null ? List.of() : pending.choices());
             return new Turn(existingSession, requestId, rs.getLong("question_id"), answerId,
-                    rs.getString("session_scope"), replay, null);
+                    rs.getString("session_scope"), replay, null, receipts(rs.getString("agent_action_receipts")));
         }, fingerprintInput, userId, requestId);
 
         if (!existing.isEmpty()) {
@@ -371,10 +383,10 @@ public class AgentConversationStore {
                             ELSE COALESCE(r.content, c.agent_excerpt, k.content) END AS text,
                        n.cfi, COALESCE(r.spine_index, CAST(k.anchor_json ->> 'spineIndex' AS INTEGER)) AS spine
                 FROM chat_message_citations c
-                LEFT JOIN reading_notes n ON n.id = c.note_id
-                LEFT JOIN reading_reflections r ON r.id = c.reflection_id
-                LEFT JOIN book_chunks k ON k.id = c.chunk_id
-                JOIN books b ON b.id = COALESCE(n.book_id, r.book_id, k.book_id)
+                LEFT JOIN reading_notes n ON n.id = c.note_id AND n.user_id = c.user_id
+                LEFT JOIN reading_reflections r ON r.id = c.reflection_id AND r.user_id = c.user_id
+                LEFT JOIN book_chunks k ON k.id = c.chunk_id AND k.user_id = c.user_id
+                JOIN books b ON b.id = COALESCE(n.book_id, r.book_id, k.book_id) AND b.user_id = c.user_id
                 WHERE c.user_id = ? AND c.message_id = ?
                 ORDER BY c.id
                 """, (rs, i) -> {
@@ -405,6 +417,15 @@ public class AgentConversationStore {
             return objectMapper.writeValueAsString(value);
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Unable to serialize agent data", exception);
+        }
+    }
+
+    private Map<Integer, ConfirmAgentProposalResponseVO> receipts(String json) {
+        if (json == null) return Map.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<>() {});
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Unable to read action receipts", exception);
         }
     }
 

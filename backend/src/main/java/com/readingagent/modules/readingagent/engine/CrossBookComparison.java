@@ -55,8 +55,6 @@ final class CrossBookComparison {
     private final ReaderKnowledgeTools knowledge;
     private final ScopeAwareToolBinder binder;
     private final ComparisonJudge judge;
-    @org.springframework.beans.factory.annotation.Autowired(required=false)
-    private EvidenceWorkflow workflow;
 
     CrossBookComparison(JdbcTemplate jdbc, RagRetrievalService rag, ReaderKnowledgeTools knowledge,
                         ScopeAwareToolBinder binder, ComparisonJudge judge) {
@@ -141,7 +139,7 @@ final class CrossBookComparison {
         }
         var titles = books.stream().map(Book::title).toList();
         var topics = request.searchTopics(question);
-        if (workflow!=null && !request.notes()) topics=workflow.comparisonQueries(run,model,question,topics);
+        // Both titles and comparison topics are already resolved. Keep the optional call for missing-side recovery.
         var searches = new ArrayList<Search>();
         for (Need need : Need.values()) {
             if (need.personal && !request.notes()) continue;
@@ -149,6 +147,10 @@ final class CrossBookComparison {
         }
         var verified = new EnumMap<Need, EvidenceItem>(Need.class);
         var first = search(run, searches, unavailable, false);
+        for (Search query : searches) {
+            var side = query.need();
+            run.step("compare:SEARCH_" + side, "候选 " + first.getOrDefault(side, List.of()).size(), 0);
+        }
         if (!first.isEmpty()) {
             var assessment = judge.assess(run, model, question, first, titles, topics);
             if (assessment.failed()) unavailable.addAll(first.keySet());

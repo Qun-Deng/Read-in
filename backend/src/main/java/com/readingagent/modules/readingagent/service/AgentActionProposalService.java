@@ -57,19 +57,15 @@ public class AgentActionProposalService {
         if (userId == null) {
             throw new BusinessException(401, "Unauthorized");
         }
-        String type = request.type().trim().toUpperCase(Locale.ROOT);
-        boolean linked = Boolean.TRUE.equals(request.payload().get("linked"));
-        if (request.editedContent() != null && (!AgentActionProposal.DRAFT_REFLECTION.equals(type)
-                || request.requestId() == null || request.editedContent().isBlank())) {
-            throw new BusinessException(400, "只能修改已标识的札记草稿正文");
-        }
-        // Older clients did not send the originating message. Never deduplicate by text alone.
-        if (!linked && request.requestId() == null && request.actionIndex() == null) {
-            return apply(userId, type, request, null);
-        }
         Integer index = request.actionIndex();
         if (request.requestId() == null || index == null || index < 0) {
             throw new BusinessException(400, "需要完整的提案标识");
+        }
+        String type = request.type().trim().toUpperCase(Locale.ROOT);
+        boolean linked = Boolean.TRUE.equals(request.payload().get("linked"));
+        if (request.editedContent() != null && (!AgentActionProposal.DRAFT_REFLECTION.equals(type)
+                || request.editedContent().isBlank() || request.editedContent().length() > 10000)) {
+            throw new BusinessException(400, "仅允许编辑札记正文，长度为 1 至 10000 字");
         }
         record Card(long answerId, String receipt) {}
         try {
@@ -88,18 +84,19 @@ public class AgentActionProposalService {
             if (card.receipt() != null) return json.readValue(card.receipt(), ConfirmAgentProposalResponseVO.class);
             if (linked) conversations.requireActiveDraft(userId, card.answerId());
             var result = apply(userId, type, request, card.answerId());
-            jdbc.update("""
+            int written = jdbc.update("""
                     UPDATE chat_messages SET agent_action_receipts = COALESCE(agent_action_receipts, '{}'::jsonb)
                         || jsonb_build_object(CAST(? AS text), CAST(? AS jsonb))
-                    WHERE id = ? AND user_id = ?
+                    WHERE id = ? AND user_id = ? AND status = 'COMPLETED'
                     """, index, json.writeValueAsString(result), card.answerId(), userId);
+            if (written != 1) throw new BusinessException(409, "提案回执保存失败");
             return result;
         } catch (JsonProcessingException error) {
             throw new IllegalStateException("Unable to process action receipt", error);
         }
     }
 
-    private ConfirmAgentProposalResponseVO apply(Long userId, String type, ConfirmAgentProposalRequest request, Long answerId) {
+    private ConfirmAgentProposalResponseVO apply(Long userId, String type, ConfirmAgentProposalRequest request, long answerId) {
         var payload = request.payload();
         return switch (type) {
             case AgentActionProposal.SAVE_ANNOTATION -> confirmAnnotation(payload);
@@ -127,7 +124,7 @@ public class AgentActionProposalService {
                 AgentActionProposal.SAVE_ANNOTATION, created.id(), "已保存为划线批注");
     }
 
-    private ConfirmAgentProposalResponseVO confirmReflection(ConfirmAgentProposalRequest request, Long answerId) {
+    private ConfirmAgentProposalResponseVO confirmReflection(ConfirmAgentProposalRequest request, long answerId) {
         var payload = request.payload();
         Long bookId = requireLong(payload, "bookId");
         String content = requireText(payload, "content", 10000);
@@ -135,9 +132,7 @@ public class AgentActionProposalService {
         String chapterTitle = optionalText(payload, "chapterTitle", 255);
         var created = reflectionService.create(bookId, new CreateReflectionRequest(
                 spineIndex, chapterTitle, request.editedContent() == null ? content : request.editedContent()));
-        if (answerId != null) {
-            origins.attach(created, answerId, request.requestId(), null, Boolean.TRUE.equals(payload.get("linked")));
-        }
+        origins.attach(created, answerId, request.requestId(), null, Boolean.TRUE.equals(payload.get("linked")));
         return new ConfirmAgentProposalResponseVO(
                 AgentActionProposal.DRAFT_REFLECTION, created.id(), "读后札记已保存");
     }

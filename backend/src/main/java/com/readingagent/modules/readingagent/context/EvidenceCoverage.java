@@ -13,7 +13,6 @@ final class EvidenceCoverage {
                                           String question) {
         if (needs.isEmpty()) return ranked;
         var result=new LinkedHashSet<RegisteredEvidence>();
-        var texts=new LinkedHashSet<String>();
         for (var need : needs) {
             var relevance = new PassageRelevance(need.aspect());
             int best=Integer.MIN_VALUE;
@@ -27,10 +26,9 @@ final class EvidenceCoverage {
             }
             if (chosen!=null) {
                 result.add(chosen);
-                texts.add(chosen.item().text().strip());
             }
         }
-        for (var entry : ranked) if (texts.add(entry.item().text().strip())) result.add(entry);
+        result.addAll(ranked);
         return List.copyOf(result);
     }
 

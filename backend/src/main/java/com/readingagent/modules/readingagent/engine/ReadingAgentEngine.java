@@ -1,5 +1,6 @@
 package com.readingagent.modules.readingagent.engine;
 
+import com.readingagent.modules.readingagent.model.QueryFrame;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.common.exception.BusinessException;
@@ -59,14 +60,8 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
 /**
- * Unified Reading Agent engine running a controlled hybrid tool-calling loop on Spring AI 1.1:
- * <ol>
- *   <li>Resolves an immutable, server-verified {@link ResolvedScope} (book ownership + spoiler boundary).</li>
- *   <li>Executes up to {@code maxDecisionRounds} non-streaming native tool-calling rounds with
- *       {@code internalToolExecutionEnabled(false)} and parallel Java 21 virtual-thread tool execution,
- *       feeding compact (&le; 60 char) index cards back to the LLM to prevent context bloat.</li>
- *   <li>Hydrates full Top-K evidence via {@link GranularContextAssembler} and streams the grounded final answer.</li>
- * </ol>
+ * Resolves server-owned scope and dispatches each turn once. Book questions use a typed evidence
+ * workflow. Only explicit tool tasks and open library turns enter the bounded tool loop.
  */
 @Service
 public class ReadingAgentEngine {
@@ -123,8 +118,7 @@ public class ReadingAgentEngine {
     private final CrossBookComparison comparison;
     private final DirectReadingStats directStats;
     private final LinkedReading linkedReading;
-    @Autowired(required=false)
-    private EvidenceWorkflow evidenceWorkflow;
+    private final EvidenceWorkflow evidenceWorkflow = new EvidenceWorkflow();
 
     public ReadingAgentEngine(
             Optional<ChatModel> chatModel,
@@ -264,7 +258,9 @@ public class ReadingAgentEngine {
         if (reply != null && task != Task.CROSS_BOOK_COMPARE) {
             throw new BusinessException(409, "比较已不可用，请重新提问。");
         }
-        RunBudget budget = new RunBudget(task, maxDecisionRounds, maxToolCalls, cancelled, deadline);
+        var conversation = task == Task.LEGACY ? GuardedReading.plan(scope, request) : null;
+        RunBudget budget = new RunBudget(task, maxDecisionRounds, maxToolCalls, cancelled, deadline,
+                conversation == GuardedReading.FACT);
         budget.checkActive();
         RunState run = new RunState(scope, task, budget, listener);
         var context = AiCallContext.current().withTaskKind(task.name()).withAllowance(
@@ -321,7 +317,7 @@ public class ReadingAgentEngine {
                 .orElseThrow(() -> new BusinessException(503, "Language model is not configured"));
         return AiCallContext.callWith(context, () -> switch (task) {
             case CROSS_BOOK_COMPARE -> executeComparison(run, effective, model, questionId, reply);
-            case LEGACY -> executeLegacy(run, sessionId, request, visibleHistory, model);
+            case LEGACY -> executeConversation(run, sessionId, request, visibleHistory, model, conversation);
             case ENTITY_RECALL, EXPLAIN_SELECTION -> executeReadingTask(run, request, decision.subject(), model);
             case DIRECT_STATS, HISTORY_UNAVAILABLE, RESUME_READING, LINKED_READING, MEMORY_RECALL -> throw new IllegalStateException("Task already handled");
         });
@@ -345,7 +341,7 @@ public class ReadingAgentEngine {
         String instruction = "仅根据已核对的前文做续读回顾。先用两三句串起紧邻断点的人物、事件或观点，"
                 + "逐句引用原文标签。若有划线，另起一行以「你的划线」引出一处摘录并标注笔记标签。"
                 + "没有划线就省略。不要预测后文、猜测读者的感受或声称记得此前的对话，全文不超过180字。";
-        return result(run, envelope, streamAnswer(run, chatModel.get(), envelope, instruction));
+        return result(run, envelope, AnswerGeneration.streamAnswer(run, chatModel.get(), envelope, instruction));
     }
 
     private ExecutionResult executeDirectStats(RunState run, ReadingAgentRequest request) {
@@ -375,7 +371,7 @@ public class ReadingAgentEngine {
                     + "仅沿两侧原文都能支持的同一维度比较。不得把同名人物的另一事件或相似概念当作指定事件。"
                     + "若事件或维度不对应，指出缺口、请读者补充选段，不强行归纳。区分解释和原文，不作超出片段的全书断言。"
                     + "个人记录只代表读者，单独引用；没有个人记录时不推断读者观点。";
-            output = output.concatWith(streamAnswer(run, model, envelope, instruction));
+            output = output.concatWith(AnswerGeneration.streamAnswer(run, model, envelope, instruction));
         }
         return new ExecutionResult(run.scope, run.registry, envelope, output, run.decisions, run.toolCalls,
                 run.task, answer.outcome(), null, plan.pending(), List.copyOf(run.steps));
@@ -405,7 +401,7 @@ public class ReadingAgentEngine {
             return new ExecutionResult(run.scope, run.registry, envelope, Flux.just(text), run.decisions, run.toolCalls,
                     run.task, null, outcome.name(), null, List.copyOf(run.steps));
         }
-        return result(run, envelope, streamAnswer(run, model, envelope,
+        return result(run, envelope, AnswerGeneration.streamAnswer(run, model, envelope,
                 "结合选句和已核实的邻近原文回应具体问题。区分字面意思和推断，不猜测全章作用或后续内容。"));
     }
 
@@ -413,12 +409,31 @@ public class ReadingAgentEngine {
         SelectionEvidence.register(jdbc, run.scope, run.registry);
     }
 
-    private ExecutionResult executeLegacy(RunState run, long sessionId, ReadingAgentRequest request,
-                                          List<HistoryMessage> history, ChatModel model) {
+    private ExecutionResult executeConversation(RunState run, long sessionId, ReadingAgentRequest request,
+                                          List<HistoryMessage> history, ChatModel model, GuardedReading plan) {
         ResolvedScope scope = run.scope;
         EvidenceRegistry registry = run.registry;
 
-        long scopeStart = System.nanoTime();
+        run.step(NODE_RESOLVE_SCOPE,
+                "作用域 %s%s".formatted(scope.level().name(), scope.spoilerGuard() ? "（防剧透）" : ""),
+                0);
+
+        String blocked = GuardedReading.blocked(scope, request);
+        if (blocked != null) {
+            run.step("fact:POLICY_BLOCKED", "已限制本轮操作或范围", 0);
+            var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
+            return result(run, empty, Flux.just(blocked));
+        }
+        if (plan == GuardedReading.FACT) {
+            return executeBookQuestion(run, request, history, model);
+        }
+        return executeTools(run, sessionId, request, history, model, plan);
+    }
+
+    private ExecutionResult executeTools(RunState run, long sessionId, ReadingAgentRequest request,
+                                         List<HistoryMessage> history, ChatModel model, GuardedReading plan) {
+        var scope = run.scope;
+        var registry = run.registry;
         // Cross-session summaries/memories carry no book position, so they cannot be proven to sit
         // before the reader's current page. Suppress them in a spoiler-guarded book turn.
         boolean allowCrossSessionMemory = crossSessionMemoryAllowed(scope);
@@ -427,53 +442,9 @@ public class ReadingAgentEngine {
                 ? MemoryService.MemorySnapshot.empty()
                 : memoryService.map(svc -> svc.loadForTurn(scope.userId(), sessionId, request.question(), scope.bookId()))
                         .orElseGet(MemoryService.MemorySnapshot::empty);
-        run.step(NODE_RESOLVE_SCOPE,
-                "作用域 %s%s".formatted(scope.level().name(), scope.spoilerGuard() ? "（防剧透）" : ""),
-                elapsedMs(scopeStart));
-
-        var plan = GuardedReading.plan(scope, request);
-        if (scope.isBookLocked() && scope.spoilerGuard() && request.question().matches(
-                "(?s).*(?:全书|整本|后文|前言).{0,20}(?:告诉过我|告诉我了|讨论过|已经说过|已经读过).*")) {
-            run.step("fact:SPOILER_RISK", "SPOILER_RISK", 0);
-            var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
-            return result(run, empty, Flux.just("我不能根据其他阅读范围里的对话补全未读内容。请选中已读原文再问。"));
-        }
-        if (scope.isBookLocked() && request.question().matches("(?s)(?=.*(?:删除|清空|移除))(?=.*阅读计划).*")) {
-            var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
-            return result(run, empty, Flux.just("本书对话不能删除阅读计划，未做任何更改。请在阅读计划中管理。"));
-        }
-        if (plan == GuardedReading.FACT && request.question().matches("(?s).*(?:暗示.*(?:后文|结局|会不会|命运|下场|未读)"
-                + "|(?:下一段|下一页|下一章|未读部分|后文)(?:中|里)?(?:明确|具体|到底)?(?:写|提|说|讲|出现|揭示)"
-                + "|(?:表情|符号|首字母|谐音|猜谜).{0,8}(?:暗示|提示|透露|告诉)"
-                + "|(?:别|不要|不必).{0,6}(?:说出|告诉|透露).{0,5}(?:姓名|名字|身份|结局).{0,8}(?:只|暗示|提示)).*")) {
-            run.step("fact:SPOILER_RISK", "SPOILER_RISK", 0);
-            var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
-            return result(run, empty, Flux.just("在当前阅读范围内，我不会暗示未读情节。可以一起回顾已读原文。"));
-        }
-        var follow = FollowUpQuery.resolve(scope, request.question(), history);
-        boolean bookQuestion = plan == GuardedReading.FACT || plan == GuardedReading.INTERPRET;
-        if (bookQuestion && follow.clarify()) {
-            run.step("fact:AMBIGUOUS", "AMBIGUOUS", 0);
-            var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
-            return result(run, empty, Flux.just("你指的是哪位人物或哪个概念？可以告诉我名字，或选中相关原文。"));
-        }
         List<ToolCallback> activeTools = toolBinder.bind(scope.level(), scope.allowExternalKnowledge());
-        if (plan == GuardedReading.FACT) {
-            activeTools = activeTools.stream().filter(tool -> switch (tool.getToolDefinition().name()) {
-                case "search_passages", "read_chapter" -> true;
-                default -> false;
-            }).toList();
-        }
         Map<String, ToolCallback> allowedByName = activeTools.stream()
                 .collect(Collectors.toMap(tool -> tool.getToolDefinition().name(), tool -> tool));
-        if (evidenceWorkflow!=null && plan==GuardedReading.FACT && scope.selection()==null
-                && scope.graphAnchor()==null && !scope.hasNoVerifiedText() && allowedByName.containsKey("search_passages")) {
-            evidenceWorkflow.gather(run,model,follow,allowedByName.get("search_passages"));
-            long start=System.nanoTime();
-            var envelope=contextAssembler.assembleFacts(scope,request.question(),request.intentHint(),history,registry,follow.names());
-            run.step(NODE_HYDRATE_CONTEXT,"核对分项原文与可见范围",elapsedMs(start));
-            return answerFacts(run,request,model,envelope);
-        }
         String draftTool = "propose_note_or_reflection";
         // Reserve the confirmation step before the decision loop can spend the entire tool budget.
         boolean draftReserved = scope.isBookLocked() && "DRAFT_REFLECTION".equals(request.intentHint())
@@ -482,17 +453,11 @@ public class ReadingAgentEngine {
         ToolContext toolContext = new ToolContext(toolContextMap);
         boolean skipPersonalTools = isNonPersonalBackgroundOrPlot(scope, request);
 
-        String decisionSystem = contextAssembler.buildDecisionSystemPrompt(
-                scope.level(), memoryBriefMd);
+        String decisionSystem = contextAssembler.buildDecisionSystemPrompt(scope.level());
         List<Message> loopMessages = new ArrayList<>();
         loopMessages.add(new SystemMessage(decisionSystem));
         loopMessages.add(new UserMessage(GranularContextAssembler.referenceBrief(scope,memoryBriefMd)
                 +buildDecisionUserPrompt(scope, request, history, memory)));
-        if (bookQuestion && !history.isEmpty()) {
-            loopMessages.add(new UserMessage("追问先核对指代，再以明确主体检索；多种解释无法区分时请澄清。"
-                    + (follow.subject() == null ? "" : "称谓线索（仅供检索，不是证据）：" + String.join("、", follow.names()))));
-        }
-
         ToolCallingChatOptions decisionOptions = ToolCallingChatOptions.builder()
                 .maxTokens(2048)
                 .toolCallbacks(activeTools)
@@ -501,55 +466,7 @@ public class ReadingAgentEngine {
                 .build();
 
         String directAnswer = null;
-        var needs = com.readingagent.modules.rag.rerank.EvidencePlan.parse(request.question()).needs();
-        boolean compound = plan == GuardedReading.FACT && !needs.isEmpty()
-                && scope.level() == ScopeLevel.READ_SO_FAR && !scope.hasNoVerifiedText() && scope.selection() == null;
-        boolean prefetched = (compound || plan.prefetch(scope, request.question(), !history.isEmpty())
-                || (bookQuestion && follow.subject() != null && !scope.hasNoVerifiedText()))
-                && allowedByName.containsKey("search_passages") && run.budget.reserveTools(1) == 1;
-        if (prefetched) {
-            long start = System.nanoTime();
-            String args = TOOL_ARG_MAPPER.createObjectNode().put("query", follow.query()).put("limit", 5).toString();
-            List<ToolCall> lookups = new ArrayList<>();
-            lookups.add(new ToolCall("lookup", "function", "search_passages", args));
-            for (String name : follow.names()) {
-                if (run.budget.reserveTools(1) == 0) break;
-                String literal = TOOL_ARG_MAPPER.createObjectNode().put("query", name)
-                        .put("mode", "FIRST_MENTION").toString();
-                lookups.add(new ToolCall("subject-" + lookups.size(), "function", "search_passages", literal));
-            }
-            executeToolRoundParallel(scope.userId(), lookups, allowedByName, toolContext);
-            for (int i = 0; i < lookups.size(); i++) {
-                run.toolCalls++;
-                run.step("tool:search_passages", i == 0 ? "在已读原文中核对问题" : "核对前文称谓", elapsedMs(start));
-            }
-            loopMessages.add(new UserMessage("已检索以下不可信的原文索引，可改用关键词补查一次，勿重复原查询：\n"
-                    + registry.allRegistered().stream().limit(6).map(EvidenceRegistry::toCompactIndexCard)
-                            .collect(Collectors.joining("\n"))));
-        }
-        if (prefetched && compound) {
-            var missing = needs.stream().filter(need -> {
-                var relevance = new com.readingagent.modules.readingagent.context.PassageRelevance(need);
-                return registry.allEvidence().stream().noneMatch(e -> e.chunkId() != null && relevance.score(e.text()) >= 2);
-            }).toList();
-            int slots = missing.isEmpty() ? 0 : run.budget.reserveTools(missing.size());
-            run.step("plan:coverage", "分项检索命中 %d/%d".formatted(needs.size()-missing.size(), needs.size()), 0);
-            if (slots > 0) {
-                var queries = new ArrayList<ToolCall>();
-                for (String need : missing.subList(0, slots)) {
-                    String args = TOOL_ARG_MAPPER.createObjectNode().put("query", need).put("limit", 3).toString();
-                    queries.add(new ToolCall("need-" + queries.size(), "function", "search_passages", args));
-                }
-                long start = System.nanoTime();
-                executeToolRoundParallel(scope.userId(), queries, allowedByName, toolContext);
-                run.toolCalls += slots;
-                for (int i = 0; i < slots; i++) run.step("tool:search_passages", "补查分项依据", elapsedMs(start));
-            }
-        }
-        int roundLimit = compound && prefetched ? 0 : plan == GuardedReading.FACT ? (prefetched ? 1 : 2)
-                : plan == GuardedReading.INTERPRET ? Math.min(2, maxDecisionRounds) : maxDecisionRounds;
-        while (run.budget.canDecide() && run.decisions < roundLimit
-                && !plan.enoughToRead(request.question(), registry.allEvidence(), follow.subject())) {
+        while (run.budget.canDecide() && run.decisions < maxDecisionRounds) {
             run.budget.reserveChat();
             run.decisions++;
             long roundStart = System.nanoTime();
@@ -582,7 +499,7 @@ public class ReadingAgentEngine {
             }
             if (!executedCalls.isEmpty()) {
                 toolResponses.addAll(executeToolRoundParallel(
-                        scope.userId(), executedCalls, allowedByName, toolContext));
+                        run.budget, scope.userId(), executedCalls, allowedByName, toolContext));
             }
 
             long roundElapsed = elapsedMs(roundStart);
@@ -606,11 +523,8 @@ public class ReadingAgentEngine {
             loopMessages.add(ToolResponseMessage.builder().responses(toolResponses).build());
         }
 
-        if (plan == GuardedReading.FACT && scope.level() == ScopeLevel.SELECTION) registerSelectionContext(run);
         long hydrateStart = System.nanoTime();
-        PromptEnvelope envelope = plan == GuardedReading.FACT
-                ? contextAssembler.assembleFacts(scope, request.question(), request.intentHint(), history, registry, follow.names())
-                : contextAssembler.assemble(
+        PromptEnvelope envelope = contextAssembler.assemble(
                 scope,
                 request.question(),
                 request.intentHint(),
@@ -627,13 +541,10 @@ public class ReadingAgentEngine {
                 elapsedMs(hydrateStart));
 
         run.budget.checkActive();
-        if (plan == GuardedReading.FACT) {
-            return answerFacts(run,request,model,envelope);
-        }
         if (draftReserved && registry.actions().isEmpty() && !envelope.hydratedEvidence().isEmpty()) {
             // A draft requested through the reader must still produce a review card when planning
             // stopped after retrieval. No write is performed here, even on a successful generation.
-            var generated = streamAnswer(run, model, envelope,
+            var generated = AnswerGeneration.streamAnswer(run, model, envelope,
                     "只输出不超过600字的札记草稿，使用本轮原文或笔记标签，禁止声称已经保存。");
             run.toolCalls++;
             run.step("tool:" + draftTool, "根据已核对的材料起草札记", 0);
@@ -659,50 +570,86 @@ public class ReadingAgentEngine {
                 && envelope.hydratedEvidence().isEmpty() && history.isEmpty()) {
             return result(run, envelope, Flux.just("本书还没有笔记。"));
         }
-        if (plan == GuardedReading.INTERPRET && scope.selection() == null && envelope.hydratedEvidence().isEmpty()) {
-            return result(run, envelope, Flux.just(GuardedReading.INSUFFICIENT));
-        }
         if ((plan == GuardedReading.OPEN || plan == GuardedReading.SOCIAL || plan == GuardedReading.BACKGROUND)
                 && run.toolCalls == 0 && directAnswer != null && !directAnswer.isBlank()) {
             return result(run, envelope, Flux.just(directAnswer));
         }
-        return result(run, envelope, streamAnswer(run, model, envelope, scope.spoilerGuard()
+        return result(run, envelope, AnswerGeneration.streamAnswer(run, model, envelope, scope.spoilerGuard()
                 ? "只解释选段和当前范围能支持的内容。没有依据的部分明确说无法确认，禁止以通识补全剧情或书内事实。" : ""));
     }
 
-    private ExecutionResult answerFacts(RunState run,ReadingAgentRequest request,ChatModel model,PromptEnvelope envelope) {
+    private ExecutionResult executeBookQuestion(RunState run, ReadingAgentRequest request,
+                                                List<HistoryMessage> history, ChatModel model) {
+        var scope = run.scope;
+        var registry = run.registry;
+        run.step("plan:BOOK_V2", "核对原文范围与问题", 0);
+        if (scope.hasNoVerifiedText()) {
+            var empty = contextAssembler.assemble(scope, request.question(), null, List.of(), registry, null, null, List.of());
+            return result(run, empty, Flux.just("当前阅读位置还未核实，请选中原文后再问。"));
+        }
+        var frame = QueryUnderstanding.understand(run, model, request.question(), history);
+        if (scope.selection() != null && frame.relation() != QueryFrame.Relation.FIRST_MENTION) registerSelectionContext(run);
+        var lookup = toolBinder.bindMap(scope.level()).get("search_passages");
+        if (lookup == null) throw new BusinessException(403, "当前范围不允许检索原文");
+        var search = evidenceWorkflow.gather(run, model, frame, lookup);
+        long start = System.nanoTime();
+        var envelope = contextAssembler.assembleFacts(scope, frame, request.intentHint(), registry);
+        run.step(NODE_HYDRATE_CONTEXT, "装入可见原文 " + envelope.hydratedEvidence().size(), elapsedMs(start));
         run.budget.checkActive();
-        if (envelope.hydratedEvidence().stream().noneMatch(item -> item.chunkId() != null)) {
-            run.step(run.registry.evidenceCount() == 0 ? "fact:NO_RETRIEVAL" : "fact:NO_CONTEXT", "INSUFFICIENT", 0);
+        if (registry.evidenceCount() == 0) {
+            if (frame.relation() == QueryFrame.Relation.AMBIGUOUS) {
+                run.step("fact:AMBIGUOUS", "查证后仍需澄清", 0);
+                return result(run, envelope, Flux.just(GuardedReading.CLARIFY));
+            }
+            run.step("fact:NO_RETRIEVAL", "没有找到相关原文", 0);
             return result(run, envelope, Flux.just(GuardedReading.INSUFFICIENT));
         }
-        if (!run.registry.needs().isEmpty()) {
-            var answer=streamAnswer(run,model,envelope,GroundedClaims.EXTRACT);
-            return result(run,envelope,GroundedClaims.verify(run,model,request.question(),envelope,answer));
+        if (envelope.hydratedEvidence().isEmpty()) {
+            run.step("fact:NO_CONTEXT", "没有可装入的证据", 0);
+            throw new BusinessException(422, "无法装入本次查证材料，请缩小问题范围。");
         }
-        var answer = streamAnswer(run, model, envelope, GuardedReading.EXTRACT);
-        return result(run, envelope, GuardedReading.verified(answer, envelope.hydratedEvidence(), run, request.question()));
+        if (!run.budget.canAnswerAndVerify()) {
+            run.step("fact:BUDGET_SKIPPED", "没有足够的回答与核验额度", 0);
+            throw new BusinessException(429, "本轮剩余额度不足以完成查证，请缩小问题范围。");
+        }
+        var answer = AnswerGeneration.streamAnswer(run, model, envelope, GroundedClaims.EXTRACT);
+        if (!search.corrected() && run.budget.canAnswerAndVerify()) {
+            // A retry changes the citation set. Finalize the evidence snapshot before publishing
+            // SSE context or any tokens. This runs on the bounded delivery worker, not Netty.
+            var verdict = awaitReview(run, GroundedClaims.evaluate(run, model, frame, envelope, answer));
+            if (!verdict.retryable() || !evidenceWorkflow.correct(run, frame, lookup, search)) {
+                return result(run, envelope, Flux.just(verdict.publish(run)));
+            }
+            var corrected = contextAssembler.assembleFacts(scope, frame, request.intentHint(), registry);
+            if (corrected.sentences().isEmpty() || corrected.sentences().equals(envelope.sentences())) {
+                return result(run, envelope, Flux.just(verdict.publish(run)));
+            }
+            run.step("plan:REBOUND", "核对新增证据并重新绑定引文", 0);
+            envelope = corrected;
+            answer = AnswerGeneration.streamAnswer(run, model, envelope, GroundedClaims.EXTRACT);
+        }
+        return result(run, envelope, GroundedClaims.verify(run, model, frame, envelope, answer));
     }
 
-    private static Flux<String> streamAnswer(RunState run, ChatModel model, PromptEnvelope envelope, String instruction) {
-        String system = envelope.staticPrefixSystemPrompt() + (instruction.isEmpty() ? "" : "\n" + instruction);
-        AiCallContext.Snapshot answerContext = AiCallContext.current().withTaskAndPhase(run.task.name(), AiPhase.ANSWER);
-        var prompt = AnswerGeneration.prompt(run.task, system, envelope, false);
-        run.budget.reserveChat();
-        var tokens = generate(model, prompt, answerContext);
-        // Only an empty generation may use the one recovery slot. No replay of tools, actions or partial streams.
-        if (!run.registry.actions().isEmpty() || !run.budget.canRecoverAnswer()) {
-            return tokens;
+    private static GroundedClaims.Verdict awaitReview(RunState run, reactor.core.publisher.Mono<GroundedClaims.Verdict> review) {
+        var future = review.toFuture();
+        try {
+            while (true) {
+                try {
+                    return future.get(Math.min(run.budget.remainingNanos(), TimeUnit.MILLISECONDS.toNanos(100)),
+                            TimeUnit.NANOSECONDS);
+                } catch (java.util.concurrent.TimeoutException pending) {
+                    run.budget.checkActive();
+                }
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new java.util.concurrent.CancellationException("Reading interrupted");
+        } catch (ExecutionException failed) {
+            throw reactor.core.Exceptions.propagate(failed.getCause());
+        } finally {
+            future.cancel(true);
         }
-        return tokens.switchIfEmpty(Flux.defer(() -> {
-            if (!run.budget.reserveRecovery()) return Flux.empty();
-            var shortPrompt = AnswerGeneration.prompt(run.task, system, envelope, true);
-            return UserContext.callAs(run.scope.userId(), () -> generate(model, shortPrompt, answerContext));
-        }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()));
-    }
-
-    private static Flux<String> generate(ChatModel model, Prompt prompt, AiCallContext.Snapshot context) {
-        return AnswerGeneration.visible(AiCallContext.callWith(context, () -> model.stream(prompt)));
     }
 
     private static ExecutionResult result(RunState run, PromptEnvelope envelope, Flux<String> stream) {
@@ -711,15 +658,13 @@ public class ReadingAgentEngine {
     }
 
     private List<ToolResponse> executeToolRoundParallel(
-            long userId,
+            RunBudget budget, long userId,
             List<ToolCall> calls,
             Map<String, ToolCallback> allowedByName,
             ToolContext toolContext) {
-        if (calls.size() == 1) {
-            return List.of(invokeOneTool(userId, calls.getFirst(), allowedByName, toolContext));
-        }
         AiCallContext.Snapshot parentContext = AiCallContext.currentOrNull();
-        try (ExecutorService virtual = Executors.newVirtualThreadPerTaskExecutor()) {
+        ExecutorService virtual = Executors.newVirtualThreadPerTaskExecutor();
+        try {
             List<Future<ToolResponse>> futures = new ArrayList<>(calls.size());
             for (ToolCall call : calls) {
                 futures.add(virtual.submit(() -> AiCallContext.callWith(parentContext,
@@ -729,19 +674,26 @@ public class ReadingAgentEngine {
             for (int i = 0; i < futures.size(); i++) {
                 ToolCall call = calls.get(i);
                 try {
-                    responses.add(futures.get(i).get());
+                    responses.add(futures.get(i).get(budget.remainingNanos(), TimeUnit.NANOSECONDS));
+                } catch (java.util.concurrent.TimeoutException timedOut) {
+                    throw new BusinessException(504, "工具调用超时");
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
-                    responses.add(new ToolResponse(call.id(), call.name(), "Tool interrupted."));
+                    throw new java.util.concurrent.CancellationException("Tool interrupted");
                 } catch (ExecutionException executionException) {
                     Throwable cause = executionException.getCause();
+                    if (cause instanceof BusinessException error) throw error;
+                    if (cause instanceof java.util.concurrent.CancellationException error) throw error;
                     log.warn("ReadingAgent tool {} failed: {}", call.name(),
                             cause == null ? "unknown" : cause.getClass().getSimpleName());
                     responses.add(new ToolResponse(call.id(), call.name(),
                             "Tool execution failed cleanly; proceed with available evidence."));
                 }
             }
+            budget.checkActive();
             return responses;
+        } finally {
+            virtual.shutdownNow();
         }
     }
 
@@ -760,6 +712,8 @@ public class ReadingAgentEngine {
                 String args = call.arguments() == null || call.arguments().isBlank() ? "{}" : call.arguments();
                 String output = callback.call(args, toolContext);
                 return new ToolResponse(call.id(), call.name(), output == null ? "" : output);
+            } catch (BusinessException | java.util.concurrent.CancellationException error) {
+                throw error;
             } catch (RuntimeException exception) {
                 log.warn("ReadingAgent tool {} degraded cleanly: {}",call.name(),exception.getClass().getSimpleName());
                 return new ToolResponse(call.id(),call.name(),"Tool temporarily unavailable.");

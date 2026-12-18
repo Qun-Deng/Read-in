@@ -69,15 +69,9 @@ public class ReadingAgentController {
             throw new BusinessException(401, "Unauthorized");
         }
         ZoneId resolvedZone = resolveZone(tz);
-        AiRateLimiter.StreamPermit permit = rateLimiter
+        return streamService.start(userId, request, resolvedZone, () -> rateLimiter
                 .map(limiter -> limiter.acquireStream(userId))
-                .orElseGet(AiRateLimiter.StreamPermit::noop);
-        try {
-            return streamService.start(userId, request, resolvedZone, permit::close);
-        } catch (RuntimeException exception) {
-            permit.close();
-            throw exception;
-        }
+                .orElseGet(AiRateLimiter.StreamPermit::noop));
     }
 
     @PostMapping("/links/{sessionId}/close")

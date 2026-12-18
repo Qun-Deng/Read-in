@@ -108,12 +108,15 @@ final class AgentReplay {
         var payload = request(s, books);
         if (s.history != null) {
             // A real preceding turn, not a string injected directly into the prompt.
-            var lookup = new ToolCall("prior", "function", "search_passages",
-                    "{\"query\":\"暗号\",\"mode\":\"FIRST_MENTION\"}");
-            doAnswer(inv -> s.previousLevel.defaultSpoilerGuard()
-                    ? new ChatResponse(List.of(new Generation(AssistantMessage.builder().content("")
-                            .toolCalls(List.of(lookup)).build()))) : text(s.history)).when(model).call(any(Prompt.class));
-            doAnswer(inv -> Flux.just(text(s.history + " [C1]"))).when(model).stream(any(Prompt.class));
+            doAnswer(inv -> {
+                if (s.previousLevel == ScopeLevel.WHOLE_BOOK) return text(s.history);
+                String input = inv.<Prompt>getArgument(0).getUserMessage().getText();
+                if (input.contains("\"checks\"")) return text(checks(1));
+                String key = s.history.substring(0, s.history.indexOf("是"));
+                return text(plan("前文的暗号是？", List.of(key)));
+            }).when(model).call(any(Prompt.class));
+            doAnswer(inv -> Flux.just(text(claims(inv.getArgument(0), List.of(s.history)))))
+                    .when(model).stream(any(Prompt.class));
             String previous = exchange.send(Map.of("question", "前文的暗号是？", "requestId", UUID.randomUUID(),
                     "scope", Map.of("bookId", books.get("A"), "level", s.previousLevel, "spineIndex", 3)));
             assertThat(event(previous, "done").required("content").asText()).contains(s.history);
@@ -165,11 +168,14 @@ final class AgentReplay {
         }
         assertThat(script.calls).isLessThanOrEqualTo(3);
         assertThat(script.streams).isLessThanOrEqualTo(1);
-        assertThat(context.required("decisionRounds").asInt()).isEqualTo(script.calls);
+        assertThat(context.required("decisionRounds").asInt()).isEqualTo(script.calls - script.reviews);
         int tools = context.required("toolCalls").asInt();
         int originalTools = s.rounds.stream().mapToInt(List::size).sum();
         int expectedTools = entity && "EMPTY".equals(s.entityOutcome) ? 2 : originalTools;
-        assertThat(tools).isEqualTo(comparison ? (s.comparison.quotes.containsKey("A_NOTE") ? 4 : 2) : expectedTools);
+        if (script.bookPlan) {
+            assertThat(tools).isBetween(1, 6);
+            assertThat(script.reviews).isEqualTo(s.sources.isEmpty() ? 0 : 1);
+        } else assertThat(tools).isEqualTo(comparison ? (s.comparison.quotes.containsKey("A_NOTE") ? 4 : 2) : expectedTools);
         if (s.selection != null && script.calls + script.streams > 0) {
             assertThat(script.prompts.toString()).contains(s.selection);
         }
@@ -210,6 +216,8 @@ final class AgentReplay {
         final AtomicLong firstText = new AtomicLong();
         int calls;
         int streams;
+        boolean bookPlan;
+        int reviews;
 
         Script(Scenario scenario) {
             this.scenario = scenario;
@@ -218,6 +226,21 @@ final class AgentReplay {
         ChatResponse decide(Prompt prompt) throws Exception {
             prompts.append(prompt.getInstructions());
             int round = calls++;
+            String question = prompt.getUserMessage().getText();
+            if (question.startsWith("{")) {
+                var input = json.readTree(question);
+                if (input.has("checks")) {
+                    reviews++;
+                    return text(checks(input.required("checks").size()));
+                }
+                if (input.has("groups")) return text("{\"missing\":[]}");
+                if (input.has("history") && input.has("question")) {
+                    bookPlan = true;
+                    var queries = scenario.rounds.stream().flatMap(List::stream)
+                            .map(Call::query).filter(java.util.Objects::nonNull).distinct().toList();
+                    return text(plan(scenario.question, queries.isEmpty() ? List.of(scenario.question) : queries));
+                }
+            }
             if (GUIDED && scenario.comparison != null) {
                 List<Map<String, String>> support = new ArrayList<>();
                 for (var batch : json.readTree(prompt.getUserMessage().getText()).required("batches")) {
@@ -266,18 +289,48 @@ final class AgentReplay {
                     .content("").toolCalls(callsForRound).build())));
         }
 
-        Flux<ChatResponse> stream(Prompt prompt) {
+        Flux<ChatResponse> stream(Prompt prompt) throws Exception {
             prompts.append(prompt.getInstructions());
             streams++;
             // Split a citation across model chunks to exercise the incremental filter.
             String answer = GUIDED && scenario.comparison != null && scenario.comparison.answer != null
                     ? scenario.comparison.answer : scenario.answer;
+            if (bookPlan) answer = claims(prompt, scenario.sources);
             int split = answer.lastIndexOf('[') + 1;
             return Flux.just(answer.substring(0, split), answer.substring(split))
                     .filter(part -> !part.isEmpty())
                     .doOnNext(part -> firstText.compareAndSet(0, System.nanoTime()))
                     .map(AgentReplay::text);
         }
+    }
+
+    private String plan(String question, List<String> searches) throws Exception {
+        return json.writeValueAsString(Map.of("standalone", question, "subjects", List.of(), "anchor", "",
+                "relation", "FIRST_MENTION", "needs", searches.stream()
+                        .map(q -> Map.of("aspect", q, "query", q)).toList()));
+    }
+
+    // Only the simulated provider is scripted. Derive IDs from the actual scoped sentence table.
+    private String claims(Prompt prompt, List<String> sources) throws Exception {
+        String input = prompt.getUserMessage().getText();
+        int from = input.indexOf('>', input.indexOf("<sentences ")) + 1;
+        var table = json.readTree(input.substring(from, input.indexOf("</sentences>", from)));
+        var claims = json.createArrayNode();
+        for (String quote : sources) {
+            String id = table.properties().stream().filter(e -> e.getValue().asText().contains(quote))
+                    .map(Map.Entry::getKey).findFirst().orElseThrow(() -> new AssertionError("Source not in prompt"));
+            int number = claims.size() + 1;
+            claims.addObject().put("need", number).put("kind", "FACT").put("text", quote).putArray("ids").add(id);
+        }
+        return json.writeValueAsString(Map.of("status", sources.isEmpty() ? "INSUFFICIENT" : "SUPPORTED",
+                "claims", claims));
+    }
+
+    private String checks(int count) throws Exception {
+        var checks = json.createArrayNode();
+        for (int i = 1; i <= count; i++) checks.addObject().put("index", i)
+                .put("safe", true).put("grounded", true).put("relevant", true).put("complete", true);
+        return json.writeValueAsString(Map.of("checks", checks));
     }
 
     private static ChatResponse text(String content) {

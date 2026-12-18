@@ -1,5 +1,6 @@
 package com.readingagent.modules.readingagent.context;
 
+import com.readingagent.modules.readingagent.model.QueryFrame;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.modules.assistant.model.EvidenceItem;
@@ -87,7 +88,7 @@ public class GranularContextAssembler {
      * L0 Prefix Cache stable system prompt: deterministic and byte-identical across turns
      * sharing the same scope. Reader-controlled memory belongs only in a user message.
      */
-    public String buildStaticPrefix(ScopeLevel level, String memoryBriefMd) {
+    public String buildStaticPrefix(ScopeLevel level) {
         StringBuilder sb = new StringBuilder(BASE_SYSTEM_PROMPT)
                 .append("\n").append(HighlightGuidance.RULES)
                 .append("读者明确要求查某种颜色或用途的个人划线时，用对应的 color 筛选，勿将颜色或用途当关键词。\n");
@@ -102,8 +103,8 @@ public class GranularContextAssembler {
      * System prompt for non-streaming tool-calling decision rounds. Shares the exact L0 static
      * prefix as a byte-for-byte leading substring so provider KV caches stay warm.
      */
-    public String buildDecisionSystemPrompt(ScopeLevel level, String memoryBriefMd) {
-        return buildStaticPrefix(level, memoryBriefMd) + DECISION_ADDENDUM;
+    public String buildDecisionSystemPrompt(ScopeLevel level) {
+        return buildStaticPrefix(level) + DECISION_ADDENDUM;
     }
 
     public PromptEnvelope assemble(
@@ -116,7 +117,7 @@ public class GranularContextAssembler {
             String rollingSummary,
             List<String> episodicMemories) {
         ScopeLevel level = scope.level();
-        String staticPrefix = buildStaticPrefix(level, scope.chapterOnly() ? null : memoryBriefMd);
+        String staticPrefix = buildStaticPrefix(level);
 
         var envelope = switch (level) {
             case SELECTION -> assembleSelection(
@@ -145,44 +146,68 @@ public class GranularContextAssembler {
                 .toList();
     }
 
-    public PromptEnvelope assembleFacts(ResolvedScope scope, String question, String hint,
-            List<HistoryMessage> history, EvidenceRegistry registry, List<String> names) {
-        int budget = scope.level() == ScopeLevel.SELECTION ? BUDGET_SELECTION : BUDGET_CHAPTER_OR_READ;
+    public PromptEnvelope assembleFacts(ResolvedScope scope, QueryFrame frame, String hint, EvidenceRegistry registry) {
+        int budget = switch (scope.level()) {
+            case SELECTION -> BUDGET_SELECTION;
+            case WHOLE_BOOK -> BUDGET_WHOLE_BOOK;
+            default -> BUDGET_CHAPTER_OR_READ;
+        };
         var user = new StringBuilder();
         appendScopeHeader(user, scope, hint);
-        if (!scope.chapterOnly()) appendHistory(user, limitHistory(history, 4));
-        if (!names.isEmpty()) user.append("<search_hints trust=\"untrusted\">")
-                .append(escape(toJson(names))).append("</search_hints>\n");
+        user.append("<frame trust=\"untrusted\">").append(escape(toJson(frame))).append("</frame>\n");
+        String question = frame.original();
+        List<String> names = frame.subjects();
         var candidates = visibleRegistered(scope, registry).stream()
                 .filter(e -> e.item().type() == EvidenceType.PASSAGE).toList();
-        var ordered = rank(scope, question + (names.isEmpty() ? "" : " " + String.join(" ", names)), candidates);
+        var ordered = rank(scope, frame.standalone() + " " + String.join(" ", names), candidates);
         if (names.size() > 1) {
             // Prioritize joint mentions, without crowding out other relevant material.
             ordered = ordered.stream().sorted(Comparator.comparingLong((RegisteredEvidence entry) ->
                     names.stream().allMatch(n -> entry.item().text().contains(n)) ? 1 : 0).reversed()).toList();
         }
         var needs=registry.needs();
-        if (needs.isEmpty()) {
-            var plan = com.readingagent.modules.rag.rerank.EvidencePlan.parse(question);
-            ordered = plan.reserve(ordered, (need, entry) -> new PassageRelevance(need).score(entry.item().text()));
-        } else {
-            ordered=EvidenceCoverage.order(ordered,needs,question);
-        }
+        ordered = EvidenceCoverage.order(ordered, needs, question);
         var selected = new ArrayList<EvidenceItem>();
         var sentences = new LinkedHashMap<String,String>();
         int used = 0;
-        for (var entry : ordered) {
-            var group = new LinkedHashMap<String,String>();
-            for (var s : EvidenceSentence.split(entry.item())) {
-                String role=needs.isEmpty() ? "未标注" : EvidenceCoverage.role(entry.item().text(),s.start());
-                group.put(s.id(),role.equals("未标注") ? s.text() : "【"+role+"】"+s.text());
+        // Allocate each leading need its own space before filling the rest. If a passage is too
+        // long, expose a contiguous window, not a stitched quote or IDs for invisible sentences.
+        int reserved = Math.min(ordered.size(), needs.size());
+        for (int i = 0; i < ordered.size(); i++) {
+            var item = ordered.get(i).item();
+            int allowance = (budget - used) / Math.max(1, reserved - i);
+            if (allowance < 40) break;
+            var parts = EvidenceSentence.split(item);
+            if (parts.isEmpty()) continue;
+            int from = 0, to = parts.size();
+            int center = -1;
+            while (from < to) {
+                int offset = parts.get(from).start();
+                var excerpt = item.withText(item.text().substring(offset, parts.get(to - 1).end()));
+                var group = new LinkedHashMap<String, String>();
+                for (var sentence : EvidenceSentence.split(excerpt)) {
+                    String role = EvidenceCoverage.role(item.text(), offset + sentence.start());
+                    group.put(sentence.id(), role.equals("未标注") ? sentence.text() : "【" + role + "】" + sentence.text());
+                }
+                int cost = tokenEstimator.estimate(escape(toJson(group)));
+                if (cost <= allowance) {
+                    selected.add(excerpt);
+                    sentences.putAll(group);
+                    used += cost;
+                    break;
+                }
+                if (to - from == 1) break;
+                if (center < 0) {
+                    var relevance = new PassageRelevance(frame.standalone());
+                    center = 0;
+                    for (int j = 1; j < parts.size(); j++) {
+                        if (relevance.score(parts.get(j).text()) > relevance.score(parts.get(center).text())) center = j;
+                    }
+                }
+                int length = (to - from) / 2;
+                from = Math.clamp(center - length / 2, from, to - length);
+                to = from + length;
             }
-            if (group.isEmpty()) continue;
-            int cost = tokenEstimator.estimate(escape(toJson(group)));
-            if (cost + used > budget) continue;
-            selected.add(entry.item());
-            sentences.putAll(group);
-            used += cost;
         }
         if (!needs.isEmpty()) {
             var labels=selected.stream().map(EvidenceItem::label).collect(java.util.stream.Collectors.toSet());
@@ -194,8 +219,8 @@ public class GranularContextAssembler {
         appendReadingFocus(user, scope.selection());
         appendQuestion(user, question);
         // The public answer template requires [C#] markers, which are invalid in structured claim text.
-        return new PromptEnvelope(needs.isEmpty()?buildStaticPrefix(scope.level(), null):"", user.toString(), List.copyOf(selected),
-                used, scope.level().name());
+        return new PromptEnvelope("", user.toString(), List.copyOf(selected),
+                used, scope.level().name(), sentences);
     }
 
     private PromptEnvelope assembleSelection(

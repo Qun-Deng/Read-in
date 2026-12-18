@@ -84,7 +84,6 @@ class Part7RunIT {
         p.add("retrieval.passage-bigrams",() -> enabled.contains("passage-bigrams"));
         p.add("retrieval.hybrid-bigrams",() -> enabled.contains("hybrid-bigrams"));
         p.add("retrieval.multi-stage",() -> enabled.contains("multi-stage"));
-        p.add("readingagent.evidence-plan",() -> enabled.contains("evidence-plan"));
         p.add("retrieval.independent-needs",() -> enabled.contains("independent-needs"));
         p.add("retrieval.parent-context",() -> enabled.contains("parent-context"));
         p.add("retrieval.multi-query",() -> enabled.contains("multi-query"));

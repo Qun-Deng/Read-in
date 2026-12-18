@@ -1,6 +1,7 @@
 package com.readingagent.modules.readingagent.engine;
 
 import com.readingagent.common.exception.BusinessException;
+import com.readingagent.modules.ai.gateway.AiCallContext;
 import com.readingagent.modules.readingagent.task.TaskRouter.Task;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
@@ -14,6 +15,10 @@ final class RunBudget {
     private boolean recovered;
 
     RunBudget(Task task, int decisions, int tools, BooleanSupplier cancelled, long deadline) {
+        this(task, decisions, tools, cancelled, deadline, false);
+    }
+
+    RunBudget(Task task, int decisions, int tools, BooleanSupplier cancelled, long deadline, boolean checkedAnswer) {
         this.cancelled = cancelled;
         this.deadline = deadline;
         remainingTools = switch (task) {
@@ -29,7 +34,9 @@ final class RunBudget {
             case EXPLAIN_SELECTION, RESUME_READING -> 1;
             case ENTITY_RECALL, LINKED_READING -> Math.min(2, decisions);
             case CROSS_BOOK_COMPARE -> Math.min(2, decisions) + 1;
-            case LEGACY -> decisions + 1;
+            // A checked turn needs both a draft and a review, not an unmetered recovery.
+            // The independent gateway allowance still caps actual attempts including failover.
+            case LEGACY -> decisions + (checkedAnswer ? 2 : 1);
         };
     }
 
@@ -46,17 +53,35 @@ final class RunBudget {
         return remainingChat > 1 && remainingTools > 0;
     }
 
+    // Understanding and optional correction may never spend the answer and assessment slots.
+    boolean canPlanReading() {
+        checkActive();
+        return remainingChat > 2 && remainingTools > 0 && available(3);
+    }
+
+    private boolean available(int calls) {
+        var allowance = AiCallContext.current().allowance();
+        return allowance == null || allowance.hasCalls(calls);
+    }
+
+    boolean canAnswerAndVerify() {
+        checkActive();
+        return remainingChat >= 2 && available(2);
+    }
+
     boolean hasChatSlot() {
         checkActive();
-        return remainingChat > 0;
+        return remainingChat > 0 && available(1);
     }
 
-    boolean canRecoverAnswer() {
-        return !recovered && remainingNanos() > 5_000_000_000L;
+    boolean canRecoverAnswer(boolean needsReview) {
+        int required = needsReview ? 2 : 1;
+        return !recovered && remainingChat >= required && available(required) && remainingNanos() > 5_000_000_000L;
     }
 
-    synchronized boolean reserveRecovery() {
-        if (!canRecoverAnswer()) return false;
+    synchronized boolean reserveRecovery(boolean needsReview) {
+        if (!canRecoverAnswer(needsReview)) return false;
+        reserveChat();
         recovered = true;
         return true;
     }

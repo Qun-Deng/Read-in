@@ -82,8 +82,10 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
             return Optional.empty();
         }
         for (int attempt = 1; attempt <= 2; attempt++) {
+            if (Thread.currentThread().isInterrupted()) return Optional.empty();
+            ClientHandle handle = null;
             try {
-                ClientHandle handle = getOrConnect(server);
+                handle = getOrConnect(server);
                 if (handle == null) {
                     return Optional.empty();
                 }
@@ -106,7 +108,7 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
             } catch (RuntimeException exception) {
                 log.warn("MCP server {} invocation failed (attempt {}): {}",
                         server.id(), attempt, exception.getClass().getSimpleName());
-                closeHandle(server);
+                if (handle != null) closeHandle(server, handle);
             }
         }
         return Optional.empty();
@@ -126,19 +128,7 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
             if (spec == null || !properties.isServerConfigured(server)) {
                 return null;
             }
-            String endpoint = resolveEndpoint(server, spec);
-            var transportBuilder = HttpClientStreamableHttpTransport
-                    .builder(spec.getBaseUrl().trim())
-                    .endpoint(endpoint)
-                    .customizeClient(builder->builder.followRedirects(HttpClient.Redirect.NEVER));
-            if (server==McpServerKey.TAVILY) {
-                transportBuilder.customizeRequest(request -> request.setHeader("Authorization","Bearer "+spec.getApiKey()));
-            }
-            var transport=transportBuilder.build();
-            McpSyncClient client = McpClient.sync(transport)
-                    .clientInfo(new McpSchema.Implementation("read-in-agent", "1.0.0"))
-                    .requestTimeout(Duration.ofMillis(properties.getRequestTimeoutMs()))
-                    .build();
+            McpSyncClient client = createClient(server, spec);
             try {
                 client.initialize();
                 McpSchema.ListToolsResult listed = client.listTools();
@@ -160,6 +150,20 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
                 throw exception;
             }
         }
+    }
+
+    McpSyncClient createClient(McpServerKey server, ExternalMcpProperties.ServerSpec spec) {
+        var transportBuilder = HttpClientStreamableHttpTransport
+                .builder(spec.getBaseUrl().trim())
+                .endpoint(resolveEndpoint(server, spec))
+                .customizeClient(builder -> builder.followRedirects(HttpClient.Redirect.NEVER));
+        if (server == McpServerKey.TAVILY) {
+            transportBuilder.customizeRequest(request -> request.setHeader("Authorization", "Bearer " + spec.getApiKey()));
+        }
+        return McpClient.sync(transportBuilder.build())
+                .clientInfo(new McpSchema.Implementation("read-in-agent", "1.0.0"))
+                .requestTimeout(Duration.ofMillis(properties.getRequestTimeoutMs()))
+                .build();
     }
 
     static String resolveEndpoint(McpServerKey server, ExternalMcpProperties.ServerSpec spec) {
@@ -205,13 +209,12 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
         return sb.toString().strip();
     }
 
-    private void closeHandle(McpServerKey server) {
+    private void closeHandle(McpServerKey server, ClientHandle failed) {
         synchronized (locks.get(server)) {
-            ClientHandle removed = handles.remove(server);
-            if (removed != null) {
-                closeQuietly(removed.client());
-            }
+            if (handles.get(server) != failed) return;
+            handles.remove(server);
         }
+        closeQuietly(failed.client());
     }
 
     private static void closeQuietly(McpSyncClient client) {
@@ -236,7 +239,8 @@ public class StreamableHttpMcpClientManager implements McpToolInvoker {
     @PreDestroy
     public void shutdown() {
         for (McpServerKey key : McpServerKey.values()) {
-            closeHandle(key);
+            ClientHandle handle = handles.get(key);
+            if (handle != null) closeHandle(key, handle);
         }
     }
 

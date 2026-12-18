@@ -65,7 +65,8 @@ public class ReadingRetrievalTools {
         }
         int boundedLimit = limit == null ? 5 : Math.max(1, Math.min(limit, 8));
         Long effectiveBookId = AgentToolContextKeys.enforceBookId(scope, bookId);
-        boolean firstMention = mode != null && "FIRST_MENTION".equalsIgnoreCase(mode.trim());
+        boolean around = scope.isBookLocked() && scope.spoilerGuard() && "EVENT_WINDOW".equals(mode);
+        boolean firstMention = around || "FIRST_MENTION".equalsIgnoreCase(mode == null ? "" : mode.strip());
         if (scope.hasNoVerifiedText()) return "No verified reading position. Ask for an excerpt.";
 
         return UserContext.callAs(scope.userId(), () -> {
@@ -77,6 +78,28 @@ public class ReadingRetrievalTools {
                         ? ragRetrieval.findFirstMentions(effectiveBookId, trimmed, scope.maxChunkIndex(), 2, 2)
                         : ragRetrieval.retrieve(effectiveBookId, trimmed, boundedLimit, scope.maxChunkIndex(),
                                 hit -> SpoilerBoundary.visiblePassage(scope, hit));
+                if (around) {
+                    // A change of subject often occurs in a neighbouring paragraph without the name.
+                    // Expand only from a visible literal hit. Never use a match in an unread suffix.
+                    var passages = new java.util.LinkedHashMap<Long, RetrievedChunk>();
+                    var seeds = chunks.stream().map(hit -> SpoilerBoundary.visiblePassage(scope, hit))
+                            .filter(java.util.Objects::nonNull).filter(hit -> hit.content().contains(trimmed))
+                            .limit(2).toList();
+                    for (var hit : seeds) {
+                        var anchor = hit.anchor();
+                        int start = Math.max(scope.chapterOnly() ? scope.chapterStart() : 0, anchor.chunkIndex() - 1);
+                        int end = Math.min(scope.maxChunkIndex(), anchor.chunkIndex() + 3);
+                        passages.putIfAbsent(hit.chunkId(), hit);
+                        for (var nearby : ragRetrieval.chapterWindow(effectiveBookId, anchor.spineIndex(), start, end)) {
+                            var visible = SpoilerBoundary.visiblePassage(scope, nearby);
+                            if (visible != null && visible.anchor().spineIndex() == anchor.spineIndex()
+                                    && visible.anchor().chunkIndex() >= start && visible.anchor().chunkIndex() <= end) {
+                                passages.putIfAbsent(visible.chunkId(), visible);
+                            }
+                        }
+                    }
+                    chunks = passages.values().stream().limit(boundedLimit).toList();
+                }
                 if (chunks.isEmpty()) {
                     return "No passages matched '" + trimmed + "'. Try a shorter alias, alternate spelling, or related term.";
                 }

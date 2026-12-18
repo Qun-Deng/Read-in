@@ -38,6 +38,12 @@ public class EvidenceRegistry {
     private final List<Need> needs = new ArrayList<>();
 
     public synchronized void registerNeed(String aspect, List<RegisteredEvidence> hits) {
+        needs.add(new Need(aspect, List.of()));
+        prioritize(needs.size() - 1, hits);
+    }
+
+    /** Reuse stable citation labels on a correction, but prefer the newly found evidence. */
+    public synchronized void prioritize(int need, List<RegisteredEvidence> hits) {
         var labels = new LinkedHashSet<String>();
         for (var hit : hits) {
             var item=hit.item();
@@ -46,7 +52,9 @@ public class EvidenceRegistry {
                     item.text(),item.spineIndex(),hit.chunkIndex(),hit.sectionRole());
             if (bound!=null) labels.add(bound.item().label());
         }
-        needs.add(new Need(aspect,List.copyOf(labels)));
+        var prior = needs.get(need);
+        labels.addAll(prior.labels());
+        needs.set(need, new Need(prior.aspect(), List.copyOf(labels)));
     }
 
     public synchronized List<Need> needs() { return List.copyOf(needs); }
@@ -68,7 +76,7 @@ public class EvidenceRegistry {
         if (chunkId == null || text == null || text.isBlank()) {
             return null;
         }
-        String key = "PASSAGE:" + chunkId;
+        String key = "PASSAGE:" + bookId + ":" + chunkId;
         RegisteredEvidence existing = byKey.get(key);
         if (existing != null) {
             return existing;
@@ -94,7 +102,7 @@ public class EvidenceRegistry {
         if (refId == null) {
             return null;
         }
-        String key = raw.type().name() + ":" + refId;
+        String key = raw.type().name() + ":" + raw.bookId() + ":" + refId;
         RegisteredEvidence existing = byKey.get(key);
         if (existing != null) {
             return existing;

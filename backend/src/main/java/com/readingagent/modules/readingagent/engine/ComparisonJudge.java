@@ -1,7 +1,6 @@
 package com.readingagent.modules.readingagent.engine;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readingagent.modules.ai.gateway.AiCallContext;
@@ -68,7 +67,9 @@ final class ComparisonJudge {
         for (var entry : hits.entrySet()) {
             var windows = new ArrayList<Candidate>();
             for (var item : entry.getValue()) {
-                windows.add(new Candidate(entry.getKey() + "_" + (windows.size() + 1), item.text(),
+                if (windows.size() >= 5) break;
+                String excerpt = item.text().substring(0, Math.min(480, item.text().length()));
+                windows.add(new Candidate(entry.getKey() + "_" + (windows.size() + 1), excerpt,
                         item.color() == null ? null : item.color().intent()));
             }
             candidates.add(new Batch(entry.getKey(), titles.get(entry.getKey().book),
@@ -78,7 +79,7 @@ final class ComparisonJudge {
         run.decisions++;
         try {
             String input = json.writeValueAsString(Map.of("question", question, "batches", candidates));
-            var options = org.springframework.ai.model.tool.ToolCallingChatOptions.builder().maxTokens(3200).build();
+            var options = com.readingagent.modules.ai.gateway.AiGatewayService.structuredOptions(3200);
             var response = AiCallContext.callInPhase(AiPhase.ASSESS,
                     () -> model.call(new Prompt(List.of(new SystemMessage(SYSTEM), new UserMessage(input)), options)));
             if (response != null && AnswerGeneration.truncated(AnswerGeneration.reason(response))) {
@@ -89,9 +90,14 @@ final class ComparisonJudge {
                     && response.getResult().getOutput() != null) {
                 String raw = response.getResult().getOutput().getText();
                 if (raw != null && raw.length() <= 8192) {
-                    JsonNode root = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(raw);
+                    JsonNode root = StructuredOutput.object(raw, 8192, "support", "retry");
                     if (root != null && root.path("support").isArray() && root.path("retry").isArray()) {
-                        return validate(root, hits, topics);
+                        var judged = validate(root, hits, topics);
+                        for (Need side : hits.keySet()) {
+                            run.step("compare:" + (judged.verified().containsKey(side) ? "BOUND_" : "MISSING_") + side,
+                                    "评估后核对来源", 0);
+                        }
+                        return judged;
                     }
                 }
             }
@@ -100,6 +106,7 @@ final class ComparisonJudge {
         } catch (JsonProcessingException | RuntimeException ex) {
             run.budget.checkActive();
         }
+        run.step("compare:INVALID_ASSESSMENT", "未取得有效比较评估", 0);
         return new Assessment(Map.of(), Map.of(), true);
     }
 
@@ -124,11 +131,11 @@ final class ComparisonJudge {
                     if (focus.length() >= 2 && opposite.length() >= 2 && !focus.equals(opposite)
                             && quote.contains(opposite) && !quote.contains(focus)) continue;
                 }
-                for (int i = 0; i < entry.getValue().size(); i++) {
+                for (int i = 0; i < Math.min(5, entry.getValue().size()); i++) {
                     if (!(need + "_" + (i + 1)).equals(match.path("id").textValue())) continue;
                     var source = entry.getValue().get(i);
                     boolean personal = source.type() != EvidenceType.PASSAGE;
-                    if (need.personal != personal || !source.text().contains(quote)) continue;
+                    if (need.personal != personal || !source.text().substring(0, Math.min(480, source.text().length())).contains(quote)) continue;
                     verified.putIfAbsent(need, source.withText(quote));
                 }
             }

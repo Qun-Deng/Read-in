@@ -14,12 +14,18 @@ import com.readingagent.modules.readingagent.tool.ReadingRetrievalTools;
 import com.readingagent.modules.readingagent.tool.ScopeAwareToolBinder;
 import com.readingagent.modules.retrieval.digest.ChapterDigestService;
 import com.readingagent.modules.retrieval.service.LibraryPassageRetrievalService;
+import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.spec.McpSchema;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
@@ -86,9 +92,10 @@ class ExternalKnowledgeMcpTest {
 
         EvidenceRegistry allowedRegistry = new EvidenceRegistry();
         ToolContext allowedCtx = new ToolContext(AgentToolContextKeys.forTurn(
-                scope(true), allowedRegistry,"加缪 诺贝尔奖 存在主义 结局"));
-        for (String query:List.of("记忆里的人名","sk-privatekey","结局","https://other.invalid")) {
+                scope(true), allowedRegistry,"加缪 诺贝尔奖 存在主义 结局 简介"));
+        for (String query:List.of("记忆里的人名","sk-privatekey","结局","局外人 简介","局外人 简 介","https://other.invalid")) {
             assertThat(tools.searchWeb(query,5,allowedCtx)).contains("outside");
+            assertThat(tools.searchWebBackground(query,null,allowedCtx)).contains("outside");
         }
         verify(invoker,never()).callFirstMatchingTool(any(),anyList(),any());
 
@@ -98,6 +105,50 @@ class ExternalKnowledgeMcpTest {
         assertThat(allowedRegistry.facts()).hasSize(2);
         assertThat(allowedRegistry.facts().get(0)).contains("[外部参考·联网搜索｜存在主义]");
         assertThat(allowedRegistry.facts().get(1)).contains("[外部参考·Tavily 联网检索｜加缪 诺贝尔奖]");
+    }
+
+    @Test
+    void delayedFailureCannotCloseTheReplacementSession() throws Exception {
+        var props = new ExternalMcpProperties();
+        props.setEnabled(true);
+        var old = mock(McpSyncClient.class);
+        var replacement = mock(McpSyncClient.class);
+        var connections = new AtomicInteger();
+        var manager = new StreamableHttpMcpClientManager(props) {
+            @Override
+            McpSyncClient createClient(McpServerKey server, ExternalMcpProperties.ServerSpec spec) {
+                return connections.incrementAndGet() == 1 ? old : replacement;
+            }
+        };
+        var listed = mock(McpSchema.ListToolsResult.class);
+        var tool = mock(McpSchema.Tool.class);
+        when(tool.name()).thenReturn("search");
+        when(listed.tools()).thenReturn(List.of(tool));
+        when(old.listTools()).thenReturn(listed);
+        when(replacement.listTools()).thenReturn(listed);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        when(old.callTool(any(McpSchema.CallToolRequest.class))).thenAnswer(inv -> {
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown();
+                assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+            }
+            throw new IllegalStateException();
+        });
+        Runnable call = () -> manager.callFirstMatchingTool(McpServerKey.WEB_SEARCH, List.of("search"), Map.of());
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var delayed = pool.submit(call);
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            call.run();
+            release.countDown();
+            delayed.get(5, TimeUnit.SECONDS);
+            assertThat(connections.get()).isEqualTo(2);
+            verify(old).closeGracefully();
+            verify(replacement, never()).closeGracefully();
+        } finally {
+            manager.shutdown();
+        }
     }
 
     @Test

@@ -51,7 +51,11 @@ import static org.mockito.Mockito.*;
 @EnabledIfSystemProperty(named="part14.run",matches="true")
 @Testcontainers
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
-        "server.address=127.0.0.1","spring.datasource.hikari.maximum-pool-size=12",
+        // Test resources shadow application.yml. Pin the production defaults for a reproducible run.
+        "server.address=127.0.0.1","spring.datasource.hikari.maximum-pool-size=20",
+        "spring.datasource.hikari.minimum-idle=2","spring.datasource.hikari.connection-timeout=5000",
+        "spring.datasource.hikari.leak-detection-threshold=60000",
+        "readingagent.stream.concurrency=64","readingagent.stream.queue-capacity=192",
         "spring.rabbitmq.listener.simple.auto-startup=true","pipeline.worker.enabled=true",
         "pipeline.messaging.enabled=true","pipeline.rabbit.initialize-on-startup=true",
         "pipeline.recovery.enabled=false","readingagent.routes.explain-selection=true",
@@ -173,6 +177,7 @@ class Part14LoadIT {
         assertThat(db.queryForObject("SELECT current_database()",String.class)).isEqualTo(PG.getDatabaseName());
         assertThat(count("SELECT count(*) FROM users")).isZero();
         setup();
+        report.put("poolSize", pool.getMaximumPoolSize());
         var waves=report.putArray("sse");
         var warm=runK6(2,1,false);
         assertThat(warm.path("done").asInt()).as("warm-up").isEqualTo(2);

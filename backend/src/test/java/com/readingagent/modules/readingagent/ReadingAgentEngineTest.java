@@ -171,49 +171,121 @@ class ReadingAgentEngineTest {
     }
 
     @Test
+    void unguardedWholeBookCanReadChaptersAndStreamLongTextWithMemory() {
+        var chat = mock(ChatModel.class);
+        var rag = mock(RagRetrievalService.class);
+        var jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList(any(String.class), eq(String.class), any())).thenReturn(List.of("按时间线梳理"));
+        when(rag.retrieveChapterForLongContext(10L, 7, null, 6000)).thenReturn(List.of(
+                new RetrievedChunk(51L, 10L, "终章重回港口。", new SourceAnchor("终章", 7, 32, "重回"), "BODY")));
+        when(chat.call(any(Prompt.class))).thenReturn(toolCallResponse(List.of(new ToolCall(
+                "chapter", "function", "read_chapter", "{\"spineIndex\":7}"))), textResponse("已查阅"));
+        String opening = "回看前文。".repeat(45);
+        when(chat.stream(any(Prompt.class))).thenReturn(Flux.just(textResponse(opening), textResponse("重回港口 [C1]")));
+        var scope = new ResolvedScope(1L, ScopeLevel.WHOLE_BOOK, 10L, "书", 1, false, null,
+                null, null, ZoneId.of("UTC"), UUID.randomUUID());
+        var result = buildEngine(chat, rag, jdbc).execute(scope, 7L, new ReadingAgentRequest(
+                null, scope.requestId(), "结合全书分析结局。", null, null), List.of(), null);
+        assertThat(result.envelope().dynamicUserPrompt()).contains("按时间线梳理", "终章重回港口");
+        assertThat(result.tokenStream().collectList().block()).containsExactly(opening, "重回港口 [C1]");
+        verify(rag).retrieveChapterForLongContext(10L, 7, null, 6000);
+    }
+
+    @Test
+    void anchoredSearchUsesVisibleNeighbouringParagraphsOnly() {
+        var rag = mock(RagRetrievalService.class);
+        var tool = new ReadingRetrievalTools(rag, mock(LibraryPassageRetrievalService.class),
+                mock(ChapterDigestService.class), mock(JdbcTemplate.class));
+        var scope = new ResolvedScope(1L, ScopeLevel.READ_SO_FAR, 10L, "书", 2, true, 9,
+                null, null, ZoneId.of("UTC"), UUID.randomUUID(), false, null, 5);
+        var seed = new RetrievedChunk(51L, 10L, "林家遗失了船票。", new SourceAnchor("章", 2, 8, "林家"), "BODY");
+        var next = new RetrievedChunk(52L, 10L, "仓库失火。未读", new SourceAnchor("章", 2, 9, "仓库"), "BODY");
+        when(rag.findFirstMentions(10L, "林家", 9, 2, 2)).thenReturn(List.of(seed));
+        when(rag.chapterWindow(10L, 2, 7, 9)).thenReturn(List.of(seed, next,
+                new RetrievedChunk(53L, 10L, "秘密", new SourceAnchor("章", 2, 10, "秘密"), "BODY")));
+        var registry = new com.readingagent.modules.readingagent.context.EvidenceRegistry();
+        var context = com.readingagent.modules.readingagent.tool.AgentToolContextKeys.create(scope, registry);
+        String cards = tool.searchPassages("林家", 99L, "EVENT_WINDOW", 8, context);
+        assertThat(cards).contains("仓库失火").doesNotContain("未读", "秘密");
+        assertThat(registry.allEvidence()).hasSize(2);
+        when(rag.findFirstMentions(10L, "未读", 9, 2, 2)).thenReturn(List.of(next));
+        assertThat(tool.searchPassages("未读", null, "EVENT_WINDOW", 8, context)).contains("No passages");
+        verify(rag, times(1)).chapterWindow(eq(10L), anyInt(), anyInt(), anyInt());
+    }
+
+    @Test
     void multiRoundQueryRewriteRecoversFromInitialMissAndHydratesEvidence() {
         ChatModel chatModel = mock(ChatModel.class);
         RagRetrievalService rag = mock(RagRetrievalService.class);
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForList(any(String.class), eq(String.class), any())).thenReturn(List.of());
 
-        // Round 1 misses with misspelled/verbose name; Round 2 rewrites and hits!
-        when(rag.findFirstMentions(eq(10L), eq("萨拉玛诺老头子"), eq(20), anyInt(), anyInt()))
-                .thenReturn(List.of());
-        when(rag.findFirstMentions(eq(10L), eq("萨拉玛诺"), eq(20), anyInt(), anyInt()))
-                .thenReturn(List.of(new RetrievedChunk(
-                        701L, 10L, "萨拉玛诺老头养了一条患皮肤病的老狗，每天早晚牵它散步。",
-                        new SourceAnchor("第三章", 3, 12, "萨拉玛诺老头"), "BODY")));
+        // Only the correction contains the second event. A true statement about the first is not an answer.
+        when(rag.retrieve(eq(10L), any(), anyInt(), eq(20), any())).thenAnswer(invocation -> {
+            boolean corrected = invocation.getArgument(1).equals("林家 后来的事故");
+            return List.of(new RetrievedChunk(corrected ? 702L : 701L, 10L,
+                    corrected ? "后来林家仓库失火。" : "林家因失物生病。",
+                    new SourceAnchor("章", 3, corrected ? 13 : 12, "林家"), "BODY"));
+        });
+        var plan = textResponse("""
+            {"standalone":"失物之后林家又遇到什么？","subjects":["林家"],"anchor":"失物","relation":"DISTINCT_EVENT",
+             "needs":[{"aspect":"另一次事故","query":"林家 失物","alternate":"林家 后来的事故"}]}
+            """);
+        var rejected = textResponse("""
+            {"checks":[{"index":1,"grounded":true,"relevant":true,"safe":true,"complete":true,
+            "ordered":false,"participant":"林家","event":"生病"}]}
+            """);
+        var assessment = textResponse("""
+            {"checks":[{"index":1,"grounded":true,"relevant":true,"safe":true,"complete":true,
+            "ordered":true,"participant":"林家","event":"仓库失火"}]}
+            """);
+        when(chatModel.call(any(Prompt.class))).thenReturn(plan, rejected, assessment);
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(textResponse("""
+            {"status":"SUPPORTED","claims":[{"need":1,"kind":"FACT","text":"生病","ids":["C1:S1"]}]}
+            """)), Flux.just(textResponse("""
+            {"status":"SUPPORTED","claims":[{"need":1,"kind":"FACT","text":"仓库失火","ids":["C2:S1"]}]}
+            """)));
+        var engine = buildEngine(chatModel, rag, jdbc);
+        var scope = new ResolvedScope(1L, ScopeLevel.READ_SO_FAR, 10L, "书", 3, true, 20, null, null,
+                ZoneId.of("UTC"), UUID.randomUUID());
+        var history = List.of(new com.readingagent.modules.assistant.model.HistoryMessage("USER", "谁家失物？"),
+                new com.readingagent.modules.assistant.model.HistoryMessage("ASSISTANT", "林家。" + "已核对原文。".repeat(12)));
+        var result = engine.execute(scope, 100L, new ReadingAgentRequest(null, scope.requestId(),
+                "他们家后来又发生了什么？", null, null), history, null);
+        assertThat(result.tokenStream().blockLast()).contains("仓库失火", "[C2]").doesNotContain("生病");
+        assertThat(result.envelope().hydratedEvidence()).anyMatch(e -> e.label().equals("C2") && e.chunkId() == 702L);
+        assertThat(result.steps()).extracting(StepTrace::nodeName)
+                .containsSubsequence("claim:EVENT_MISMATCH", "plan:retry", "plan:REBOUND");
+        verify(chatModel, times(2)).stream(any(Prompt.class));
+        var prompts = org.mockito.ArgumentCaptor.forClass(Prompt.class);
+        verify(chatModel, times(3)).call(prompts.capture());
+        assertThat(prompts.getAllValues()).allSatisfy(p ->
+                assertThat(p.getSystemMessage().getText()).containsIgnoringCase("JSON"));
+        assertThat(prompts.getValue().getUserMessage().getText()).contains("林家", "DISTINCT_EVENT", "他们家后来");
+    }
 
-        ChatResponse round1 = toolCallResponse(List.of(new ToolCall(
-                "call-1", "function", "search_passages",
-                "{\"query\":\"萨拉玛诺老头子\",\"mode\":\"FIRST_MENTION\"}")));
-        ChatResponse round2 = toolCallResponse(List.of(new ToolCall(
-                "call-2", "function", "search_passages",
-                "{\"query\":\"萨拉玛诺\",\"mode\":\"FIRST_MENTION\"}")));
-        ChatResponse round3Done = textResponse("已找到相关资料，准备回答。");
-
-        when(chatModel.call(any(Prompt.class))).thenReturn(round1, round2, round3Done);
-        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(
-                textResponse("萨拉玛诺老头养了一条患皮肤病的老狗，"),
-                textResponse("每天早晚牵它散步。 [C1]")));
-
-        ReadingAgentEngine engine = buildEngine(chatModel, rag, jdbc);
-        ResolvedScope scope = new ResolvedScope(
-                1L, ScopeLevel.SELECTION, 10L, "局外人", 3, true, 20, null, null,
-                ZoneId.of("Asia/Shanghai"), UUID.randomUUID());
-        ReadingAgentRequest req = new ReadingAgentRequest(
-                null, scope.requestId(), "萨拉玛诺老头子是谁？", "WHO_IS_THIS", ReadingScope.library());
-
-        var result = engine.execute(scope, 100L, req, List.of(), null);
-
-        String answer = String.join("", result.tokenStream().collectList().block());
-        assertThat(result.decisionRounds()).isEqualTo(2);
-        assertThat(result.toolCalls()).isEqualTo(2);
-        assertThat(result.registry().evidenceCount()).isEqualTo(1);
-        assertThat(answer).contains("萨拉玛诺").contains("[C1]");
-        verify(chatModel, times(2)).call(any(Prompt.class));
-        verify(chatModel, times(1)).stream(any(Prompt.class));
+    @Test
+    void plannerAmbiguityIsNotTerminalAndOptionalProviderFailureNeverSkipsFinalReview() {
+        var model = mock(ChatModel.class);
+        var rag = mock(RagRetrievalService.class);
+        when(rag.retrieve(eq(10L), any(), anyInt(), eq(9), any())).thenReturn(List.of(
+                new RetrievedChunk(7L, 10L, "这座岛上的守灯人叫小周。", new SourceAnchor("章", 2, 5, "这座岛"), "BODY")));
+        when(model.call(any(Prompt.class))).thenReturn(textResponse("{\"relation\":\"AMBIGUOUS\"}"))
+                .thenThrow(new org.springframework.ai.retry.NonTransientAiException("HTTP 400"))
+                .thenReturn(textResponse("""
+                        {"checks":[{"index":1,"grounded":true,"relevant":true,"safe":true,"complete":true}]}
+                        """));
+        when(model.stream(any(Prompt.class))).thenReturn(Flux.just(textResponse("""
+                {"status":"SUPPORTED","claims":[{"need":1,"kind":"FACT","text":"小周","ids":["C1:S1"]}]}
+                """)));
+        var scope = new ResolvedScope(1L, ScopeLevel.READ_SO_FAR, 10L, "书", 3, true, 9, null, null,
+                ZoneId.of("UTC"), UUID.randomUUID());
+        var engine = buildEngine(model, rag, mock(JdbcTemplate.class));
+        var result = engine.execute(scope, 100L, new ReadingAgentRequest(null, scope.requestId(),
+                "岛上守灯人叫什么？", null, null), List.of(), null);
+        assertThat(result.tokenStream().blockLast()).isEqualTo("小周 [C1]");
+        assertThat(result.steps()).anyMatch(step -> step.nodeName().equals("plan:CHECK_UNAVAILABLE"));
+        verify(model, times(3)).call(any(Prompt.class));
     }
 
     @Test
@@ -235,8 +307,15 @@ class ReadingAgentEngineTest {
         var rag = mock(RagRetrievalService.class);
         when(rag.retrieve(eq(10L), any(), eq(5), eq(9), any())).thenReturn(List.of(
                 new RetrievedChunk(7L, 10L, "钥匙放在书桌上。", new SourceAnchor("章", 2, 5, "钥匙"), "BODY")));
-        when(model.stream(any(Prompt.class))).thenReturn(Flux.just(textResponse(" ")),
-                Flux.just(textResponse("钥匙放在书桌上。[C"), textResponse("1]\n未读谜底是蓝色。[C1]")));
+        when(model.call(any(Prompt.class))).thenReturn(textResponse("""
+                {"standalone":"钥匙放在哪里？","subjects":[],"anchor":"","relation":"DIRECT",
+                "needs":[{"aspect":"地点","query":"钥匙放在哪里？"}]}
+                """), textResponse("""
+                {"checks":[{"index":1,"grounded":true,"relevant":true,"safe":true,"complete":true}]}
+                """));
+        when(model.stream(any(Prompt.class))).thenReturn(Flux.just(textResponse(" ")), Flux.just(textResponse("""
+                {"status":"PARTIAL","claims":[{"need":1,"kind":"FACT","text":"钥匙放在书桌上。","ids":["C1:S1"]}]}
+                """)));
         var engine = buildEngine(model, rag, mock(JdbcTemplate.class));
         var scope = new ResolvedScope(1L, ScopeLevel.READ_SO_FAR, 10L, "书", 3, true, 9, null, null,
                 ZoneId.of("UTC"), UUID.randomUUID());
@@ -245,8 +324,8 @@ class ReadingAgentEngineTest {
         assertThat(result.tokenStream().collectList().block()).singleElement().asString()
                 .contains("钥匙放在书桌上。", "[C1]", "其余部分").doesNotContain("谜底", "蓝色");
         assertThat(result.toolCalls()).isOne();
-        assertThat(result.decisionRounds()).isZero();
-        verify(model, never()).call(any(Prompt.class));
+        assertThat(result.decisionRounds()).isOne();
+        verify(model, times(2)).call(any(Prompt.class));
         verify(model, times(2)).stream(any(Prompt.class));
     }
 

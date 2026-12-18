@@ -259,11 +259,13 @@ class ReadingAgentStreamIntegrationTest {
     }
 
     private void assertTurn(UUID id, String message, String run) {
-        assertThat(jdbc.queryForList("""
+        // Cancellation wakes the subscriber before the separate settlement transaction commits.
+        org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
+                assertThat(jdbc.queryForList("""
                 SELECT a.status || ':' || r.status FROM chat_messages a
                 JOIN agent_runs r ON r.user_id = a.user_id AND r.request_id = a.request_id
                 WHERE a.request_id = ? AND a.role = 'ASSISTANT'
-                """, String.class, id)).containsExactly(message + ":" + run);
+                """, String.class, id)).containsExactly(message + ":" + run));
     }
 
     @Test
@@ -544,7 +546,8 @@ class ReadingAgentStreamIntegrationTest {
                 new ToolCall("find", "function", "search_passages", "{\"query\":\"禁止\"}"))).build();
         when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(calls))),
                 new ChatResponse(List.of(new Generation(new AssistantMessage("done")))));
-        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.empty());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(new ChatResponse(List.of(
+                new Generation(new AssistantMessage("{\"status\":\"INSUFFICIENT\",\"claims\":[]}"))))));
         var execution = engine.execute(scope, 1L, request, List.of(), null);
         assertThat(execution.registry().allEvidence()).extracting(item -> item.text())
                 .containsExactlyInAnyOrder("当前章节开头", "这一页的最后一句。");
@@ -865,19 +868,22 @@ class ReadingAgentStreamIntegrationTest {
                 VALUES (?, 1, '## 显式偏好\n- 回答简明扼要', 20)
                 """, userId);
 
-        AssistantMessage toolCallMsg = AssistantMessage.builder()
-                .content("")
-                .properties(Map.of())
-                .toolCalls(List.of(new ToolCall(
-                        "call-fm", "function", "search_passages",
-                        "{\"query\":\"萨拉玛诺\",\"mode\":\"FIRST_MENTION\"}")))
-                .build();
+        var plan = new AssistantMessage("""
+                {"standalone":"萨拉玛诺第一次在哪里出现？","subjects":["萨拉玛诺"],"anchor":"",
+                 "relation":"FIRST_MENTION","needs":[{"aspect":"首次出现","query":"萨拉玛诺"}]}
+                """);
+        var review = new AssistantMessage("""
+                {"checks":[{"index":1,"grounded":true,"relevant":true,"safe":true,"complete":true}]}
+                """);
         when(chatModel.call(any(Prompt.class)))
-                .thenReturn(new ChatResponse(List.of(new Generation(toolCallMsg))))
-                .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage("done")))));
-        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(
-                new ChatResponse(List.of(new Generation(new AssistantMessage("萨拉玛诺老头住在同层 [C1]\n")))),
-                new ChatResponse(List.of(new Generation(new AssistantMessage("，绝无虚假引用 [C99]。"))))));
+                .thenReturn(new ChatResponse(List.of(new Generation(plan))))
+                .thenReturn(new ChatResponse(List.of(new Generation(review))));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(new ChatResponse(List.of(
+                new Generation(new AssistantMessage("""
+                {"status":"SUPPORTED","claims":[
+                  {"need":1,"kind":"FACT","text":"萨拉玛诺老头住在同层","ids":["C1:S1"]},
+                  {"need":1,"kind":"FACT","text":"彻底失踪","ids":["C99:S1"]}]}
+                """))))));
 
         UUID requestId = UUID.randomUUID();
         Map<String, Object> payload = Map.of(
@@ -932,7 +938,7 @@ class ReadingAgentStreamIntegrationTest {
         assertThat(performSse(token, retry)).contains("event:done");
         retry.put("scope", Map.of("level", "WHOLE_BOOK", "bookId", bookId));
         assertThat(performSse(token, retry)).contains("event:error", "409").doesNotContain("event:done");
-        verify(chatModel, times(1)).call(any(Prompt.class));
+        verify(chatModel, times(2)).call(any(Prompt.class));
         verify(chatModel, times(1)).stream(any(Prompt.class));
     }
 
