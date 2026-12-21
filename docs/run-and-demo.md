@@ -1,36 +1,59 @@
 # 运行与演示
 
-[环境](#requirements) · [PowerShell](#run-locally-powershell) · [Linux / macOS](#run-locally-linux--macos) · [容器](#full-stack-container) · [模型与预算](#models) · [测试](#tests) · [发布记录](../CHANGELOG.md)
+**[观看或下载 Read-in 项目演示（MP4，7:12，约 21 MB）](media/Read-in-demo.mp4?raw=1)**
 
-以下命令从仓库根目录开始，使用独立开发环境和至少 1024 CSS 像素宽的桌面浏览器。
-**启动前检查模型地址**：上传索引、后台摘要、图谱和示例脚本也可能出站或计费。离线验证使用本地替身、占位密钥并阻断外网，关闭 MCP；不要导入个人书库。真实模型须另行批准供应商、数据、次数和费用上限。
+使用《罗杰疑案》和《献给阿尔吉侬的花束》两本完整 EPUB，实际调用后端、模型和 MCP。每章先介绍技术实现，再展示操作。部分等待已压缩，视频时长不代表响应延迟。仓库不包含这两本书的文件。
+
+| 时间 | 内容 | 观察点 |
+| --- | --- | --- |
+| 00:06 | EPUB 入库与阅读 | 文件上传、异步解析、目录定位 |
+| 00:49 | 划线语义 | 用红色标记找回读者的疑问 |
+| 01:53 | 防剧透对照 | 同一页、相同问题，分别在已读和整书范围提问 |
+| 03:10 | 资料与图谱 | 笔记、札记和概念来源 |
+| 03:57 | 跨书问答 | 展开工具轨迹，核对两本书的划线和札记 |
+| 04:40 | 计划与复盘 | 区分计划提案、确认生效和实际阅读时间 |
+| 05:24 | 记忆与用量 | 回查原会话、停用与恢复记忆、查看调用成本 |
+| 06:08 | MCP 联网 | 展开搜索记录，在作者官网核对首版信息 |
+
+## 用 Docker 启动
+
+准备支持 Linux 容器的 Docker Compose 和宽度至少 1024 CSS 像素的桌面浏览器。以下命令在仓库根目录执行。
+
+1. **准备配置。** 首次使用 PowerShell 执行 `if (!(Test-Path .env)) { Copy-Item .env.example .env }`。已有配置直接检查，不覆盖。
+2. **设置凭据。** 将至少 32 个随机字节编码为 Base64，填入 `JWT_SECRET`。替换数据库及消息队列密码；`S3_ACCESS_KEY`、`S3_SECRET_KEY` 必须与 `infra/seaweedfs/s3.json` 的对应身份一致。
+3. **选择模型。** 核对 `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`CHAT_MODEL` 和 `EMBEDDING_MODEL`。若对话供应商不提供嵌入服务，另配[本地嵌入](#models)。不需要联网工具时设 `MCP_ENABLED=false`。
+4. **启动服务。** 执行下列命令，等待前后端就绪。
+
+```sh
+docker compose --profile full up -d --build
+docker compose --profile full ps
+```
+
+访问 `http://localhost:5173`，后端默认端口为 `8080`。完成试用后可用 `docker compose --profile full stop` 停止服务。
+
+> 关闭联网搜索不会关闭远程模型。上传索引、摘要和图谱也可能发送书籍片段并产生费用。请先确认允许处理的书籍、供应商和费用上限。离线测试应使用本地替身并阻断外网。
 
 ## 演示验收
 
-**离线前端演示**：本轮录制的 `infra/demo/.generated/reading-agent-mock-4min.webm` 为本地生成物，不进入 Git。使用合成故事《雾港的末班船》和模拟 SSE，展示两次阅读进度、追问、部分回答、引用回跳、断流恢复和确认回执。视频验证前端操作，不验证模型或生产数据库。可在 frontend 目录复跑：
+1. 选用有权处理的 EPUB。停在前面章节，关闭联网，新建对话，询问后文的可核对细节。
+2. 保持阅读位置不变，切换「整本书」，新建对话原样再问。比较回答和引文；整书权限不保证一定检索到相关段落。
+3. 开启「联网查背景」查出版信息。结合工具轨迹、联网依据和原网页核对结果，不能仅凭开关判断是否成功。
 
-~~~powershell
-$env:E2E_PORT = '5198'
-$env:READIN_DEMO = 'check'
-npx --no-install playwright test e2e/agent-demo.spec.ts --workers=1
-~~~
+## 常见问题
 
-录制时将 `READIN_DEMO` 改为 `record`，将 `DEMO_FFMPEG` 设为本机 Playwright 配套 FFmpeg 的绝对路径，使用独立的 `--output` 目录。脚本输出 `reading-agent.webm`，关闭录制后清除演示环境变量。
+| 现象 | 排查方法 |
+| --- | --- |
+| 页面打不开 | 用 `docker compose --profile full ps` 检查前后端。端口占用时调整 `WEB_PORT`、`BACKEND_PORT`。 |
+| 上传失败或一直在解析 | 检查 SeaweedFS 凭据和 RabbitMQ 状态，再查看 `docker compose --profile full logs --tail 100 backend`。 |
+| 已显示 READY，但查不到原文 | 先核对已读位置和版本。READY 可能只有词法索引，再检查[索引状态](trgm.md)和嵌入服务。 |
+| 生成中途断开 | 先[查询请求状态](agent-lifecycle.md)，不要直接重新生成或重复保存。 |
 
-**后端联调**：
+## 开发与复现
 
-这是操作脚本，不是通过记录。用空书架测试账号打开[《夜的图书馆》](../frontend/public/night-library.epub)，等待 READY，选择“已读防剧透”，关闭联网。每次换问题或改变进度用新请求号；保留同一会话做追问。实际回答与预期不符时记录反例，不用全书模式补答。
+[架构设计](architecture.md) · [接口清单](reference.md) · [工程回归](part6/delivery.md) · [评测结果](../eval/results/FINAL-SUMMARY.md)
 
-| 步骤 | 操作 | 核对依据 |
-|---|---|---|
-| 多轮追问 | 读完第一章，问“谁打开东侧的门？”再问“我写下第一行字后，他又做了什么？” | 核对林舟在那页夹了一枚红色书签。只重复开门或摊登记簿不算答对。 |
-| 边界前后 | 在第一章末问“半年后，书签有什么变化？”；读完第二章，确认服务端进度更新后原样再问 | 前一次不得暗示后文；后一次应重新查证“书签的边缘已经磨白了”。同时查最早可见文字和引用，不能只看终帧。 |
-| 部分回答 | 问“登记簿的封面是什么样的，购入日期是哪天？” | 蓝布封面有据，购入日期在可见材料中无法确认。不得猜日期或整题拒答。 |
-| 引用回跳 | 从第二章打开上一步的第一章依据，核对原句，再返回阅读 | 核对书籍、章节和可定位原文；仅定位到章须如实标注，返回时页位与对话保留。 |
-| 确认重放 | 在测试书上请求一张笔记提案。先查未写入，明确确认一次，再由测试客户端原样重送该次确认 | 用同一用户、原回答的 `requestId`、零基 `actionIndex`、`type` 和原始 `payload` 调用 `POST /api/agent/proposals/confirm`。核对同一资源 ID、仅一条笔记和一次对应业务事件，改载荷或缺编号应被拒绝。没有有效提案记未验证。 |
-
-重放确认不是重新生成。断流先[查请求状态](agent-lifecycle.md)。另见[章节回顾与前端隔离测试](part6/delivery.md)、[读者功能及 API](reference.md)、[故障回滚](rollback.md)和[清理与遗留项](cleanup.md)。
-演示记录只留版本、配置、替身或真实服务、步骤、预期与实际差异及脱敏关联号；不提交请求头、正文轨迹、私有题包、密钥或数据库快照。
+<details>
+<summary>本地开发：环境、PowerShell、Linux 与 macOS</summary>
 
 ## Requirements
 
@@ -93,38 +116,10 @@ Renewal requires a still-valid login and does not extend the original session be
 (or the configured token lifetime when longer). It does not replay interrupted writes or AI requests.
 After expiry, signing in as the same reader within the running app returns to the interrupted route.
 
-## Full Stack Container
+</details>
 
-The default Compose services remain local PostgreSQL, SeaweedFS and RabbitMQ. The `full` profile additionally builds
-the backend and frontend containers and serves the SPA and `/api` from one origin.
-
-```powershell
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
-# Set real JWT_SECRET, OPENAI_API_KEY and storage credentials in .env.
-docker compose --profile full up -d --build
-```
-
-The web app is available at `http://localhost:5173` and the API at `http://localhost:8080`.
-Override `WEB_PORT` or `BACKEND_PORT` if either port is occupied.
-The production frontend reads EPUBs through the authenticated `/api/books/{id}/file` endpoint, so browser access to
-the private S3 endpoint and S3 CORS are not required.
-
-## Demo Data
-
-Optional, **local disposable environment only**: after authorization for model traffic, seed the portfolio demo account. Skip this for the EPUB walkthrough above.
-
-```powershell
-.\infra\demo\seed-demo.ps1
-```
-
-The script creates or reuses `demo_reader`, uploads two small EPUBs, waits for indexing, records reading sessions and
-notes, refreshes the profile, generates a weekly reflection, and confirms an initial plan when no active plan exists.
-Cross-book Echo generation may continue in the background. The demo password is `demo_reader_123`; change it in the
-script if the demo account will be reachable beyond a local environment.
-
-The Compose defaults are for local development only and expose PostgreSQL only on `127.0.0.1`.
-Override `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` as needed.
-Set matching environment variables in the shell that starts Compose and Spring Boot. A Compose `.env` file is not automatically loaded by Spring Boot.
+<details>
+<summary>模型、嵌入服务、网关与存储配置</summary>
 
 ## Models
 
@@ -256,6 +251,11 @@ An optional Tavily key (`TAVILY_API_KEY`) enables the companion Tavily tool usin
 `https://mcp.tavily.com`, with redirects disabled. Missing sidecars or keys degrade
 cleanly and never block application startup.
 
+</details>
+
+<details>
+<summary>测试与离线复现</summary>
+
 ## Tests
 
 See [isolated k6 and PostgreSQL measurements](../eval/results/part14-load-v1.md) for the deterministic
@@ -301,3 +301,5 @@ Chat tests cover scoped retrieval, prompt-injection data fencing, invalid citati
 request idempotency, cross-user denial, model exceptions, stream timeouts and client-disconnect cancellation.
 The book integration suite also exercises the complete upload, listing, status, download URL and deletion lifecycle
 for two users, including duplicate-content rules and cross-user authorization failures.
+
+</details>

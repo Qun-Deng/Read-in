@@ -1,6 +1,18 @@
-# 架构与边界
+# Read-in 架构设计
 
-Read-in 是桌面 EPUB 阅读器。书内伴读和书架助手通过同一个 Agent 入口提问；章节回顾是单独的整章操作。下图按工作树中的调用关系绘制，不是端到端验收结果。
+[项目首页](../README.md) · [运行指南](run-and-demo.md) · [评测结果](../eval/results/FINAL-SUMMARY.md)
+
+## 三个关键决策
+
+| 问题 | 设计 | 代价与边界 |
+| --- | --- | --- |
+| 如何避免提前透露后文？ | 服务端先确定可见范围，再检索原文。历史对话只帮助理解指代，不能扩大权限。 | 读者推进进度后需要重新查证。整书模式和本章回顾不等同于已读保护。 |
+| 如何判断引文真的支持回答？ | 将复合问题拆开，为各项保留证据空间，再把回答绑定到本轮可见的原句。 | 受保护的事实回答先核验再发布，首字等待可能更长；找到相关段落不等于答对。 |
+| 如何避免误写笔记？ | 生成与保存分开。确认时校验原回答、动作序号和载荷，保存后记录回执。 | 断流后先查询请求状态；重送同一确认与重新生成草稿是两种操作。 |
+
+## 请求路径
+
+书内伴读与书架助手共用流式入口。本章回顾单独处理整章内容。下图展示服务端分流、证据处理和确认写入的关系。
 
 ```mermaid
 flowchart TD
@@ -28,7 +40,9 @@ flowchart TD
 
 看[入口清册](part6/entrypoints.md)区分生成、历史、诊断和确认。上传、S3、队列与索引另见[系统图](part6/architecture.md)。主链的路由代码在 [TaskRouter](../backend/src/main/java/com/readingagent/modules/readingagent/task/TaskRouter.java) 和 [ReadingAgentEngine](../backend/src/main/java/com/readingagent/modules/readingagent/engine/ReadingAgentEngine.java)。不是每轮都经过问题改写、证据核验或模型；步骤名称也不能证明实际发起了调用。
 
-## 书内问答的单一执行路径
+<details>
+<summary>书内事实问答：从问题拆分到引文核验</summary>
+
 
 场景直达任务先由服务端分流。其余书内事实问题不再切换到旧预取循环，已移除 `READING_AGENT_EVIDENCE_PLAN`。历史流协议中的 `LEGACY` 仍是兼容的任务名，不等于执行旧事实引擎。要看 `plan:BOOK_V2` 及后续节点，而不是只看 task。
 
@@ -37,6 +51,8 @@ flowchart TD
 3. [EvidenceWorkflow](../backend/src/main/java/com/readingagent/modules/readingagent/engine/EvidenceWorkflow.java) 分项查书，只有存在新表达和资源时才补查一次。摘要不足以作答。时序问题额外从可见称谓或事件位置查邻近段落，不能借未读匹配定位。可选补查服务失败时保留原候选，权限失败、预算失败与取消不能走这条降级路径。
 4. [装配器](../backend/src/main/java/com/readingagent/modules/readingagent/context/GranularContextAssembler.java) 先为子问保留空间，过长材料使用连续句窗，展示给模型的句子表连同正文、译注标记一起交给核验层。仅允许本回合可见 ID。
 5. [GroundedClaims](../backend/src/main/java/com/readingagent/modules/readingagent/engine/GroundedClaims.java) 分开检查依据、问题相关性、范围与完整性。涉及事件先后时要求返回承受者、事件的原句片段和先后判断，不能以同一人物的其他事件代替。首次无支持或不相关时，如尚未补查且有剩余预算，允许针对新材料重审一次；最终发布的正文只与最后一份可见句子表绑定。字面照抄也需审查。机器故障走错误通道，不把格式、额度或服务错误当成“书里没有”。普通书内事实链仍需等待生成和核验；在现有默认预算下，模型通常依次执行理解、可选补查建议、生成、审核。选文局部解释、直接统计和个人偏好等不套用这套协议。
+
+</details>
 
 ## 数据边界
 
@@ -57,4 +73,4 @@ flowchart TD
 
 - [运行与演示](run-and-demo.md)、[读者功能与接口](reference.md)、[划词和续读](inline-reading.md)。
 - [并发与恢复](part13-reliability.md)、[密钥轮换与性能边界](part14-performance-security.md)、[回滚步骤](rollback.md)。
-- [清理台账、兼容冻结与遗留项](cleanup.md)、[历史材料](archive/README.md)。评测结论从[仓库首页](../README.md)进入，历史数字不作为新版本验收。
+- [清理台账、兼容冻结与遗留项](cleanup.md)、[历史材料](archive/README.md)。历史评测不作为新版本验收。
