@@ -2,7 +2,9 @@
 
 面向桌面浏览器的 EPUB 阅读器，支持按阅读进度问答、检索个人笔记和跨书比较。
 
-[架构设计](docs/architecture.md) · [评测结果](eval/results/FINAL-SUMMARY.md) · **[项目视频（7:12）与运行指南](docs/run-and-demo.md)**
+**[观看项目演示（7:12，MP4）](docs/media/Read-in-demo.mp4?raw=1)** · [技术实现](#技术实现) · [评测摘要](#评测摘要) · [快速启动](#快速启动)
+
+实录使用《罗杰疑案》和《献给阿尔吉侬的花束》两本完整 EPUB。重点片段：`01:53` 防剧透对照、`03:57` 跨书问答、`06:08` MCP 联网查证。
 
 ## 从阅读到查证
 
@@ -15,7 +17,9 @@
 
 Java 21、Spring Boot、Spring AI、PostgreSQL、RabbitMQ、SeaweedFS；前端使用 Vue 3 和 TypeScript。
 
-EPUB 上传后异步解析。书内伴读与书架助手共用 `POST /api/agent/stream`，通过 SSE 返回检索步骤和回答。服务端先校验可见范围，再检索并核对证据；历史对话只帮助理解问题，不能替代原文。
+1. **入库**：原文件写入 SeaweedFS，RabbitMQ 分发解析任务。正文按章节切块，阅读位置与划线使用 EPUB CFI 定位。
+2. **检索**：书内伴读与书架助手共用 `POST /api/agent/stream`。服务端校验书籍归属与阅读范围，再按任务调用原文、笔记、图谱或 MCP 工具。
+3. **交付**：SSE 返回工具步骤、回答与引用。历史对话用于理解问题，不能代替原文。模型提案需要单独确认，重复确认返回原回执。
 
 ## 评测摘要
 
@@ -29,6 +33,22 @@ EPUB 上传后异步解析。书内伴读与书架助手共用 `POST /api/agent/
 
 ```sh
 docker compose --profile full up -d --build
+docker compose --profile full ps
 ```
 
 打开 `http://localhost:5173`，登录后导入 EPUB，等索引状态变为 `READY`，选择「已读防剧透」开始提问。导入时也可能调用远程模型，请先确认书籍使用权限和费用设置。
+
+<details>
+<summary>模型配置与本地测试</summary>
+
+- 对话模型：设置 `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`CHAT_MODEL`。只在本地配置真实密钥，不提交 `.env`。
+- 嵌入服务：设置 `EMBEDDING_MODEL`。如需独立端点，另设 `EMBEDDING_BASE_URL` 和 `EMBEDDING_API_KEY`。
+- 联网检索：不需要 MCP 时设置 `MCP_ENABLED=false`。关闭联网检索不会禁用远程模型。
+
+| 任务路由 | 默认值（依次对应） |
+| --- | --- |
+| `READING_AGENT_EXPLAIN_SELECTION`, `READING_AGENT_ENTITY_RECALL`, `READING_AGENT_CROSS_BOOK_COMPARE`, `READING_AGENT_DIRECT_STATS` | `true`, `false`, `false`, `true` |
+
+使用 Node.js 24 和 JDK 21。前端在 `frontend` 下执行 `npm ci`、`npm test`、`npm run build`。后端在隔离测试环境的 `backend` 下执行 `./mvnw test`（Windows 用 `mvnw.cmd`）。检索评测单独运行 `./mvnw test -Peval -Deval.embeddings=hash`，哈希模式用于离线验证，不代表真实嵌入质量。
+
+</details>

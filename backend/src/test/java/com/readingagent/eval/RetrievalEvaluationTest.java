@@ -52,7 +52,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * Retrieval evaluation over the real parser, index writer and retrieval services.
- * Not part of the normal build: run with {@code ./mvnw test -Peval} (see eval/README.md).
+ * Not part of the normal build: run with {@code ./mvnw test -Peval} (see the root README.md).
  */
 @Tag("eval")
 @SpringBootTest
@@ -84,7 +84,7 @@ class RetrievalEvaluationTest {
             }
             if (blank(System.getenv("EMBEDDING_BASE_URL")) && blank(System.getenv("OPENAI_API_KEY"))) {
                 throw new IllegalStateException("No embedding endpoint: set EMBEDDING_BASE_URL (a local server, "
-                        + "see eval/README.md) or OPENAI_API_KEY, or pass -Deval.embeddings=hash for an offline "
+                        + "see the root README.md) or OPENAI_API_KEY, or pass -Deval.embeddings=hash for an offline "
                         + "smoke run.");
             }
             return new EvalEmbeddingClients.Caching(production.getObject(), evalRoot().resolve(".cache/embeddings"));

@@ -54,7 +54,7 @@ export function fingerprint(config) {
     visit('frontend/src')
     files.push('frontend/package-lock.json')
   }
-  files.push('backend/src/test/resources/application.yml', 'backend/pom.xml', 'eval/part7/dataset/judge.md')
+  files.push('backend/src/test/resources/application.yml', 'backend/pom.xml')
   const code = files.sort().map(f => [f, sha(readFileSync(join(root,f),'utf8').replaceAll('\r\n','\n'))])
   return sha(JSON.stringify({ release, code, config }))
 }

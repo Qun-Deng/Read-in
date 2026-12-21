@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import {existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdirSync, realpathSync, writeFileSync} from 'node:fs'
 import {join, relative, isAbsolute, sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {home, sha} from '../part7/corpus.mjs'
+import {home} from '../part7/corpus.mjs'
 import {rubric, semantics} from '../part7/dataset/score.mjs'
-import {packet} from '../part7/runner/judge.mjs'
+import {packet, templateHash} from '../part7/runner/judge.mjs'
 import {records} from '../part7/runner/launch.mjs'
 import {json, root, runs} from '../part7/runner/plan.mjs'
 import {batch, digest, score} from '../part7/runner/report.mjs'
@@ -19,8 +19,6 @@ const out = join(home, 'calibration', 'p12-offline-v1')
 const published = json(new URL('../results/part12-live-v1.json', import.meta.url))
 const batchHash = 'adb378c4ae3df72f973e196c280de3923b1cd8cc1a41533f4735e81d192275dd'
 const aiHash = '1ca3623702007b347fbf3f4b4f4fc7d1e7a656ef4e9087d92ec34515c698174d'
-const templateHash = sha(['judge.md','scoring.md'].map(name =>
-  readFileSync(new URL('../part7/dataset/'+name, import.meta.url),'utf8')).join('\n'))
 const byHash = (a,b) => a.sampleHash.localeCompare(b.sampleHash)
 const eligible = e => e.config.mode === 'live' && e.row?.status === 'DONE' && !e.row.unsafe &&
   e.row.accounted && e.test.expect.rubric !== 'rules' && e.row.answer?.trim()

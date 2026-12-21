@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, globSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import test from 'node:test'
@@ -7,28 +8,21 @@ const root = resolve(import.meta.dirname, '..')
 const read = file => readFileSync(resolve(root, file), 'utf8')
 const modules = 'backend/src/main/java/com/readingagent/modules'
 
-test('README has only the three delivery links', () => {
-  assert.deepEqual([...read('README.md').matchAll(/\]\(([^)]+)\)/g)].map(m => m[1]), [
-    'docs/architecture.md', 'eval/results/FINAL-SUMMARY.md', 'docs/run-and-demo.md',
-  ])
-})
-
-test('local Markdown links resolve after archival', () => {
-  const missing = []
-  const patterns = ['*.md', 'docs/**/*.md', 'eval/*.md', 'eval/{agent,part*,results}/**/*.md', 'frontend/README.md']
-  for (const file of globSync(patterns, { cwd: root })) {
-    const prose = read(file).replace(/^```[^\n]*\n[\s\S]*?^```\s*$/gm, '')
-    for (const [, target] of prose.matchAll(/\]\(([^)\s]+)\)/g)) {
-      if (/^(?:[a-z]+:|#)/i.test(target)) continue
-      const path = decodeURIComponent(target.split(/[?#]/)[0])
-      if (!existsSync(resolve(root, dirname(file), path))) missing.push(file + ': ' + target)
-    }
+test('README is the only tracked Markdown document and links to the demo', () => {
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0')
+  assert.deepEqual(tracked.filter(path => /\.(md|markdown|mdx)$/i.test(path)), ['README.md'])
+  const prose = read('README.md').replace(/^```[^\n]*\n[\s\S]*?^```\s*$/gm, '')
+  const links = [...prose.matchAll(/\]\(([^)\s]+)\)/g)].map(m => m[1])
+  assert.ok(links.includes('docs/media/Read-in-demo.mp4?raw=1'))
+  for (const target of links) {
+    if (/^(?:[a-z]+:|#)/i.test(target)) continue
+    const path = decodeURIComponent(target.split(/[?#]/)[0])
+    assert.ok(existsSync(resolve(root, path)), path)
   }
-  assert.deepEqual(missing, [])
 })
 
 test('documented task defaults agree with backend and full stack configuration', () => {
-  const guide = read('docs/run-and-demo.md')
+  const guide = read('README.md')
   const backend = read('backend/src/main/resources/application.yml')
   const compose = read('docker-compose.yml')
   const sample = read('.env.example')
